@@ -1,0 +1,75 @@
+name: Spec
+description: A complete specification of one piece of work, ready to implement.
+title: "[Area] "
+labels: ["implementation"]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        A spec is the contract for one pull request. Write it so the implementer needs no
+        further questions. Follow the architecture contract in `docs/specs/README.md`.
+  - type: textarea
+    id: context
+    attributes:
+      label: Context
+      description: Why this exists and where it sits in the design.
+    validations:
+      required: true
+  - type: textarea
+    id: specification
+    attributes:
+      label: Specification
+      description: |
+        Public API (C# signatures with XML summaries), behavior as numbered rules with
+        edge cases and examples, errors, and divergences from the executable spec.
+      value: |
+        ### Public API
+        ```csharp
+        ```
+
+        ### Behavior
+        1.
+
+        ### Errors
+
+        ### Divergences from the spec
+        None.
+    validations:
+      required: true
+  - type: textarea
+    id: acceptance
+    attributes:
+      label: Acceptance criteria
+      description: Observable, testable statements, one behavior each.
+      value: |
+        - [ ]
+        - [ ] `docs/specs/<area>.md` updated with the implemented behavior.
+    validations:
+      required: true
+  - type: textarea
+    id: tests
+    attributes:
+      label: Test plan
+      description: Test classes with their paths and test names (`Subject_Condition_ExpectedResult`, one assertion each).
+    validations:
+      required: true
+  - type: textarea
+    id: files
+    attributes:
+      label: Files
+      description: New and changed files, one line each.
+  - type: textarea
+    id: out-of-scope
+    attributes:
+      label: Out of scope
+      description: What this spec must not do, and which issue does it.
+  - type: textarea
+    id: dependencies
+    attributes:
+      label: Dependencies
+      description: Issues that block this one and what is needed from each. Also link them as "blocked by".
+  - type: textarea
+    id: references
+    attributes:
+      label: References
+      description: Design guideline sections and executable-spec files.

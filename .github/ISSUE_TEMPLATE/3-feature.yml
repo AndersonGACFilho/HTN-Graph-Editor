@@ -1,0 +1,40 @@
+name: Feature request
+description: Propose a capability that is not specified yet.
+title: "[Feature] "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: Problem
+      description: What a designer, programmer or researcher cannot do today.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Proposal
+      description: The capability, how it would be used, and an example.
+    validations:
+      required: true
+  - type: dropdown
+    id: pillar
+    attributes:
+      label: Pillar served
+      description: Every feature must serve at least one pillar; interpretable wins ties.
+      multiple: true
+      options:
+        - Interpretable
+        - Graph and code
+        - Robust plan
+        - Extensible
+    validations:
+      required: true
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives considered
+  - type: textarea
+    id: notes
+    attributes:
+      label: Additional context
