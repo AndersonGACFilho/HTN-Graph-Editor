@@ -30,5 +30,11 @@ namespace HtnGraph.Tests.Conformance
 
         /// <summary>Method returns per plan segment; null when the scenario has no rewards.</summary>
         public List<ExpectedPlanReturns> Returns { get; set; }
+
+        /// <summary>One entry per tick whose result has a replan; null when the fixture does not check replans.</summary>
+        public List<ExpectedReplan> Replans { get; set; }
+
+        /// <summary>OnAbort calls in order; null when the fixture does not check aborts.</summary>
+        public List<ExpectedAbort> Aborts { get; set; }
     }
 }
