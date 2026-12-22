@@ -3,6 +3,7 @@ namespace HtnGraph.Demo.Tests
     using System.Linq;
     using HtnGraph.Demo.Mechanics;
     using HtnGraph.Demo.Robots;
+    using HtnGraph.Demo.World;
     using HtnGraph.Unity;
     using NUnit.Framework;
     using UnityEditor.SceneManagement;
@@ -25,8 +26,19 @@ namespace HtnGraph.Demo.Tests
         {
             Open("DemoLevel");
             var coins = Object.FindObjectsByType<Coin>();
+            var island = Object.FindAnyObjectByType<IslandArea>();
 
-            Assert.That((coins.Length >= 12, coins.Count(c => c.transform.position.z > 36f) >= 4), Is.EqualTo((true, true)));
+            Assert.That((coins.Length >= 12, coins.Count(c => island.Contains(c.transform.position)) >= 4), Is.EqualTo((true, true)));
+        }
+
+        /// <summary>Every robot of the scenario scene reads the scene's island area.</summary>
+        [Test]
+        public void DemoV01_Robots_UseTheSceneIslandArea()
+        {
+            Open("DemoV01");
+            var island = Object.FindAnyObjectByType<IslandArea>();
+
+            Assert.That(Object.FindObjectsByType<RobotServices>().All(r => r.Island != null && r.Island == island), Is.True);
         }
 
         /// <summary>The level has 3 falling platforms, 2 jump links, 1 enemy with 4 waypoints and 1 station.</summary>
