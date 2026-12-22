@@ -55,6 +55,19 @@ namespace HtnGraph.Native
             return key;
         }
 
+        /// <summary>
+        /// Interns a String literal and returns its id (0 to N-1 in interning order); the same text
+        /// gives the same id. String values passed to the Add methods are interned this way.
+        /// </summary>
+        /// <param name="text">The literal.</param>
+        /// <returns>The string id.</returns>
+        public int InternString(string text)
+        {
+            var status = HtnNative.DomainInternString(Live(), NativeValues.Utf8(text), out var id);
+            ThrowIfFailed(status);
+            return id;
+        }
+
         /// <summary>Adds a primitive task and returns its task id.</summary>
         /// <param name="id">Stable task ID.</param>
         /// <returns>The task id.</returns>
@@ -94,35 +107,34 @@ namespace HtnGraph.Native
         /// <param name="primitive">Primitive task id.</param>
         /// <param name="key">Key id.</param>
         /// <param name="op">Condition operator.</param>
-        /// <param name="value">Expected value (Bool, Int or Float).</param>
+        /// <param name="value">Expected value.</param>
         public void AddPrimitiveCondition(int primitive, int key, ConditionOperator op, WorldValue value)
         {
-            var native = NativeValues.ToNative(value);
+            var native = ToNative(value);
             ThrowIfFailed(HtnNative.PrimitiveAddCondition(Live(), primitive, key, (int)op, ref native));
         }
 
         /// <summary>Appends an effect to a primitive; arithmetic on a missing key fails when planning.</summary>
         /// <param name="primitive">Primitive task id.</param>
         /// <param name="key">Key id.</param>
-        /// <param name="op">Effect operator (Set, Add and Subtract are supported).</param>
-        /// <param name="operand">Operand (Bool, Int or Float).</param>
-        /// <exception cref="NotSupportedException">The operator is not in the native core yet.</exception>
+        /// <param name="op">Effect operator.</param>
+        /// <param name="operand">Operand.</param>
         public void AddPrimitiveEffect(int primitive, int key, EffectOperator op, WorldValue operand)
         {
-            var native = NativeValues.ToNative(operand);
+            var native = ToNative(operand);
             ThrowIfFailed(HtnNative.PrimitiveAddEffect(Live(), primitive, key, (int)op, ref native, IntPtr.Zero));
         }
 
         /// <summary>Appends an effect whose arithmetic on a missing key starts from <paramref name="defaultValue"/>.</summary>
         /// <param name="primitive">Primitive task id.</param>
         /// <param name="key">Key id.</param>
-        /// <param name="op">Effect operator (Set, Add and Subtract are supported).</param>
-        /// <param name="operand">Operand (Bool, Int or Float).</param>
+        /// <param name="op">Effect operator.</param>
+        /// <param name="operand">Operand.</param>
         /// <param name="defaultValue">Starting value for a missing key.</param>
         public void AddPrimitiveEffect(int primitive, int key, EffectOperator op, WorldValue operand, WorldValue defaultValue)
         {
-            var native = NativeValues.ToNative(operand);
-            var nativeDefault = NativeValues.ToNative(defaultValue);
+            var native = ToNative(operand);
+            var nativeDefault = ToNative(defaultValue);
             ThrowIfFailed(HtnNative.PrimitiveAddEffectWithDefault(
                 Live(), primitive, key, (int)op, ref native, ref nativeDefault));
         }
@@ -131,10 +143,10 @@ namespace HtnGraph.Native
         /// <param name="method">Method id.</param>
         /// <param name="key">Key id.</param>
         /// <param name="op">Condition operator.</param>
-        /// <param name="value">Expected value (Bool, Int or Float).</param>
+        /// <param name="value">Expected value.</param>
         public void AddMethodCondition(int method, int key, ConditionOperator op, WorldValue value)
         {
-            var native = NativeValues.ToNative(value);
+            var native = ToNative(value);
             ThrowIfFailed(HtnNative.MethodAddCondition(Live(), method, key, (int)op, ref native));
         }
 
@@ -233,8 +245,16 @@ namespace HtnGraph.Native
 
         internal Exception LastError(int status)
         {
-            HtnNative.DomainLastError(Handle, out var error);
-            return NativeErrors.ForStatus(status, error, this, null);
+            var handle = Handle;
+            HtnNative.DomainLastError(handle, out var error);
+            var message = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.DomainLastErrorMessage(handle, buffer, capacity, out length));
+            return NativeErrors.ForStatus(status, error, message, this, null);
+        }
+
+        private HtnNativeValue ToNative(WorldValue value)
+        {
+            return NativeValues.ToNative(value, value.Kind == WorldValueKind.String ? InternString(value.AsString()) : -1);
         }
 
         private int AddTask(string id, string kind)

@@ -176,6 +176,32 @@ namespace HtnGraph.Tests.Native
             Assert.That(() => PlanOnce(domain, spend, WorldValue.FromBool(true)), Throws.TypeOf<WorldValueException>().With.Message.EqualTo(expected));
         }
 
+        /// <summary>A division by zero in an effect carries the C# core's exception and message.</summary>
+        [Test]
+        public void Plan_DivideByZeroEffect_UsesTheMessageOf()
+        {
+            using var domain = new NativeDomain();
+            var earn = EarnGold(domain, EffectOperator.Divide, WorldValue.FromInt(0));
+            var expected = MessageOf(() => WorldValue.Apply(WorldValue.FromInt(1), EffectOperator.Divide, WorldValue.FromInt(0)));
+
+            Assert.That(() => PlanOnce(domain, earn, WorldValue.FromInt(1)), Throws.TypeOf<DivideByZeroException>().With.Message.EqualTo(expected));
+        }
+
+        /// <summary>A String written at run time equals the domain's literal of the same text.</summary>
+        [Test]
+        public void Plan_StringConditionOnRuntimeText_PlansTheTask()
+        {
+            using var domain = new NativeDomain();
+            var role = domain.InternKey("role");
+            var patrol = domain.AddPrimitive("patrol");
+            domain.AddPrimitiveCondition(patrol, role, ConditionOperator.Equal, WorldValue.FromString("guard"));
+            using var state = new NativeWorldState(domain);
+            state.Set(role, WorldValue.FromString("gu" + "ard"));
+            using var planner = new NativePlanner(domain);
+
+            Assert.That(planner.Plan(state, new[] { patrol }), Is.True);
+        }
+
         /// <summary>A failing second root keeps the first root's plan.</summary>
         [Test]
         public void Plan_FailingSecondRoot_CountsOnePlannedRoot()

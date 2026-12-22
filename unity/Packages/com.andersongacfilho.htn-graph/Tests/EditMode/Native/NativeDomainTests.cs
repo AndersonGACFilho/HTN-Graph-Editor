@@ -62,15 +62,33 @@ namespace HtnGraph.Tests.Native
             Assert.That(() => domain.AddPrimitive("late"), Throws.InvalidOperationException.With.Message.EqualTo("The builder has already built its domain"));
         }
 
-        /// <summary>Effect operators beyond Set, Add and Subtract are not in the native core yet.</summary>
+        /// <summary>Every effect operator of the C# core is accepted.</summary>
         [Test]
-        public void AddPrimitiveEffect_Multiply_ThrowsNotSupportedException()
+        public void AddPrimitiveEffect_EveryOperator_IsAccepted()
         {
             using var domain = new NativeDomain();
             var key = domain.InternKey("gold");
-            var task = domain.AddPrimitive("double_gold");
+            var task = domain.AddPrimitive("change_gold");
 
-            Assert.That(() => domain.AddPrimitiveEffect(task, key, EffectOperator.Multiply, WorldValue.FromInt(2)), Throws.TypeOf<NotSupportedException>());
+            Assert.That(
+                () =>
+                {
+                    foreach (EffectOperator op in Enum.GetValues(typeof(EffectOperator)))
+                    {
+                        domain.AddPrimitiveEffect(task, key, op, WorldValue.FromInt(2));
+                    }
+                },
+                Throws.Nothing);
+        }
+
+        /// <summary>Interning a String literal twice returns the same id.</summary>
+        [Test]
+        public void InternString_SameTextTwice_ReturnsTheSameId()
+        {
+            using var domain = new NativeDomain();
+            var first = domain.InternString("guard");
+
+            Assert.That(domain.InternString("guard"), Is.EqualTo(first));
         }
 
         /// <summary>Interning a key twice returns the same id.</summary>

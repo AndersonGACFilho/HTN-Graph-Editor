@@ -16,7 +16,10 @@ namespace HtnGraph.Native
             _state = state;
         }
 
-        /// <summary>Reads the value of an interned key; false when the key is missing.</summary>
+        /// <summary>
+        /// Reads the value of an interned key; false when the key is missing. Reading a String
+        /// allocates its managed text.
+        /// </summary>
         /// <param name="key">A key id from <see cref="NativeDomain.InternKey"/>.</param>
         /// <param name="value">The value, or default when missing.</param>
         /// <returns>True when the key has a value.</returns>
@@ -24,7 +27,7 @@ namespace HtnGraph.Native
         {
             if (HtnNative.StateGet(_state, key, out var native) == 1)
             {
-                value = NativeValues.FromNative(native);
+                value = NativeValues.FromNative(native, _state);
                 return true;
             }
 
