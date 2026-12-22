@@ -4,6 +4,7 @@ namespace HtnGraph.Domain
     using System.Collections.Generic;
     using HtnGraph.Conditions;
     using HtnGraph.Effects;
+    using HtnGraph.Execution;
 
     /// <summary>Fluent, single-use builder of a Domain.</summary>
     public sealed class DomainBuilder
@@ -40,6 +41,11 @@ namespace HtnGraph.Domain
         internal List<DomainAssembler.IncludedDomain> Includes { get; } = new List<DomainAssembler.IncludedDomain>();
 
         internal List<string> PendingProblems { get; } = new List<string>();
+
+        internal List<InlineActionDefinition> InlineActionList { get; } = new List<InlineActionDefinition>();
+
+        /// <summary>Lambda actions bound with PrimitiveBuilder.Do(tick); filled by a successful Build, empty before.</summary>
+        public IReadOnlyList<InlineActionDefinition> InlineActions => InlineActionList;
 
         /// <summary>Registers a constraint for references by name.</summary>
         /// <param name="constraint">The constraint.</param>

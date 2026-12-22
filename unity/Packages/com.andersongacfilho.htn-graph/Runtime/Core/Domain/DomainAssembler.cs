@@ -5,6 +5,7 @@ namespace HtnGraph.Domain
     using System.Linq;
     using HtnGraph.Conditions;
     using HtnGraph.Effects;
+    using HtnGraph.Execution;
 
     /// <summary>
     /// Turns the declarations recorded by a DomainBuilder into model objects: derives IDs, resolves
@@ -100,6 +101,7 @@ namespace HtnGraph.Domain
                 throw new DomainDefinitionException(_problems);
             }
 
+            BindInlineActions();
             var compounds = _builder.Compounds.ToDictionary(c => c, c => new CompoundTask(_compoundIds[c], c.Name, c.IsBehavior));
             var primitives = _builder.Primitives.ToDictionary(p => p, p => new PrimitiveTask(
                 _primitiveIds[p], p.Name, p.ActionId, p.Preconditions.Select(ResolveConstraint), p.Effects.Select(ResolveEffectSet)));
@@ -125,6 +127,16 @@ namespace HtnGraph.Domain
                 allCompounds,
                 new ConstraintLibrary(_constraintOrder),
                 new EffectLibrary(_effectSetOrder));
+        }
+
+        private void BindInlineActions()
+        {
+            foreach (var primitive in _builder.Primitives.Where(p => p.InlineTick != null))
+            {
+                primitive.ActionId = "inline." + _primitiveIds[primitive].Replace('/', '.');
+                _builder.InlineActionList.Add(new InlineActionDefinition(
+                    primitive.ActionId, primitive.InlineTick, primitive.SourceFile, primitive.SourceLine));
+            }
         }
 
         private void RegisterLibraries()
@@ -440,6 +452,12 @@ namespace HtnGraph.Domain
             public string ExplicitId { get; }
 
             public string ActionId { get; set; }
+
+            public Func<AgentContext, TaskStatus> InlineTick { get; set; }
+
+            public string SourceFile { get; set; }
+
+            public int SourceLine { get; set; }
 
             public List<Reference<Constraint>> Preconditions { get; } = new List<Reference<Constraint>>();
 
