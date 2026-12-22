@@ -17,7 +17,8 @@ namespace HtnGraph.Execution
             PlanViolation violation,
             PrimitiveTask abortedTask,
             AgentStopReason? stopReason,
-            string message)
+            string message,
+            bool waitingForPlanning = false)
         {
             TickIndex = tickIndex;
             Task = task;
@@ -29,6 +30,7 @@ namespace HtnGraph.Execution
             AbortedTask = abortedTask;
             StopReason = stopReason;
             Message = message;
+            WaitingForPlanning = waitingForPlanning;
         }
 
         /// <summary>Number of the tick, starting at 1.</summary>
@@ -63,5 +65,8 @@ namespace HtnGraph.Execution
 
         /// <summary>Short human-readable note, or null.</summary>
         public string Message { get; }
+
+        /// <summary>True when the tick needed a plan and is waiting for the planning queue.</summary>
+        public bool WaitingForPlanning { get; }
     }
 }

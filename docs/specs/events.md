@@ -62,6 +62,12 @@ using (planner.PlanBuilt.Subscribe(recorder.OnPlanBuilt))
 | Planner | plan built | cost of one planning call | #18 (planning.md) |
 | Planner | plan decided | records of the returned plan | #18 (planning.md) |
 | Planner | trace recorded | one step of the search | #18 (planning.md) |
+| Agent | ticked | result of one tick of a running agent | #22 (execution.md) |
+| Agent | plan changed | discarded plan, new plan, trigger, violation | #22 (execution.md) |
+| Agent | stopped | stop reason | #22 (execution.md) |
+| Agent | blackboard changed | snapshot of the blackboard | #22 (execution.md) |
+| Shared fact channel | fact raised (`SharedFactChannel.FactRaised`) | key and value | #23 (execution.md) |
+| Planning queue | frame processed (`PlanningQueue.FrameProcessed`) | plans built, agents deferred, time spent | #23 (execution.md) |
 
 ## Errors
 

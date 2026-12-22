@@ -13,8 +13,10 @@ namespace HtnGraph.Execution
         /// <param name="goal">Condition group that stops the agent with GoalReached when it holds; null for none.</param>
         /// <param name="stallLimit">Consecutive Failure statuses that stop the agent with Stalled; at least 1.</param>
         /// <param name="validateOnlyWhenChanged">Validate only when the blackboard changed or an action ended (true), or on every tick.</param>
+        /// <param name="planningQueue">Queue the agent plans through; null plans immediately.</param>
         /// <exception cref="ArgumentOutOfRangeException">stallLimit is below 1.</exception>
-        public HtnAgentOptions(Constraint goal = null, int stallLimit = DefaultStallLimit, bool validateOnlyWhenChanged = true)
+        public HtnAgentOptions(
+            Constraint goal = null, int stallLimit = DefaultStallLimit, bool validateOnlyWhenChanged = true, PlanningQueue planningQueue = null)
         {
             if (stallLimit < 1)
             {
@@ -24,6 +26,7 @@ namespace HtnGraph.Execution
             Goal = goal;
             StallLimit = stallLimit;
             ValidateOnlyWhenChanged = validateOnlyWhenChanged;
+            PlanningQueue = planningQueue;
         }
 
         /// <summary>Goal condition group, or null.</summary>
@@ -34,5 +37,8 @@ namespace HtnGraph.Execution
 
         /// <summary>Whether validation runs only after a change or an ended action.</summary>
         public bool ValidateOnlyWhenChanged { get; }
+
+        /// <summary>Queue the agent plans through, or null.</summary>
+        public PlanningQueue PlanningQueue { get; }
     }
 }
