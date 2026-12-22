@@ -59,8 +59,8 @@ namespace HtnGraph.Execution
         }
 
         /// <summary>
-        /// Builds plans for waiting agents in FIFO order within the budget, skipping agents stopped or
-        /// disposed since they enqueued; always builds at least one plan when an agent is waiting.
+        /// Builds plans for waiting agents in FIFO order within the budget, dropping agents stopped,
+        /// disposed or without authority; always builds at least one plan when an agent is waiting.
         /// </summary>
         /// <returns>The number of plans built.</returns>
         public int ProcessFrame()
@@ -69,7 +69,7 @@ namespace HtnGraph.Execution
             var built = 0;
             while (built < _maxPlansPerFrame && TryDequeue(out var agent))
             {
-                if (agent.IsDisposed || agent.IsStopped)
+                if (agent.IsDisposed || agent.IsStopped || !agent.Authority.HasAuthority)
                 {
                     continue;
                 }

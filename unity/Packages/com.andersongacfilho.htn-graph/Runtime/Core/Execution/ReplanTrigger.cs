@@ -23,5 +23,8 @@ namespace HtnGraph.Execution
 
         /// <summary>SetRootTasks was called.</summary>
         RootTasksChanged,
+
+        /// <summary>The agent regained authority and starts without a plan.</summary>
+        AuthorityGained,
     }
 }

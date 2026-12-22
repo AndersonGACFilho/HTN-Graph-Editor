@@ -65,6 +65,16 @@ namespace HtnGraph.Tests.Execution
             return reachExit;
         }
 
+        /// <summary>Watch: calm [idle] while alarm_raised is false (precondition and invariant), alert [run] once true.</summary>
+        public static CompoundTask Watch()
+        {
+            var calm = Is("alarm_raised", false);
+            var watch = new CompoundTask("watch", "Watch");
+            watch.AddMethod(Method("watch.calm", calm, calm, Primitive("idle")));
+            watch.AddMethod(Method("watch.alert", Is("alarm_raised", true), null, Primitive("run")));
+            return watch;
+        }
+
         /// <summary>A compound whose only method has the given subtasks.</summary>
         public static CompoundTask Sequence(string id, params ITask[] subtasks)
         {
@@ -130,8 +140,13 @@ namespace HtnGraph.Tests.Execution
         /// <summary>Builds an agent with a given strategy.</summary>
         public HtnAgent Agent(IMethodSelectionStrategy strategy, HtnAgentOptions options, params ITask[] roots)
         {
+            return Agent(new HtnGraph.Domain.Domain("test", "Test", roots.OfType<CompoundTask>()), strategy, options, roots);
+        }
+
+        /// <summary>Builds an agent over a given, possibly shared, domain.</summary>
+        public HtnAgent Agent(HtnGraph.Domain.Domain domain, IMethodSelectionStrategy strategy, HtnAgentOptions options, params ITask[] roots)
+        {
             RegisterReachable(roots);
-            var domain = new HtnGraph.Domain.Domain("test", "Test", roots.OfType<CompoundTask>());
             var agent = new HtnAgent(
                 new Planner(domain, strategy),
                 Registry,
