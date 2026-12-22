@@ -38,7 +38,8 @@ public:
     Planner(const Domain& domain, int32_t max_depth);
 
     /**
-     * Plans `roots` in order from a copy of `state`, which is never written. Returns Ok when
+     * Plans `roots` in order from a copy of `state` (a state of the planner's domain, else
+     * Argument), which is never written. Returns Ok when
      * every root planned, NoPlan when a root failed (the result holds the prefix), or an error
      * (details in last_error()). `context` is passed to every free-logic check.
      */

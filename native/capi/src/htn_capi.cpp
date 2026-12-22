@@ -2,9 +2,13 @@
 // free-logic callback receives the planner's simulated state as an htn_state*.
 #include "htn/htn.h"
 
+#include <cstring>
+#include <limits>
 #include <memory>
 #include <new>
 #include <span>
+#include <string>
+#include <string_view>
 
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
@@ -25,9 +29,6 @@ htn::Planner* to_core(htn_planner* p) { return reinterpret_cast<htn::Planner*>(p
 const htn::Planner* to_core(const htn_planner* p) { return reinterpret_cast<const htn::Planner*>(p); }
 
 int32_t code(htn::Status status) { return static_cast<int32_t>(status); }
-
-// Operators of the full effect model (Set to Not, as in the C# core); the core supports a prefix.
-constexpr int32_t kEffectOperatorCount = 9;
 
 // Runs `body`, turning any C++ exception (only std::bad_alloc in practice) into a status code,
 // so nothing unwinds through the C boundary. Without exceptions, allocation failure aborts.
@@ -59,20 +60,51 @@ bool to_value(const htn_value* in, htn::Value& out) {
             return true;
         case HTN_KIND_INT: out = htn::Value::from_int(in->u.i); return true;
         case HTN_KIND_FLOAT: out = htn::Value::from_float(in->u.f); return true;
+        case HTN_KIND_STRING:
+            if (in->u.i < 0 || in->u.i > std::numeric_limits<int32_t>::max()) {
+                return false;
+            }
+            out = htn::Value::from_string(static_cast<htn::StringId>(in->u.i));
+            return true;
         default: return false;
     }
+}
+
+// A value whose String id (if any) names a string of `state`.
+bool to_state_value(const htn::WorldState& state, const htn_value* in, htn::Value& out) {
+    return to_value(in, out) && (out.kind() != htn::ValueKind::String || state.is_string(out.as_string()));
 }
 
 htn_value from_value(const htn::Value& value) {
     htn_value out{};
     out.kind = static_cast<int32_t>(value.kind());
-    if (value.kind() == htn::ValueKind::Float) {
-        out.u.f = value.as_float();
-    } else {
-        out.u.i = value.kind() == htn::ValueKind::Bool ? (value.as_bool() ? 1 : 0) : value.as_int();
+    switch (value.kind()) {
+        case htn::ValueKind::Float: out.u.f = value.as_float(); break;
+        case htn::ValueKind::Bool: out.u.i = value.as_bool() ? 1 : 0; break;
+        case htn::ValueKind::String: out.u.i = value.as_string(); break;
+        default: out.u.i = value.as_int(); break;
     }
     return out;
 }
+
+// Copies `text` and a terminator into a caller buffer (the ABI's text rule).
+int32_t copy_text(std::string_view text, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (out_length == nullptr || capacity < 0 || (capacity > 0 && buffer == nullptr)
+        || text.size() >= static_cast<std::size_t>(std::numeric_limits<int32_t>::max())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_length = static_cast<int32_t>(text.size());
+    if (text.size() >= static_cast<std::size_t>(capacity)) {
+        return HTN_ERR_CAPACITY;
+    }
+    if (!text.empty()) {
+        std::memcpy(buffer, text.data(), text.size());
+    }
+    buffer[text.size()] = '\0';
+    return HTN_OK;
+}
+
+bool is_state_key(const htn_state* state, int32_t key) { return state != nullptr && to_core(state)->is_key(key); }
 
 void to_error(const htn::ErrorInfo& in, htn_error* out) {
     out->code = code(in.code);
@@ -140,6 +172,20 @@ int32_t htn_domain_intern_key(htn_domain* domain, const char* name, int32_t* out
     });
 }
 
+int32_t htn_domain_intern_string(htn_domain* domain, const char* text, int32_t* out_id) {
+    if (domain == nullptr || text == nullptr || out_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        htn::StringId id = -1;
+        const htn::Status status = to_core(domain)->intern_string(text, id);
+        if (status == htn::Status::Ok) {
+            *out_id = id;
+        }
+        return code(status);
+    });
+}
+
 int32_t htn_domain_add_primitive(htn_domain* domain, const char* id, int32_t* out_task) {
     return add_task(domain, id, out_task, &htn::Domain::add_primitive);
 }
@@ -186,7 +232,7 @@ int32_t htn_primitive_add_effect(htn_domain* domain, int32_t primitive, int32_t 
         effect.has_default = true;
     }
     if (!htn::is_effect_op(op)) {
-        return op >= 0 && op < kEffectOperatorCount ? HTN_ERR_UNSUPPORTED : HTN_ERR_ARGUMENT;
+        return HTN_ERR_ARGUMENT;
     }
     effect.key = key;
     effect.op = static_cast<htn::EffectOp>(op);
@@ -227,6 +273,13 @@ int32_t htn_domain_last_error(const htn_domain* domain, htn_error* out) {
     return HTN_OK;
 }
 
+int32_t htn_domain_last_error_message(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (domain == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(domain)->last_error().message, buffer, capacity, out_length);
+}
+
 htn_state* htn_state_create(htn_domain* domain) {
     if (domain == nullptr) {
         return nullptr;
@@ -235,12 +288,32 @@ htn_state* htn_state_create(htn_domain* domain) {
     core->freeze();
 #if defined(__cpp_exceptions)
     try {
-        return reinterpret_cast<htn_state*>(new htn::WorldState(core->key_count()));
+        return reinterpret_cast<htn_state*>(new htn::WorldState(core->symbols()));
     } catch (...) {
         return nullptr;
     }
 #else
-    return reinterpret_cast<htn_state*>(new htn::WorldState(core->key_count()));
+    return reinterpret_cast<htn_state*>(new htn::WorldState(core->symbols()));
+#endif
+}
+
+htn_state* htn_state_copy(const htn_state* state) {
+    if (state == nullptr) {
+        return nullptr;
+    }
+    const htn::WorldState* source = to_core(state);
+#if defined(__cpp_exceptions)
+    try {
+        auto copy = std::make_unique<htn::WorldState>(source->symbols());
+        copy->assign(*source);
+        return reinterpret_cast<htn_state*>(copy.release());
+    } catch (...) {
+        return nullptr;
+    }
+#else
+    auto* copy = new htn::WorldState(source->symbols());
+    copy->assign(*source);
+    return reinterpret_cast<htn_state*>(copy);
 #endif
 }
 
@@ -248,8 +321,7 @@ void htn_state_destroy(htn_state* state) { delete to_core(state); }
 
 int32_t htn_state_set(htn_state* state, int32_t key, const htn_value* value) {
     htn::Value v;
-    if (state == nullptr || !to_value(value, v) || key < 0
-        || static_cast<std::size_t>(key) >= to_core(state)->key_count()) {
+    if (!is_state_key(state, key) || !to_state_value(*to_core(state), value, v)) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&] {
@@ -258,8 +330,15 @@ int32_t htn_state_set(htn_state* state, int32_t key, const htn_value* value) {
     });
 }
 
+int32_t htn_state_set_string(htn_state* state, int32_t key, const char* text) {
+    if (!is_state_key(state, key) || text == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] { return code(to_core(state)->set_string(key, text)); });
+}
+
 int32_t htn_state_get(const htn_state* state, int32_t key, htn_value* out) {
-    if (state == nullptr || out == nullptr || key < 0 || static_cast<std::size_t>(key) >= to_core(state)->key_count()) {
+    if (!is_state_key(state, key) || out == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
     const htn::Value* value = to_core(state)->find(key);
@@ -268,6 +347,138 @@ int32_t htn_state_get(const htn_state* state, int32_t key, htn_value* out) {
     }
     *out = from_value(*value);
     return 1;
+}
+
+int32_t htn_state_count(const htn_state* state) {
+    return state == nullptr ? HTN_ERR_ARGUMENT : to_core(state)->count();
+}
+
+int32_t htn_state_version(const htn_state* state, int64_t* out_version) {
+    if (state == nullptr || out_version == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_version = to_core(state)->version();
+    return HTN_OK;
+}
+
+int32_t htn_state_intern_string(htn_state* state, const char* text, int32_t* out_id) {
+    if (state == nullptr || text == nullptr || out_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        htn::StringId id = -1;
+        const htn::Status status = to_core(state)->intern_string(text, id);
+        if (status == htn::Status::Ok) {
+            *out_id = id;
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_state_string_utf8(const htn_state* state, int32_t id, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (state == nullptr || !to_core(state)->is_string(id)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(state)->string_text(id), buffer, capacity, out_length);
+}
+
+int32_t htn_state_begin_trial(htn_state* state, int64_t* out_trial) {
+    if (state == nullptr || out_trial == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        *out_trial = to_core(state)->begin_trial();
+        return HTN_OK;
+    });
+}
+
+int32_t htn_state_commit_trial(htn_state* state, int64_t trial) {
+    return state == nullptr ? HTN_ERR_ARGUMENT : code(to_core(state)->commit_trial(trial));
+}
+
+int32_t htn_state_close_trial(htn_state* state, int64_t trial) {
+    return state == nullptr ? HTN_ERR_ARGUMENT : code(to_core(state)->close_trial(trial));
+}
+
+int32_t htn_state_trial_open(const htn_state* state, int64_t trial) {
+    return state == nullptr ? HTN_ERR_ARGUMENT : (to_core(state)->is_trial_open(trial) ? 1 : 0);
+}
+
+int32_t htn_state_trial_depth(const htn_state* state) {
+    return state == nullptr ? HTN_ERR_ARGUMENT : to_core(state)->trial_depth();
+}
+
+int32_t htn_state_compare(htn_state* state, const htn_value* current, int32_t op, const htn_value* expected,
+                          int32_t* out_result) {
+    htn::Value a;
+    htn::Value b;
+    if (state == nullptr || out_result == nullptr || !to_state_value(*to_core(state), current, a)
+        || !to_state_value(*to_core(state), expected, b) || !htn::is_condition_op(op)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        bool result = false;
+        const htn::Status status =
+            htn::compare_values(a, static_cast<htn::ConditionOp>(op), b, result, to_core(state)->error());
+        if (status == htn::Status::Ok) {
+            *out_result = result ? 1 : 0;
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_state_apply(htn_state* state, const htn_value* current, int32_t op, const htn_value* operand,
+                        htn_value* out) {
+    htn::Value a;
+    htn::Value b;
+    if (state == nullptr || out == nullptr || !to_state_value(*to_core(state), current, a)
+        || !to_state_value(*to_core(state), operand, b) || !htn::is_effect_op(op)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        htn::Value result;
+        const htn::Status status =
+            htn::apply_operator(a, static_cast<htn::EffectOp>(op), b, result, to_core(state)->error());
+        if (status == htn::Status::Ok) {
+            *out = from_value(result);
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_state_value_text_utf8(const htn_state* state, const htn_value* value, char* buffer, int32_t capacity,
+                                  int32_t* out_length) {
+    htn::Value v;
+    if (state == nullptr || !to_state_value(*to_core(state), value, v)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] {
+        std::string text;
+        to_core(state)->append_value_text(text, v);
+        return copy_text(text, buffer, capacity, out_length);
+    });
+}
+
+int32_t htn_state_text_utf8(const htn_state* state, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (state == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&] { return copy_text(to_core(state)->to_string(), buffer, capacity, out_length); });
+}
+
+int32_t htn_state_last_error(const htn_state* state, htn_error* out) {
+    if (state == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(state)->last_error(), out);
+    return HTN_OK;
+}
+
+int32_t htn_state_last_error_message(const htn_state* state, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (state == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(state)->last_error().message, buffer, capacity, out_length);
 }
 
 htn_planner* htn_planner_create(htn_domain* domain, int32_t max_depth) {
@@ -341,6 +552,14 @@ int32_t htn_planner_last_error(const htn_planner* planner, htn_error* out) {
     }
     to_error(to_core(planner)->last_error(), out);
     return HTN_OK;
+}
+
+int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer, int32_t capacity,
+                                       int32_t* out_length) {
+    if (planner == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(planner)->last_error().message, buffer, capacity, out_length);
 }
 
 }  // extern "C"

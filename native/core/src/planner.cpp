@@ -3,7 +3,7 @@
 namespace htn {
 
 Planner::Planner(const Domain& domain, int32_t max_depth)
-    : domain_(domain), max_depth_(max_depth), work_(domain.key_count()) {}
+    : domain_(domain), max_depth_(max_depth), work_(domain.symbols()) {}
 
 Status Planner::plan(const WorldState& state, std::span<const TaskId> roots, void* context) {
     if (planning_) {
@@ -16,7 +16,7 @@ Status Planner::plan(const WorldState& state, std::span<const TaskId> roots, voi
     records_.clear();
     feasible_.clear();
     planned_roots_ = 0;
-    if (state.key_count() != domain_.key_count()) {
+    if (&state.symbols() != &domain_.symbols()) {
         error_.code = Status::Argument;
         return Status::Argument;
     }
@@ -137,7 +137,7 @@ Planner::Outcome Planner::plan_compound(TaskId task, int32_t depth) {
             return outcome;
         }
         if (outcome == Outcome::Planned) {
-            trial.commit();
+            static_cast<void>(trial.commit());
             records_.push_back(Decomposition{id, task, start, static_cast<int32_t>(tasks_.size()), depth});
             feasible_.resize(frame);
             return Outcome::Planned;
