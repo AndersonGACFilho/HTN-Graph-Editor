@@ -1,3 +1,4 @@
 using System.Runtime.CompilerServices;
 
 [assembly: InternalsVisibleTo("HtnGraph.Tests.EditMode")]
+[assembly: InternalsVisibleTo("HtnGraph.Editor")]
