@@ -109,6 +109,19 @@ repos:
         files: ^native/
         pass_filenames: false
 
+      - id: native-glibc
+        name: native Linux binaries load on glibc 2.28
+        entry: python3 -I native/tools/check_glibc.py --max 2.28
+        language: system
+        files: (^|/)Plugins/Linux/.+\.so$
+
+      - id: native-tool-tests
+        name: native tool script tests
+        entry: python3 -I -m unittest discover native/tools/tests
+        language: system
+        files: ^native/tools/
+        pass_filenames: false
+
       - id: hook-tests
         name: hook script tests
         entry: python3 -I -m unittest discover tools/hooks/tests
