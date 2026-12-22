@@ -153,3 +153,6 @@ crashlytics-build.properties
 /[Aa]ssets/[Ss]treamingAssets/aa.meta
 /[Aa]ssets/[Ss]treamingAssets/aa/*
 
+
+# Mono crash dumps written when the editor is killed
+mono_crash.*
