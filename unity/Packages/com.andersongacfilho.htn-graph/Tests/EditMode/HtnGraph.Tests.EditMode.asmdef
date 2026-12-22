@@ -1,0 +1,22 @@
+{
+    "name": "HtnGraph.Tests.EditMode",
+    "rootNamespace": "HtnGraph.Tests",
+    "references": [
+        "HtnGraph.Runtime",
+        "HtnGraph.Unity",
+        "HtnGraph.Editor",
+        "UnityEngine.TestRunner",
+        "UnityEditor.TestRunner"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "overrideReferences": true,
+    "precompiledReferences": [
+        "nunit.framework.dll"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ]
+}
