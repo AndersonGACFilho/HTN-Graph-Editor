@@ -54,9 +54,13 @@ written in code through a `DomainSource` asset; the serialized `DomainAsset` arr
 
 8. Inspector fields: world (optional), domain source (required), root compound task ids, strategy
    (dropdown, default Depth First), seed, maximum depth (default 64, 1-1024), stall limit (default 5),
-   validate only when changed (default on), tick mode (`EveryFrame` or `FixedInterval`), tick interval
-   (default 0.1 s, at least 0.01), listen to shared facts (default on) with accepted keys (empty = all),
-   log level (default Info) and logging on or off.
+   validate only when changed (default on), replan mode (`Partial` by default, or `Full`), replan hold
+   ticks (default 1: the immediate policy; above 1 a `PersistenceReplanPolicy` of that many ticks),
+   tick mode (`EveryFrame` or `FixedInterval`), tick interval (default 0.1 s, at least 0.01), listen to
+   shared facts (default on) with accepted keys (empty = all), log level (default Info) and logging on
+   or off. `ReplanMode` and `ReplanHoldTicks` (at least 1) are also properties; a change applies when
+   the agent is created or restarted. `Restart()` recreates the agent with the current settings and
+   copies the old blackboard into the new one; the running action is aborted and the next tick plans.
 9. `Reset` sets the seed to an FNV-1a hash of the scene path and the GameObject's hierarchy path: each
    new agent gets a different but reproducible seed.
 10. `Start` creates, in order: the world (the assigned one, else the first in the scene's root

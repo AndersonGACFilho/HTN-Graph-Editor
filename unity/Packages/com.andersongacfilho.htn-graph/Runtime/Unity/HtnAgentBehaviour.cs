@@ -44,6 +44,15 @@ namespace HtnGraph.Unity
         private bool _validateOnlyWhenChanged = true;
 
         [SerializeField]
+        [Tooltip("Partial repairs the lowest violated method; Full replans from the roots, as the spec does.")]
+        private ReplanMode _replanMode = ReplanMode.Partial;
+
+        [SerializeField]
+        [Min(1)]
+        [Tooltip("Consecutive ticks an unjustified method must hold before the agent replans; 1 replans at once.")]
+        private int _replanHoldTicks = 1;
+
+        [SerializeField]
         private AgentTickMode _tickMode = AgentTickMode.EveryFrame;
 
         [SerializeField]
@@ -79,6 +88,44 @@ namespace HtnGraph.Unity
         public Constraint Goal { get; set; }
 
         internal int Seed => _seed;
+
+        /// <summary>Replan mode of the agent; a change applies when the agent is created or restarted.</summary>
+        public ReplanMode ReplanMode
+        {
+            get => _replanMode;
+            set => _replanMode = value;
+        }
+
+        /// <summary>
+        /// Consecutive ticks an unjustified method must hold before the agent replans (a PersistenceReplanPolicy above
+        /// 1, the immediate policy at 1); a change applies when the agent is created or restarted.
+        /// </summary>
+        /// <exception cref="ArgumentOutOfRangeException">The value is less than 1.</exception>
+        public int ReplanHoldTicks
+        {
+            get => _replanHoldTicks;
+            set => _replanHoldTicks = value >= 1 ? value : throw new ArgumentOutOfRangeException(nameof(value), value, "Must be at least 1.");
+        }
+
+        /// <summary>
+        /// Recreates the agent with the current settings, keeping its blackboard: the running action is aborted and
+        /// the next tick plans again. Before Start it only creates the agent.
+        /// </summary>
+        public void Restart()
+        {
+            var facts = Agent?.Blackboard.GetEntries().ToList();
+            Shutdown();
+            Agent = null;
+            _initialized = false;
+            Initialize();
+            if (Agent != null && facts != null)
+            {
+                foreach (var fact in facts)
+                {
+                    Agent.Blackboard.Set(fact.Key, fact.Value);
+                }
+            }
+        }
 
         /// <summary>Replaces the root tasks by compound task id; before Start, replaces this instance's ids.</summary>
         /// <param name="compoundTaskIds">The compound task ids, in order.</param>
@@ -147,7 +194,14 @@ namespace HtnGraph.Unity
                     registry,
                     context,
                     roots,
-                    new HtnAgentOptions(Goal, _stallLimit, _validateOnlyWhenChanged, world != null ? world.PlanningQueue : null, authority));
+                    new HtnAgentOptions(
+                        Goal,
+                        _stallLimit,
+                        _validateOnlyWhenChanged,
+                        world != null ? world.PlanningQueue : null,
+                        authority,
+                        _replanMode,
+                        _replanHoldTicks > 1 ? new PersistenceReplanPolicy(_replanHoldTicks) : null));
                 if (world != null && _listenToSharedFacts)
                 {
                     Agent.ListenTo(world.Facts, _sharedFactKeys.Count > 0 ? _sharedFactKeys.ToArray() : null);

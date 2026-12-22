@@ -2,6 +2,7 @@ namespace HtnGraph.Tests.Unity
 {
     using System.Collections.Generic;
     using System.Text.RegularExpressions;
+    using HtnGraph.Execution;
     using HtnGraph.Tests.Support;
     using HtnGraph.Unity;
     using HtnGraph.World;
@@ -37,6 +38,41 @@ namespace HtnGraph.Tests.Unity
             behaviour.Initialize();
 
             Assert.That(behaviour.Agent, Is.Not.Null);
+        }
+
+        /// <summary>The inspector replan mode reaches the agent.</summary>
+        [Test]
+        public void Start_FullReplanMode_CreatesFullModeAgent()
+        {
+            var behaviour = Agent("Npc");
+            behaviour.ReplanMode = ReplanMode.Full;
+            behaviour.Initialize();
+
+            Assert.That(behaviour.Agent.Options.ReplanMode, Is.EqualTo(ReplanMode.Full));
+        }
+
+        /// <summary>Hold ticks above 1 give the agent a persistence policy.</summary>
+        [Test]
+        public void Start_ReplanHoldTicksThree_UsesPersistencePolicy()
+        {
+            var behaviour = Agent("Npc");
+            behaviour.ReplanHoldTicks = 3;
+            behaviour.Initialize();
+
+            Assert.That(behaviour.Agent.Options.ReplanPolicy, Is.InstanceOf<PersistenceReplanPolicy>());
+        }
+
+        /// <summary>A restart applies the new settings and keeps the blackboard.</summary>
+        [Test]
+        public void Restart_AfterStart_KeepsBlackboardFacts()
+        {
+            var behaviour = Agent("Npc");
+            behaviour.Initialize();
+            behaviour.Agent.Blackboard.Set("door_open", false);
+            behaviour.ReplanMode = ReplanMode.Full;
+            behaviour.Restart();
+
+            Assert.That((behaviour.Agent.Options.ReplanMode, behaviour.Agent.Blackboard.TryGetValue("door_open", out var value) && value.Equals(WorldValue.FromBool(false))), Is.EqualTo((ReplanMode.Full, true)));
         }
 
         /// <summary>A missing domain is reported and disables the component.</summary>
