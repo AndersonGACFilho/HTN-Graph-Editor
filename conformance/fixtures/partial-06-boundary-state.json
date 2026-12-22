@@ -1,0 +1,58 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "partial-06-boundary-state",
+  "title": "The redecomposition plans from the state at its boundary, where unlock has already applied",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "handWritten",
+  "rationale": "Partial replanning (#35) has no counterpart in the spec; the expectation is derived by hand, see notes.",
+  "source": "guideline",
+  "notes": "Rule 13: in [unlock, open, walk_in], pass.push produced [open, walk_in] at [1,3) and unlock (running on ticks 1-2) sets unlocked. door_stuck becomes true after tick 1, so on tick 2 walk_in (remaining index 2) is infeasible. Rule 2: the innermost record containing c + 2 = 2 is pass.push. Rule 3: b = max(1, 0) = 1 > c, so the boundary state is the current state plus the planning effects of [0,1), unlocked = true; pass.kick (precondition unlocked = true) is feasible there, though planning from the current state (unlocked = false) would reject it. Rule 4: discarded [open, walk_in], inserted 1 (pass.kick [1,2) d1); b > c, so unlock keeps running and nothing is aborted. Rules refer to docs/specs/replanning.md.",
+  "replanMode": "partial",
+  "domain": {
+    "primitives": {
+      "unlock": {"eff": {"unlocked": ["=", true]}},
+      "open": {"eff": {"door_open": ["=", true]}},
+      "walk_in": {"pre": {"door_stuck": ["=", false]}, "eff": {"inside": ["=", true]}},
+      "kick_door": {"eff": {"inside": ["=", true]}}
+    },
+    "compounds": {
+      "enter_room": [
+        {"id": "enter_room.go", "subtasks": ["unlock", "pass"]}
+      ],
+      "pass": [
+        {"id": "pass.push", "subtasks": ["open", "walk_in"]},
+        {"id": "pass.kick", "pre": {"unlocked": ["=", true]}, "subtasks": ["kick_door"]}
+      ]
+    },
+    "roots": ["enter_room"]
+  },
+  "state": {"unlocked": false, "door_open": false, "door_stuck": false, "inside": false},
+  "changes": {"1": {"door_stuck": true}, "2": {"unlocked": true}, "3": {"inside": true}},
+  "scripts": {"unlock": ["running", "success"]},
+  "goal": {"inside": ["=", true]},
+  "maxTicks": 12,
+  "expected": {
+    "end": "goal",
+    "ticks": 3,
+    "succeeded": true,
+    "plans": [
+      [{"method": "pass.push", "compound": "pass", "start": 1, "end": 3, "depth": 1, "candidates": ["pass.push", "pass.kick"], "failed": []}, {"method": "enter_room.go", "compound": "enter_room", "start": 0, "end": 3, "depth": 0, "candidates": ["enter_room.go"], "failed": []}],
+      [{"method": "pass.kick", "compound": "pass", "start": 1, "end": 2, "depth": 1, "candidates": ["pass.kick"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["enter_room.go", "pass.push", "pass.kick"], "tried": ["enter_room.go", "pass.push"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["pass.kick"], "tried": ["pass.kick"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 4, "tried": 3, "backtracks": 0, "maxDepth": 1, "decisions": 1},
+    "ticksLog": [
+      {"tick": 1, "task": "unlock", "status": "running", "replanned": true, "planned": ["unlock", "open", "walk_in"], "remaining": ["unlock", "open", "walk_in"], "violation": null},
+      {"tick": 2, "task": "unlock", "status": "success", "replanned": true, "planned": ["unlock", "kick_door"], "remaining": ["kick_door"], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 2, "replanTarget": "pass", "method": null, "failedConditions": ["door_stuck"]}},
+      {"tick": 3, "task": "kick_door", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ],
+    "replans": [
+      {"tick": 1, "trigger": "NoPlan", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": [], "inserted": 3},
+      {"tick": 2, "trigger": "InfeasibleTask", "scope": "Partial", "targetCompound": "pass", "levelsClimbed": 0, "excludedMethods": ["pass.push"], "spliceStart": 1, "discarded": ["open", "walk_in"], "inserted": 1}
+    ],
+    "aborts": []
+  }
+}

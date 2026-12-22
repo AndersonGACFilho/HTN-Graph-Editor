@@ -1,0 +1,52 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "partial-02-open-method-invariant",
+  "title": "An opened method whose invariant fails is redecomposed from the cursor, keeping the executed task",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "handWritten",
+  "rationale": "Partial replanning (#35) has no counterpart in the spec; the expectation is derived by hand, see notes.",
+  "source": "guideline",
+  "notes": "The guideline's safe route: route.safe has the invariant route_dangerous = true. Tick 1 runs take_detour, so route.safe [0,2) is opened and the cursor is 1. The danger clears after tick 1. Validation on tick 2 finds route.safe unjustified (opened method: invariants only). Rule 2: the target is route.safe's own record [0,2). Rule 3: b = max(0, 1) = 1, the boundary state is the current state (c = b), route.safe is excluded and route decomposes to route.direct = [walk_direct]. Rule 4: discarded [cross_detour], inserted 1, take_detour (already executed) stays at 0; the inserted record is route.direct [1,2) d0. cross_detour never started, so nothing is aborted. Level 0: the target is the root's own compound. Rules refer to docs/specs/replanning.md.",
+  "replanMode": "partial",
+  "domain": {
+    "primitives": {
+      "take_detour": {"eff": {"on_detour": ["=", true]}},
+      "cross_detour": {"pre": {"on_detour": ["=", true]}, "eff": {"at_exit": ["=", true]}},
+      "walk_direct": {"eff": {"at_exit": ["=", true]}}
+    },
+    "compounds": {
+      "route": [
+        {"id": "route.safe", "pre": {"at_exit": ["=", false]}, "inv": {"route_dangerous": ["=", true]}, "subtasks": ["take_detour", "cross_detour"]},
+        {"id": "route.direct", "pre": {"at_exit": ["=", false], "route_dangerous": ["=", false]}, "subtasks": ["walk_direct"]}
+      ]
+    },
+    "roots": ["route"]
+  },
+  "state": {"route_dangerous": true, "at_exit": false, "on_detour": false},
+  "changes": {"1": {"on_detour": true, "route_dangerous": false}, "2": {"at_exit": true}},
+  "goal": {"at_exit": ["=", true]},
+  "maxTicks": 12,
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "route.safe", "compound": "route", "start": 0, "end": 2, "depth": 0, "candidates": ["route.safe"], "failed": []}],
+      [{"method": "route.direct", "compound": "route", "start": 1, "end": 2, "depth": 0, "candidates": ["route.direct"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["route.safe"], "tried": ["route.safe"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["route.direct"], "tried": ["route.direct"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 2, "tried": 2, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "take_detour", "status": "success", "replanned": true, "planned": ["take_detour", "cross_detour"], "remaining": ["cross_detour"], "violation": null},
+      {"tick": 2, "task": "walk_direct", "status": "success", "replanned": true, "planned": ["take_detour", "walk_direct"], "remaining": [], "violation": {"kind": "UNJUSTIFIED_METHOD", "planIndex": 0, "replanTarget": "route", "method": "route.safe", "failedConditions": ["route_dangerous"]}}
+    ],
+    "replans": [
+      {"tick": 1, "trigger": "NoPlan", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": [], "inserted": 2},
+      {"tick": 2, "trigger": "UnjustifiedMethod", "scope": "Partial", "targetCompound": "route", "levelsClimbed": 0, "excludedMethods": ["route.safe"], "spliceStart": 1, "discarded": ["cross_detour"], "inserted": 1}
+    ],
+    "aborts": []
+  }
+}

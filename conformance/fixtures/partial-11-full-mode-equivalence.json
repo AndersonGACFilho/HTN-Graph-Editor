@@ -1,0 +1,63 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "partial-11-full-mode-equivalence",
+  "title": "The P1 scenario with full replanning rebuilds the plan from the roots, as the spec does",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "handWritten",
+  "rationale": "Partial replanning (#35) has no counterpart in the spec; the expectation is derived by hand, see notes.",
+  "source": "guideline",
+  "notes": "The P1 scenario with replanMode full. Rule 1: with Full every replan is the spec's: on tick 2 the InfeasibleTask clears the plan and the agent plans from the roots; get_package tries from_shelf (go_shelf infeasible, backtrack 1, listed as failed) and takes from_truck. The new plan announces every record (get_package.from_truck [0,2) d1 with failed [from_shelf], deliver.by_hand [0,4) d0), as the spec runner of #27 reports a full replan. The record is Full with no exclusions; go_shelf, running, is aborted when the plan is replaced. Rules refer to docs/specs/replanning.md.",
+  "replanMode": "full",
+  "domain": {
+    "primitives": {
+      "go_shelf": {"pre": {"shelf_blocked": ["=", false]}, "eff": {"at_shelf": ["=", true]}},
+      "go_truck": {"pre": {"truck_away": ["=", false]}, "eff": {"at_truck": ["=", true]}},
+      "pick": {"eff": {"has_package": ["=", true]}},
+      "carry": {"pre": {"has_package": ["=", true]}, "eff": {"at_door": ["=", true]}},
+      "drop": {"pre": {"at_door": ["=", true]}, "eff": {"delivered": ["=", true]}}
+    },
+    "compounds": {
+      "deliver": [
+        {"id": "deliver.by_hand", "subtasks": ["get_package", "carry", "drop"]}
+      ],
+      "get_package": [
+        {"id": "get_package.from_shelf", "subtasks": ["go_shelf", "pick"]},
+        {"id": "get_package.from_truck", "subtasks": ["go_truck", "pick"]}
+      ]
+    },
+    "roots": ["deliver"]
+  },
+  "state": {"shelf_blocked": false, "truck_away": false, "at_shelf": false, "at_truck": false, "has_package": false, "at_door": false, "delivered": false},
+  "changes": {"1": {"shelf_blocked": true}, "2": {"at_truck": true}, "3": {"has_package": true}, "4": {"at_door": true}, "5": {"delivered": true}},
+  "scripts": {"go_shelf": ["running"]},
+  "goal": {"delivered": ["=", true]},
+  "maxTicks": 12,
+  "expected": {
+    "end": "goal",
+    "ticks": 5,
+    "succeeded": true,
+    "plans": [
+      [{"method": "get_package.from_shelf", "compound": "get_package", "start": 0, "end": 2, "depth": 1, "candidates": ["get_package.from_shelf", "get_package.from_truck"], "failed": []}, {"method": "deliver.by_hand", "compound": "deliver", "start": 0, "end": 4, "depth": 0, "candidates": ["deliver.by_hand"], "failed": []}],
+      [{"method": "get_package.from_truck", "compound": "get_package", "start": 0, "end": 2, "depth": 1, "candidates": ["get_package.from_shelf", "get_package.from_truck"], "failed": ["get_package.from_shelf"]}, {"method": "deliver.by_hand", "compound": "deliver", "start": 0, "end": 4, "depth": 0, "candidates": ["deliver.by_hand"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["deliver.by_hand", "get_package.from_shelf", "get_package.from_truck"], "tried": ["deliver.by_hand", "get_package.from_shelf"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["deliver.by_hand", "get_package.from_shelf", "get_package.from_truck"], "tried": ["deliver.by_hand", "get_package.from_shelf", "get_package.from_truck"], "backtracks": 1, "maxDepth": 1}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 6, "tried": 5, "backtracks": 1, "maxDepth": 1, "decisions": 2},
+    "ticksLog": [
+      {"tick": 1, "task": "go_shelf", "status": "running", "replanned": true, "planned": ["go_shelf", "pick", "carry", "drop"], "remaining": ["go_shelf", "pick", "carry", "drop"], "violation": null},
+      {"tick": 2, "task": "go_truck", "status": "success", "replanned": true, "planned": ["go_truck", "pick", "carry", "drop"], "remaining": ["pick", "carry", "drop"], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 0, "replanTarget": "get_package", "method": null, "failedConditions": ["shelf_blocked"]}},
+      {"tick": 3, "task": "pick", "status": "success", "replanned": false, "planned": [], "remaining": ["carry", "drop"], "violation": null},
+      {"tick": 4, "task": "carry", "status": "success", "replanned": false, "planned": [], "remaining": ["drop"], "violation": null},
+      {"tick": 5, "task": "drop", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ],
+    "replans": [
+      {"tick": 1, "trigger": "NoPlan", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": [], "inserted": 4},
+      {"tick": 2, "trigger": "InfeasibleTask", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": ["go_shelf", "pick", "carry", "drop"], "inserted": 4}
+    ],
+    "aborts": [
+      {"tick": 2, "task": "go_shelf"}
+    ]
+  }
+}
