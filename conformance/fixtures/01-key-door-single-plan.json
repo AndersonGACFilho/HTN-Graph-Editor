@@ -1,0 +1,53 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "01-key-door-single-plan",
+  "title": "Key-door domain finishes with one plan and no replan",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "go_to_key": {"pre": {"has_key": ["=", false]}, "eff": {"at_key": ["=", true], "at_door": ["=", false]}},
+      "pickup_key": {"pre": {"at_key": ["=", true], "has_key": ["=", false]}, "eff": {"has_key": ["=", true]}},
+      "go_to_door": {"pre": {"has_key": ["=", true], "door_open": ["=", false]}, "eff": {"at_door": ["=", true], "at_key": ["=", false]}},
+      "open_door": {"pre": {"at_door": ["=", true], "has_key": ["=", true], "door_open": ["=", false]}, "eff": {"door_open": ["=", true]}},
+      "go_to_goal": {"pre": {"door_open": ["=", true], "done": ["=", false]}, "eff": {"done": ["=", true], "at_door": ["=", false]}}
+    },
+    "compounds": {
+      "escape": [
+        {"id": "escape.exit_through_open_door", "pre": {"done": ["=", false], "door_open": ["=", true]}, "subtasks": ["go_to_goal"]},
+        {"id": "escape.prepare_and_exit", "pre": {"done": ["=", false], "door_open": ["=", false]}, "subtasks": ["ensure_has_key", "ensure_door_open", "go_to_goal"]}
+      ],
+      "ensure_has_key": [
+        {"id": "ensure_has_key.already_has_key", "pre": {"has_key": ["=", true]}, "subtasks": []},
+        {"id": "ensure_has_key.acquire_key", "pre": {"has_key": ["=", false]}, "subtasks": ["go_to_key", "pickup_key"]}
+      ],
+      "ensure_door_open": [
+        {"id": "ensure_door_open.already_open", "pre": {"door_open": ["=", true]}, "subtasks": []},
+        {"id": "ensure_door_open.open_door", "pre": {"door_open": ["=", false], "has_key": ["=", true]}, "subtasks": ["go_to_door", "open_door"]}
+      ]
+    },
+    "roots": ["escape"]
+  },
+  "state": {"has_key": false, "at_key": false, "at_door": false, "door_open": false, "done": false},
+  "changes": {"1": {"at_key": true}, "2": {"has_key": true}, "3": {"at_key": false, "at_door": true}, "4": {"door_open": true}, "5": {"at_door": false, "done": true}},
+  "goal": {"done": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 5,
+    "succeeded": true,
+    "plans": [
+      [{"method": "ensure_has_key.acquire_key", "compound": "ensure_has_key", "start": 0, "end": 2, "depth": 1, "candidates": ["ensure_has_key.acquire_key"], "failed": []}, {"method": "ensure_door_open.open_door", "compound": "ensure_door_open", "start": 2, "end": 4, "depth": 1, "candidates": ["ensure_door_open.open_door"], "failed": []}, {"method": "escape.prepare_and_exit", "compound": "escape", "start": 0, "end": 5, "depth": 0, "candidates": ["escape.prepare_and_exit"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["escape.prepare_and_exit", "ensure_has_key.acquire_key", "ensure_door_open.open_door"], "tried": ["escape.prepare_and_exit", "ensure_has_key.acquire_key", "ensure_door_open.open_door"], "backtracks": 0, "maxDepth": 1}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 3, "tried": 3, "backtracks": 0, "maxDepth": 1, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "go_to_key", "status": "success", "replanned": true, "planned": ["go_to_key", "pickup_key", "go_to_door", "open_door", "go_to_goal"], "remaining": ["pickup_key", "go_to_door", "open_door", "go_to_goal"], "violation": null},
+      {"tick": 2, "task": "pickup_key", "status": "success", "replanned": false, "planned": [], "remaining": ["go_to_door", "open_door", "go_to_goal"], "violation": null},
+      {"tick": 3, "task": "go_to_door", "status": "success", "replanned": false, "planned": [], "remaining": ["open_door", "go_to_goal"], "violation": null},
+      {"tick": 4, "task": "open_door", "status": "success", "replanned": false, "planned": [], "remaining": ["go_to_goal"], "violation": null},
+      {"tick": 5, "task": "go_to_goal", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ]
+  }
+}

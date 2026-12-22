@@ -1,0 +1,40 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "11-budget-truncation",
+  "title": "An episode truncated by the tick budget does not succeed",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "walk_bridge": {"eff": {"across": ["=", true]}}
+    },
+    "compounds": {
+      "cross_bridge": [
+        {"id": "cross_bridge.walk", "pre": {"across": ["=", false]}, "subtasks": ["walk_bridge"]}
+      ]
+    },
+    "roots": ["cross_bridge"]
+  },
+  "state": {"dead": false, "across": false},
+  "scripts": {"walk_bridge": ["running", "running", "running", "running", "running", "running", "running", "running", "running", "running"]},
+  "goal": {"across": ["=", true]},
+  "terminal": {"dead": ["=", true]},
+  "maxTicks": 3,
+  "expected": {
+    "end": "budget",
+    "ticks": 3,
+    "succeeded": false,
+    "plans": [
+      [{"method": "cross_bridge.walk", "compound": "cross_bridge", "start": 0, "end": 1, "depth": 0, "candidates": ["cross_bridge.walk"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["cross_bridge.walk"], "tried": ["cross_bridge.walk"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 1, "tried": 1, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "walk_bridge", "status": "running", "replanned": true, "planned": ["walk_bridge"], "remaining": ["walk_bridge"], "violation": null},
+      {"tick": 2, "task": "walk_bridge", "status": "running", "replanned": false, "planned": [], "remaining": ["walk_bridge"], "violation": null},
+      {"tick": 3, "task": "walk_bridge", "status": "running", "replanned": false, "planned": [], "remaining": ["walk_bridge"], "violation": null}
+    ]
+  }
+}

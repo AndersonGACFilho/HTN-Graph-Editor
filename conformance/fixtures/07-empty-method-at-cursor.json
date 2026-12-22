@@ -1,0 +1,50 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "07-empty-method-at-cursor",
+  "title": "An empty method at the cursor is not opened and keeps its preconditions",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "walk": {"eff": {"near": ["=", true]}},
+      "draw_weapon": {"eff": {"armed": ["=", true]}},
+      "strike": {"pre": {"armed": ["=", true], "near": ["=", true]}, "eff": {"target_down": ["=", true]}}
+    },
+    "compounds": {
+      "approach": [
+        {"id": "approach.already_near", "pre": {"near": ["=", true]}, "subtasks": []},
+        {"id": "approach.walk", "pre": {"near": ["=", false]}, "subtasks": ["walk"]}
+      ],
+      "ensure_armed": [
+        {"id": "ensure_armed.already_armed", "pre": {"armed": ["=", true]}, "subtasks": []},
+        {"id": "ensure_armed.draw_weapon", "pre": {"armed": ["=", false]}, "subtasks": ["draw_weapon"]}
+      ],
+      "strike_target": [
+        {"id": "strike_target.strike", "pre": {"target_down": ["=", false]}, "subtasks": ["strike"]}
+      ]
+    },
+    "roots": ["approach", "ensure_armed", "strike_target"]
+  },
+  "state": {"near": false, "armed": true, "target_down": false},
+  "changes": {"1": {"near": true, "armed": false}, "2": {"armed": true}, "3": {"target_down": true}},
+  "goal": {"target_down": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 3,
+    "succeeded": true,
+    "plans": [
+      [{"method": "approach.walk", "compound": "approach", "start": 0, "end": 1, "depth": 0, "candidates": ["approach.walk"], "failed": []}, {"method": "ensure_armed.already_armed", "compound": "ensure_armed", "start": 1, "end": 1, "depth": 0, "candidates": ["ensure_armed.already_armed"], "failed": []}, {"method": "strike_target.strike", "compound": "strike_target", "start": 1, "end": 2, "depth": 0, "candidates": ["strike_target.strike"], "failed": []}],
+      [{"method": "approach.already_near", "compound": "approach", "start": 0, "end": 0, "depth": 0, "candidates": ["approach.already_near"], "failed": []}, {"method": "ensure_armed.draw_weapon", "compound": "ensure_armed", "start": 0, "end": 1, "depth": 0, "candidates": ["ensure_armed.draw_weapon"], "failed": []}, {"method": "strike_target.strike", "compound": "strike_target", "start": 1, "end": 2, "depth": 0, "candidates": ["strike_target.strike"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["approach.walk", "ensure_armed.already_armed", "strike_target.strike"], "tried": ["approach.walk", "ensure_armed.already_armed", "strike_target.strike"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["approach.already_near", "ensure_armed.draw_weapon", "strike_target.strike"], "tried": ["approach.already_near", "ensure_armed.draw_weapon", "strike_target.strike"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 6, "tried": 6, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "walk", "status": "success", "replanned": true, "planned": ["walk", "strike"], "remaining": ["strike"], "violation": null},
+      {"tick": 2, "task": "draw_weapon", "status": "success", "replanned": true, "planned": ["draw_weapon", "strike"], "remaining": ["strike"], "violation": {"kind": "UNJUSTIFIED_METHOD", "planIndex": 0, "replanTarget": "ensure_armed", "method": "ensure_armed.already_armed", "failedConditions": ["armed"]}},
+      {"tick": 3, "task": "strike", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ]
+  }
+}

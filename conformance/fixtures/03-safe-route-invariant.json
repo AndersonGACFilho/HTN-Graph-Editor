@@ -1,0 +1,43 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "03-safe-route-invariant",
+  "title": "Safe route with route_is_dangerous as invariant is unjustified when the danger ends",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "take_detour": {"eff": {"on_detour": ["=", true]}},
+      "cross_detour": {"pre": {"on_detour": ["=", true]}, "eff": {"at_exit": ["=", true]}},
+      "walk_direct": {"eff": {"at_exit": ["=", true]}}
+    },
+    "compounds": {
+      "reach_exit": [
+        {"id": "reach_exit.safe_route", "pre": {"at_exit": ["=", false]}, "inv": {"route_is_dangerous": ["=", true]}, "subtasks": ["take_detour", "cross_detour"]},
+        {"id": "reach_exit.direct_route", "pre": {"at_exit": ["=", false], "route_is_dangerous": ["=", false]}, "subtasks": ["walk_direct"]}
+      ]
+    },
+    "roots": ["reach_exit"]
+  },
+  "state": {"route_is_dangerous": true, "at_exit": false, "on_detour": false},
+  "changes": {"1": {"route_is_dangerous": false}, "2": {"at_exit": true}},
+  "scripts": {"take_detour": ["running", "running"]},
+  "goal": {"at_exit": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "reach_exit.safe_route", "compound": "reach_exit", "start": 0, "end": 2, "depth": 0, "candidates": ["reach_exit.safe_route"], "failed": []}],
+      [{"method": "reach_exit.direct_route", "compound": "reach_exit", "start": 0, "end": 1, "depth": 0, "candidates": ["reach_exit.direct_route"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["reach_exit.safe_route"], "tried": ["reach_exit.safe_route"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["reach_exit.direct_route"], "tried": ["reach_exit.direct_route"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 2, "tried": 2, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "take_detour", "status": "running", "replanned": true, "planned": ["take_detour", "cross_detour"], "remaining": ["take_detour", "cross_detour"], "violation": null},
+      {"tick": 2, "task": "walk_direct", "status": "success", "replanned": true, "planned": ["walk_direct"], "remaining": [], "violation": {"kind": "UNJUSTIFIED_METHOD", "planIndex": 0, "replanTarget": "reach_exit", "method": "reach_exit.safe_route", "failedConditions": ["route_is_dangerous"]}}
+    ]
+  }
+}

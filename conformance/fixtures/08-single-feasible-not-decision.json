@@ -1,0 +1,45 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "08-single-feasible-not-decision",
+  "title": "A compound with one feasible method is not a decision",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "go_left": {"eff": {"route_done": ["=", true]}},
+      "go_right": {"eff": {"route_done": ["=", true]}},
+      "unlock_gate": {"eff": {"gate_open": ["=", true]}},
+      "force_gate": {"eff": {"gate_open": ["=", true]}}
+    },
+    "compounds": {
+      "pick_route": [
+        {"id": "pick_route.left", "pre": {"route_done": ["=", false]}, "subtasks": ["go_left"]},
+        {"id": "pick_route.right", "pre": {"route_done": ["=", false]}, "subtasks": ["go_right"]}
+      ],
+      "open_gate": [
+        {"id": "open_gate.with_key", "pre": {"has_key": ["=", true], "gate_open": ["=", false]}, "subtasks": ["unlock_gate"]},
+        {"id": "open_gate.force", "pre": {"strength": [">=", 5]}, "subtasks": ["force_gate"]}
+      ]
+    },
+    "roots": ["pick_route", "open_gate"]
+  },
+  "state": {"has_key": true, "strength": 3, "route_done": false, "gate_open": false},
+  "changes": {"1": {"route_done": true}, "2": {"gate_open": true}},
+  "goal": {"route_done": ["=", true], "gate_open": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "pick_route.left", "compound": "pick_route", "start": 0, "end": 1, "depth": 0, "candidates": ["pick_route.left", "pick_route.right"], "failed": []}, {"method": "open_gate.with_key", "compound": "open_gate", "start": 1, "end": 2, "depth": 0, "candidates": ["open_gate.with_key"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["pick_route.left", "pick_route.right", "open_gate.with_key"], "tried": ["pick_route.left", "open_gate.with_key"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 3, "tried": 2, "backtracks": 0, "maxDepth": 0, "decisions": 1},
+    "ticksLog": [
+      {"tick": 1, "task": "go_left", "status": "success", "replanned": true, "planned": ["go_left", "unlock_gate"], "remaining": ["unlock_gate"], "violation": null},
+      {"tick": 2, "task": "unlock_gate", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ]
+  }
+}

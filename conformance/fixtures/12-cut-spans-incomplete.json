@@ -1,0 +1,64 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "12-cut-spans-incomplete",
+  "title": "Spans cut by a failure or a replan report incomplete returns",
+  "requires": ["planning", "execution", "planningCost", "returns"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "load": {"eff": {"cargo_loaded": ["=", true]}},
+      "drive_a": {},
+      "drive_b": {},
+      "board": {},
+      "fly": {},
+      "sail": {},
+      "unload": {"pre": {"cargo_loaded": ["=", true]}, "eff": {"delivered": ["=", true]}}
+    },
+    "compounds": {
+      "deliver": [
+        {"id": "deliver.by_road", "pre": {"delivered": ["=", false], "road_open": ["=", true]}, "subtasks": ["load", "travel_road", "unload"]},
+        {"id": "deliver.by_air", "pre": {"delivered": ["=", false]}, "inv": {"weather_clear": ["=", true]}, "subtasks": ["load", "board", "fly", "unload"]},
+        {"id": "deliver.by_boat", "pre": {"delivered": ["=", false]}, "subtasks": ["load", "sail", "unload"]}
+      ],
+      "travel_road": [
+        {"id": "travel_road.drive", "subtasks": ["drive_a", "drive_b"]}
+      ]
+    },
+    "roots": ["deliver"]
+  },
+  "state": {"cargo_loaded": false, "delivered": false, "road_open": true, "weather_clear": true},
+  "changes": {"1": {"cargo_loaded": true}, "3": {"road_open": false}, "4": {"weather_clear": false}, "7": {"delivered": true}},
+  "scripts": {"drive_b": ["failure"]},
+  "goal": {"delivered": ["=", true]},
+  "rewards": {"load": 1.0, "drive_a": 2.0, "drive_b": 3.0, "unload": 4.0, "board": 5.0, "fly": 6.0, "sail": 7.0},
+  "expected": {
+    "end": "goal",
+    "ticks": 7,
+    "succeeded": true,
+    "plans": [
+      [{"method": "travel_road.drive", "compound": "travel_road", "start": 1, "end": 3, "depth": 1, "candidates": ["travel_road.drive"], "failed": []}, {"method": "deliver.by_road", "compound": "deliver", "start": 0, "end": 4, "depth": 0, "candidates": ["deliver.by_road", "deliver.by_air", "deliver.by_boat"], "failed": []}],
+      [{"method": "deliver.by_air", "compound": "deliver", "start": 0, "end": 4, "depth": 0, "candidates": ["deliver.by_air", "deliver.by_boat"], "failed": []}],
+      [{"method": "deliver.by_boat", "compound": "deliver", "start": 0, "end": 3, "depth": 0, "candidates": ["deliver.by_boat"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["deliver.by_road", "deliver.by_air", "deliver.by_boat", "travel_road.drive"], "tried": ["deliver.by_road", "travel_road.drive"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["deliver.by_air", "deliver.by_boat"], "tried": ["deliver.by_air"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["deliver.by_boat"], "tried": ["deliver.by_boat"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 3, "replans": 2, "feasible": 7, "tried": 4, "backtracks": 0, "maxDepth": 1, "decisions": 2},
+    "ticksLog": [
+      {"tick": 1, "task": "load", "status": "success", "replanned": true, "planned": ["load", "drive_a", "drive_b", "unload"], "remaining": ["drive_a", "drive_b", "unload"], "violation": null},
+      {"tick": 2, "task": "drive_a", "status": "success", "replanned": false, "planned": [], "remaining": ["drive_b", "unload"], "violation": null},
+      {"tick": 3, "task": "drive_b", "status": "failure", "replanned": false, "planned": [], "remaining": [], "violation": null},
+      {"tick": 4, "task": "load", "status": "success", "replanned": true, "planned": ["load", "board", "fly", "unload"], "remaining": ["board", "fly", "unload"], "violation": null},
+      {"tick": 5, "task": "load", "status": "success", "replanned": true, "planned": ["load", "sail", "unload"], "remaining": ["sail", "unload"], "violation": {"kind": "UNJUSTIFIED_METHOD", "planIndex": 0, "replanTarget": "deliver", "method": "deliver.by_air", "failedConditions": ["weather_clear"]}},
+      {"tick": 6, "task": "sail", "status": "success", "replanned": false, "planned": [], "remaining": ["unload"], "violation": null},
+      {"tick": 7, "task": "unload", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ],
+    "returns": [
+      {"reason": "failure", "returns": [{"method": "travel_road.drive", "value": 2.0, "steps": 1, "duration": 1.0, "complete": false}, {"method": "deliver.by_road", "value": 2.98, "steps": 2, "duration": 2.0, "complete": false}]},
+      {"reason": "violation", "returns": [{"method": "deliver.by_air", "value": 1.0, "steps": 1, "duration": 1.0, "complete": false}]},
+      {"reason": "end", "returns": [{"method": "deliver.by_boat", "value": 11.8504, "steps": 3, "duration": 3.0, "complete": true}]}
+    ]
+  }
+}

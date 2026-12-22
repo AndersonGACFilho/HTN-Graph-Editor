@@ -1,0 +1,43 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "09-declared-heuristic-ties",
+  "title": "Declared heuristic keeps port order on equal scores",
+  "requires": ["planning", "execution", "planningCost", "declaredHeuristic"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "fill_bucket": {"pre": {"has_bucket": ["=", true]}, "eff": {"gathered": ["=", true]}},
+      "pick_berries": {"eff": {"gathered": ["=", true]}},
+      "chop_wood": {"eff": {"gathered": ["=", true]}},
+      "mine_stone": {"eff": {"gathered": ["=", true]}}
+    },
+    "compounds": {
+      "gather": [
+        {"id": "gather.water", "pre": {"gathered": ["=", false]}, "subtasks": ["fill_bucket"]},
+        {"id": "gather.berries", "pre": {"gathered": ["=", false]}, "subtasks": ["pick_berries"]},
+        {"id": "gather.wood", "pre": {"gathered": ["=", false]}, "subtasks": ["chop_wood"]},
+        {"id": "gather.stone", "pre": {"gathered": ["=", false]}, "subtasks": ["mine_stone"]}
+      ]
+    },
+    "roots": ["gather"]
+  },
+  "strategy": {"kind": "declaredHeuristic", "scores": {"gather.berries": {"constant": 1}, "gather.wood": {"stateKey": "forest_distance"}, "gather.stone": {"constant": 1}}},
+  "state": {"has_bucket": false, "forest_distance": 2, "gathered": false},
+  "changes": {"1": {"gathered": true}},
+  "goal": {"gathered": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 1,
+    "succeeded": true,
+    "plans": [
+      [{"method": "gather.berries", "compound": "gather", "start": 0, "end": 1, "depth": 0, "candidates": ["gather.water", "gather.berries", "gather.stone", "gather.wood"], "failed": ["gather.water"]}]
+    ],
+    "planStats": [
+      {"feasible": ["gather.water", "gather.berries", "gather.wood", "gather.stone"], "tried": ["gather.water", "gather.berries"], "backtracks": 1, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 4, "tried": 2, "backtracks": 1, "maxDepth": 0, "decisions": 1},
+    "ticksLog": [
+      {"tick": 1, "task": "pick_berries", "status": "success", "replanned": true, "planned": ["pick_berries"], "remaining": [], "violation": null}
+    ]
+  }
+}

@@ -1,0 +1,39 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "02-opened-method-without-invariants",
+  "title": "An opened method without invariants never becomes unjustified",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "fill_bucket": {"pre": {"at_well": ["=", true]}, "eff": {"bucket_full": ["=", true]}},
+      "carry_bucket": {"pre": {"bucket_full": ["=", true]}, "eff": {"delivered": ["=", true], "bucket_full": ["=", false]}}
+    },
+    "compounds": {
+      "fetch_water": [
+        {"id": "fetch_water.already_delivered", "pre": {"delivered": ["=", true]}, "subtasks": []},
+        {"id": "fetch_water.fill_and_carry", "pre": {"bucket_full": ["=", false]}, "subtasks": ["fill_bucket", "carry_bucket"]}
+      ]
+    },
+    "roots": ["fetch_water"]
+  },
+  "state": {"bucket_full": false, "at_well": true, "delivered": false},
+  "changes": {"1": {"bucket_full": true}, "2": {"delivered": true, "bucket_full": false}},
+  "goal": {"delivered": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "fetch_water.fill_and_carry", "compound": "fetch_water", "start": 0, "end": 2, "depth": 0, "candidates": ["fetch_water.fill_and_carry"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["fetch_water.fill_and_carry"], "tried": ["fetch_water.fill_and_carry"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 1, "tried": 1, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "fill_bucket", "status": "success", "replanned": true, "planned": ["fill_bucket", "carry_bucket"], "remaining": ["carry_bucket"], "violation": null},
+      {"tick": 2, "task": "carry_bucket", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ]
+  }
+}
