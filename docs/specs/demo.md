@@ -66,6 +66,39 @@ from `HtnAgentBehaviour` to movement on screen.
 13. With `patrol` as the only root, each completed plan replans with trigger `PlanCompleted`, so the
     robot walks the loop forever. `DemoPatrol` shows six robots doing it.
 
+### v0.1 scenarios (#29)
+
+14. `DemoV01` has 12 robots in two groups. Robots A (teal, suffix `A`) plan the root `live`, whose methods are
+    tried in priority order: `flee` (enemy within 6 m) > `investigate` (alarm raised) > `recharge` (battery low)
+    > `greet_player` (player within 3 m, not greeted for 20 s) > `greet_robot` (another robot within 4 m, not
+    greeted for 20 s) > `collect_one` (one coin) > `patrol`. Each plan is short, so priorities are re-evaluated
+    after every coin or greeting. Robots B (grey, suffix `B`) get their root from a Behavior Tree above the
+    HTN (`RobotBrain`, every 0.25 s): `recharge` while the battery is low and until it is full, else
+    `collect_coins` while coins remain, else `patrol`.
+15. `collect_coins` follows #29: `investigate_alarm`, `evade` (flee, then recurse), `next` (`go_to_coin`,
+    `pick_coin`, recurse; invariants no enemy and no alarm) and `done`. With `n` coins the plan has `n` walk and
+    pick pairs with `collect_coins.next` nested to depth `n − 1`. `go_to_coin` walks, takes the platform route
+    (invariant: platforms stable, two jumps) or the bridge. All effects are `PlanOnly`.
+16. Interactions: greeting robots walk to each other, face each other and wave (the jump clip), then exchange
+    the coin each is heading to, so each avoids the other's coin (`known_claims` counts what a robot learned).
+    A robot near the player stops, turns to the player and waves.
+17. A robot that sees the player (12 m, 60°, line of sight) raises `alarm_raised` on the world's channel;
+    every robot investigates the last seen position; the alarm clears 12 s after the last sighting. The world's
+    planning queue serves 2 plans per frame.
+18. Real-time debugging: a label above every robot shows its current task (or its stop reason). The side panel
+    opens for the robot the camera follows (Tab) or the nearest robot within 5 m of the player, and shows the
+    group, roots, current task and status, the plan with its cursor, the method choice of each decomposition
+    (chosen method, tried ones, and for the others the facts they need now), the blackboard, the last 8
+    replans (trigger, scope, violation) and the planning cost; plus the queue's pending count.
+19. Debug keys: F1 panel and labels, F2 add or remove 12 robots, F3 drop the falling platforms, F4 battery to
+    0.2 on the selected robot, F5 alarm at the player, F6 island wave, F7 jump trap (the landing platform of the
+    next jump falls 0.3 s after take-off).
+
+Scripts per scenario (open `DemoV01`, press Play): coins: watch robots B plan the whole wave and robots A one
+coin at a time; enemy: walk a robot near the yard and watch `flee`; platform: press F6, then F3 while a robot
+heads for the island, and watch it switch to the bridge; failed jump: F6, F7, and watch the fall, recovery and
+`ActionFailed` replan; alarm: step in front of a robot or press F5; battery: select a robot B and press F4.
+
 ## Errors
 
 - A robot without `RobotServices`, a patrol cursor or a waypoint logs an error naming the robot, and

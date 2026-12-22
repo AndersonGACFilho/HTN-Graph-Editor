@@ -17,6 +17,7 @@ namespace HtnGraph.Demo.Editor
     public static class DemoSmokeCheck
     {
         private const string ActiveKey = "HtnDemoSmokeCheck";
+        private const string ScenarioKey = "HtnDemoSmokeScenario";
         private const float PatrolSeconds = 8f;
         private const float StressSeconds = 8f;
 
@@ -37,8 +38,21 @@ namespace HtnGraph.Demo.Editor
         [MenuItem("HTN Demo/Run Smoke Check")]
         public static void Run()
         {
-            EditorSceneManager.OpenScene("Assets/Demo/Scenes/DemoPatrol.unity");
+            Start("DemoPatrol", false);
+        }
+
+        /// <summary>Plays DemoV01 for 20 s and logs every robot's mode, current task, replans and stop reason.</summary>
+        [MenuItem("HTN Demo/Run Scenario Check")]
+        public static void RunScenario()
+        {
+            Start("DemoV01", true);
+        }
+
+        private static void Start(string scene, bool scenario)
+        {
+            EditorSceneManager.OpenScene("Assets/Demo/Scenes/" + scene + ".unity");
             SessionState.SetBool(ActiveKey, true);
+            SessionState.SetBool(ScenarioKey, scenario);
             EditorApplication.update -= Step;
             EditorApplication.update += Step;
             EditorApplication.EnterPlaymode();
@@ -64,6 +78,21 @@ namespace HtnGraph.Demo.Editor
             }
 
             _frames++;
+            if (SessionState.GetBool(ScenarioKey, false))
+            {
+                if (now - _phaseStart >= 20f)
+                {
+                    var lines = Object.FindObjectsByType<HtnGraph.Demo.Ui.RobotDebugRecorder>().OrderBy(r => r.name).Select(r =>
+                        r.name + " [" + r.Mode + "] roots " + string.Join(",", r.Agent?.RootTasks.Select(t => t.Id) ?? new string[0])
+                        + " task " + (r.Agent?.Plan.Current?.Id ?? "-") + " stop " + (r.Agent?.StopReason?.ToString() ?? "-")
+                        + " plans " + r.Cost.PlansBuilt + " | " + string.Join(" ; ", r.History.Take(3)));
+                    Debug.Log("[HTN Demo smoke] scenario after 20 s:\n" + string.Join("\n", lines));
+                    Finish();
+                }
+
+                return;
+            }
+
             if (_phase == 0 && now - _phaseStart >= PatrolSeconds)
             {
                 var report = Starts.Keys.OrderBy(r => r.name).Select(r => r.name + ": ticks " + (r.Agent?.TickCount ?? 0)

@@ -22,6 +22,9 @@ namespace HtnGraph.Demo.Robots
         private Vector3 _to;
         private float _progress;
 
+        /// <summary>Link of the current or last jump, or null.</summary>
+        public JumpLink CurrentLink => _link;
+
         /// <summary>Progress of the current or last jump.</summary>
         public JumpState State { get; private set; }
 
