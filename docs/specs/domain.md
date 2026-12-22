@@ -3,7 +3,8 @@
 ## Scope
 
 The task model: primitive tasks, compound tasks, methods and the immutable domain that holds them,
-with stable IDs (#11). The fluent builder (#12) and the validator (#13) extend this file.
+with stable IDs (#11); the fluent builder that produces the same model from code (#12). The
+validator (#13) extends this file.
 
 ## Concepts
 
@@ -109,6 +110,124 @@ domain "combat" from [attack]
 15. After building, nothing in the domain can change, so it is safe to share between agents and
     threads for reading. No static mutable state.
 
+### Builder
+
+The code path builds the same domain as the graph editor, so validation, logging and debugging
+behave the same. A compound chooses among its methods, and each method has conditions and ordered
+subtasks (instead of Fluid HTN's `Select`/`Sequence`). The spec has no builder.
+
+#### Recording and building
+
+16. Builder objects only record declarations; every model object is created when the domain is
+    built, by an internal assembler. This leaves the builder free to use the design's names
+    (`Compound`, `Method`, `Action`, `Condition`, `Effect`, `Task`).
+17. `End()` only navigates: every declaration is registered when it is made, so a missing `End()`
+    changes only the static type of the chain, and a sub-builder kept in a variable can still be
+    used before building.
+18. A builder builds once; building again, or using any builder after building, fails.
+19. Building first collects every builder problem (rules 21–30) without stopping, and fails with
+    all of them at once; with none, it creates the objects and builds the domain, whose own problems
+    (rule 12) propagate unchanged.
+20. Missing arguments and blank names fail at once; everything that depends on other declarations
+    (derived IDs, references, duplicates) is checked when building.
+
+#### IDs
+
+21. The domain, compound and primitive IDs are the explicit ID or the ID derived from the name
+    (rule 5). A method ID is the explicit full method ID or `<compound ID>.<derived segment>`. A
+    name that yields no ID is reported as `Cannot derive an ID from <kind> name '<name>'; pass an
+    explicit id`.
+22. Two compounds with the same resulting ID: `Compound ID '<id>' is declared twice`; two methods:
+    `Method ID '<id>' is declared twice`; two `Action` declarations with the same primitive ID:
+    `Primitive '<id>' is declared twice; use UsePrimitive to reuse it`. A compound and a primitive
+    may share an ID.
+
+#### Subtasks and ports
+
+23. A method's subtasks are its `Action`, `UsePrimitive`, `Call` and `Task` calls, in call order,
+    which is the port order. Conditions and invariants may be interleaved without changing ports.
+24. `Call(nameOrId)` resolves, when building, among the compounds declared in the builder and the
+    included ones: first by exact name, then by exact ID. Several compounds with the name:
+    `Call '<x>' in method '<id>' is ambiguous: <ids>`; none: `Method '<id>' calls unknown compound
+    '<x>'`. Forward references and recursion are allowed.
+25. `UsePrimitive(nameOrId)` resolves the same way among the primitives declared with `Action`
+    anywhere in the builder and the included ones (`UsePrimitive '<x>' in method '<id>' is
+    ambiguous: <ids>`, `Method '<id>' uses unknown primitive '<x>'`); the result is the declared
+    instance, so the primitive is shared, not copied.
+26. `Task(task)` adds the given object as is; an unsupported task type fails at once.
+
+#### Constraints and effects
+
+27. A constraint or effect set object is used as given. An inline definition
+    (`Condition(name, define)`, `Invariant(name, define)`, `Effect(name, type, define)`) is created
+    at once and registered in the builder's library.
+28. A reference by name resolves, when building, against the builder's libraries: registered
+    entries, inline definitions anywhere in the builder (whatever their order) and the qualified
+    entries of included domains. An unknown name: `Method '<id>' references unknown constraint
+    '<name>'` or `Primitive '<id>' references unknown effect set '<name>'`. Two different definitions
+    under one name: `Two different constraints named '<name>'` (or effect sets); an equal
+    definition registered twice is kept once.
+29. The built domain's libraries are the builder's; the domain then adds anything used by object
+    and not registered (rule 12).
+
+#### Include
+
+30. Including a domain copies it under the qualifier of its ID:
+    - its compounds, methods and primitives are cloned with qualified IDs (rule 6); compound and
+      primitive names become `<domain name>/<name>` (`Combat/Attack`); method names are kept;
+    - its constraints and effect sets are cloned as `<domain name>/<name>` with the same
+      conditions or effects, and registered in the builder's libraries;
+    - the clone keeps the structure: subtasks, recursion, reuse, conditions, invariants, effects,
+      Behavior tags and action IDs map to the clones of the same originals; world state keys and
+      action IDs are never qualified;
+    - including a domain that included others qualifies again (`movement/walk` in `combat` becomes
+      `combat/movement/walk`);
+    - included compounds follow the local ones, in include order;
+    - including the same domain twice is a no-op; two different domains with the same ID:
+      `Two included domains share the ID '<id>'`;
+    - local methods call included compounds by qualified name (`Combat/Attack`) or ID
+      (`combat/attack`).
+31. The included domain is never modified; it stays valid and frozen.
+32. A builder is not thread-safe; the built domain is immutable.
+
+Examples:
+
+```csharp
+var domain = new DomainBuilder("MyDomain")
+    .Compound("Get C")
+        .Method("Já tem A e B")
+            .Condition(hasAandB)
+            .Condition(hasNotC)
+            .Action("Get C").Do("demo.get_c").Effect(gainC).End()
+        .End()
+        .Method("Pegar A e B")
+            .Condition(hasNotAnorB)
+            .Action("Get A").Do("demo.get_a").Effect(gainA).End()
+            .Action("Get B").Do("demo.get_b").Effect(gainB).End()
+        .End()
+    .End()
+    .Build();
+// Domain "mydomain"; compound "get_c" with methods "get_c.ja_tem_a_e_b" and
+// "get_c.pegar_a_e_b"; primitives "get_c", "get_a", "get_b".
+
+var combat = new DomainBuilder("Combat")
+    .Compound("Attack").Behavior()
+        .Method("Fire", "attack.fire")
+            .Condition("Can Shoot", c => c.Greater("Ammo", 0))
+            .Action("Aim").Do("demo.aim").End()
+            .Action("Shoot").Do("demo.shoot").Effect("Shoot", EffectType.PlanAndExecute, e => e.Subtract("Ammo", 1)).End()
+            .Call("Attack")
+        .End()
+        .Method("Reload")
+            .Condition("No Ammo", c => c.LessOrEqual("Ammo", 0))
+            .Action("Reload").Do("demo.reload").Effect("Refill", EffectType.PlanAndExecute, e => e.Set("Ammo", 6)).End()
+            .UsePrimitive("Aim")
+        .End()
+    .End()
+    .Build();
+// attack.fire -> [aim, shoot, attack]; attack.reload -> [reload, aim] (same aim instance).
+```
+
 ## Errors
 
 - Invalid IDs and blank names, a duplicate method ID in one compound, and the problems of rule 12:
@@ -119,6 +238,10 @@ domain "combat" from [attack]
   `Task '<id>' has unsupported type <full type name>; use PrimitiveTask or CompoundTask`.
 - Adding a method to a frozen compound: `Compound '<id>' belongs to a built domain and cannot change`.
 - An unknown ID in a lookup: `Domain '<id>' has no <compound|primitive|method> '<id>'`.
+- Builder problems (rules 21–30) are reported together in the same form as domain problems;
+  building twice or using a builder after building:
+  `The builder has already built its domain`; binding a second action:
+  `Primitive '<name>' already has an action`.
 - A name that yields no segment, an invalid qualifier, and asking for the compound of a method
   outside the domain are argument errors; missing collections, elements, states or destinations
   are programming errors.
@@ -142,3 +265,8 @@ domain "combat" from [attack]
   `KeyNotFoundException`; `StableId.FromName`, `StableId.Qualify` and `Domain.GetOwner` throw
   `ArgumentException`; null arguments throw `ArgumentNullException`.
 - The task types are sealed in v0.1.
+- The builder types are `DomainBuilder`, `CompoundBuilder`, `MethodBuilder` and
+  `PrimitiveBuilder`; the internal `DomainAssembler` resolves references and clones includes.
+  Builder problems throw `DomainDefinitionException`; misuse after building throws
+  `InvalidOperationException`.
+- Lambda actions (`.Do(ctx => ...)`) arrive with the action contract (#21).
