@@ -1,140 +1,77 @@
-﻿### OS
+# Operating system and IDE files, at any depth
 .DS_Store
 Thumbs.db
 Desktop.ini
-
-### IDEs (JetBrains, Visual Studio, VS Code)
 .idea/
-.idea_modules/
-*.iws
-out/
-cmake-build-*/
 .vs/
-.vscode/*
-!.vscode/settings.json
-!.vscode/extensions.json
-*.suo
-*.user
-*.userprefs
-*.VC.db
-*.opendb
-*.opensdf
-*.sdf
+.vscode/
+*.swp
 
-### Unity
-# The Unity project lives at the repository root until milestone 0 moves it
-# into unity/; both locations are covered. Drop the root entries after the move.
-/[Ll]ibrary/
-/[Tt]emp/
-/[Oo]bj/
-/[Bb]uild/
-/[Bb]uilds/
-/[Ll]ogs/
-/[Uu]ser[Ss]ettings/
-/[Mm]emoryCaptures/
-/[Rr]ecordings/
-/[Aa]ssets/Plugins/Editor/JetBrains*
-/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
-/[Aa]ssets/[Ss]treamingAssets/aa.meta
-/[Aa]ssets/[Ss]treamingAssets/aa/*
-
+# Unity build directories under unity/ (safety net; unity/.gitignore holds the full Unity rules)
 /unity/[Ll]ibrary/
 /unity/[Tt]emp/
+/unity/[Ll]ogs/
+/unity/[Uu]ser[Ss]ettings/
 /unity/[Oo]bj/
 /unity/[Bb]uild/
 /unity/[Bb]uilds/
-/unity/[Ll]ogs/
-/unity/[Uu]ser[Ss]ettings/
 /unity/[Mm]emoryCaptures/
 /unity/[Rr]ecordings/
-/unity/[Aa]ssets/Plugins/Editor/JetBrains*
-/unity/[Aa]ssets/[Aa]ddressable[Aa]ssets[Dd]ata/*/*.bin*
-/unity/[Aa]ssets/[Ss]treamingAssets/aa.meta
-/unity/[Aa]ssets/[Ss]treamingAssets/aa/*
 
-# Generated solution and project files
-ExportedObj/
-.consulo/
-*.csproj
-*.unityproj
-*.sln
-*.tmp
-*.pidb
-*.booproj
-*.svd
-*.pdb
-*.mdb
-*.pidb.meta
-*.pdb.meta
-*.mdb.meta
-sysinfo.txt
-crashlytics-build.properties
+# Unreal project under unreal/, at any depth so plugin folders are covered too
+/unreal/**/Binaries/
+/unreal/**/Intermediate/
+/unreal/**/Saved/
+/unreal/**/DerivedDataCache/
+/unreal/**/.vs/
+/unreal/**/*.sln
+/unreal/**/*.VC.db
+/unreal/**/*.xcodeproj
+/unreal/**/*.xcworkspace
+/unreal/Build/*
+!/unreal/Build/*/
+/unreal/Build/*/**
+!/unreal/Build/*/PakBlacklist*.txt
+!/unreal/Build/**/*.ico
+# Compiled artifacts, scoped to unreal/ so Unity's precompiled plugin libraries stay tracked
+/unreal/**/*.obj
+/unreal/**/*.o
+/unreal/**/*.pch
+/unreal/**/*.gch
+/unreal/**/*.lib
+/unreal/**/*.a
+/unreal/**/*.so
+/unreal/**/*.dylib
+/unreal/**/*.dll
+/unreal/**/*.exe
+/unreal/**/*.ipa
+/unreal/**/*.dSYM/
 
-# Builds
-*.apk
-*.aab
-*.unitypackage
-*.app
+# Godot 4 (.NET) project under godot/
+/godot/**/.godot/
+/godot/**/.import/
+/godot/**/.mono/
+/godot/**/bin/
+/godot/**/obj/
+/godot/**/export.cfg
+/godot/**/export_presets.cfg
+/godot/**/export_credentials.cfg
+/godot/**/*.translation
+/godot/**/mono_crash.*.json
 
-### Unreal Engine
-unreal/**/Binaries/
-unreal/**/DerivedDataCache/
-unreal/**/Intermediate/
-unreal/**/Saved/
-unreal/**/.vsconfig
-unreal/**/*.xcodeproj
-unreal/**/*.xcworkspace
-unreal/Build/*
-!unreal/Build/*/
-unreal/Build/*/**
-!unreal/Build/*/PakBlacklist*.txt
-!unreal/Build/**/*.ico
-# Compiled artifacts (scoped so Unity's precompiled plugin DLLs are not ignored)
-unreal/**/*.slo
-unreal/**/*.lo
-unreal/**/*.o
-unreal/**/*.obj
-unreal/**/*.gch
-unreal/**/*.pch
-unreal/**/*.so
-unreal/**/*.dylib
-unreal/**/*.dll
-unreal/**/*.lai
-unreal/**/*.la
-unreal/**/*.a
-unreal/**/*.lib
-unreal/**/*.exe
-unreal/**/*.out
-unreal/**/*.ipa
-unreal/**/*.dSYM/
-unreal/**/*.stackdump
+# Roblox (Rojo, Wally) project under roblox/
+/roblox/**/*.rbxl
+/roblox/**/*.rbxlx
+/roblox/**/*.rbxl.lock
+/roblox/**/*.rbxlx.lock
+/roblox/**/sourcemap.json
+/roblox/**/Packages/
+/roblox/**/ServerPackages/
+/roblox/**/DevPackages/
+/roblox/build/
 
-### Godot 4 (.NET)
-godot/**/.godot/
-godot/**/.import/
-godot/**/.mono/
-godot/**/bin/
-godot/**/obj/
-godot/**/export.cfg
-godot/**/export_presets.cfg
-godot/**/export_credentials.cfg
-godot/**/*.translation
-godot/**/data_*/
-godot/**/mono_crash.*.json
-
-### Roblox (Rojo, Wally)
-roblox/**/*.rbxl
-roblox/**/*.rbxlx
-roblox/**/*.rbxl.lock
-roblox/**/*.rbxlx.lock
-roblox/**/sourcemap.json
-roblox/**/Packages/
-roblox/**/ServerPackages/
-roblox/**/DevPackages/
-roblox/build/
-
-### Python (reinforcement learning, executable spec, conformance tooling)
-# Native *.so files are not ignored here: Unity ships them as Android/Linux plugins.
+# Python (reinforcement learning, executable spec, conformance tooling)
+# Native *.so files are not ignored globally: Unity ships them as Android/Linux plugins.
 __pycache__/
 *.py[cod]
 *$py.class

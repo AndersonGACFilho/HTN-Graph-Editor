@@ -17,13 +17,12 @@ with the reason behind every step.
 
 ## Status
 
-**Nothing is implemented yet.** The repository holds an empty Unity project, the
-issue and pull request templates, and the license. The work is fully specified
-as issues: each one is the complete specification of one pull request, ordered
-in milestones and linked by its blockers. Implementation starts with
-[milestone 0](https://github.com/AndersonGACFilho/HTN-Graph-Editor/milestone/1),
-which moves the Unity project into `unity/` and lays out the shared folders
-below.
+**Nothing is implemented yet.** The repository holds an empty Unity project in
+`unity/`, the shared folders below, the issue and pull request templates, and the
+license. The work is fully specified as issues: each one is the complete
+specification of one pull request, ordered in milestones and linked by its
+blockers, starting with
+[milestone 0](https://github.com/AndersonGACFilho/HTN-Graph-Editor/milestone/1).
 
 ## Engines
 
@@ -41,20 +40,19 @@ research prototype
 
 ## Repository layout
 
-This is the layout milestone 0 creates; today only the Unity project exists, at
-the repository root.
-
 ```text
-unity/          Unity host project; the plugin is the embedded package
-                Packages/com.andersongacfilho.htn-graph/
-unreal/         Unreal host project and the HtnGraph plugin
-godot/          Godot 4 .NET project and addon reusing the C# core (v2.0)
-roblox/         Rojo project with the Luau port and the Studio plugin (v3.0)
-conformance/    JSON fixtures and schema shared by every engine
-docs/specs/     engine-neutral specifications, one per area
-docs/adr/       architecture decision records
-learning/       private submodule: reinforcement and deep learning
+unity/          Unity host project; the plugin is the embedded package in unity/Packages/
+unreal/         Unreal host project and the HtnGraph plugin (not created yet)
+godot/          Godot 4 .NET project and addon reusing the C# core (v2.0, not created yet)
+roblox/         Rojo project with the Luau port and the Studio plugin (v3.0, not created yet)
+conformance/    Scenarios shared by every engine: schema/ and fixtures/
+docs/specs/     Engine-neutral specification, one file per area
+docs/adr/       Architecture decision records
+learning/       Private submodule: reinforcement and deep learning (not added yet)
+.github/        Issue and pull request templates, CI workflows for every engine
 ```
+
+Open `unity/` (not the repository root) in Unity Hub.
 
 The public repository builds and runs without `learning/`. The learning module
 plugs in only through public extension points: the method selection strategy,
