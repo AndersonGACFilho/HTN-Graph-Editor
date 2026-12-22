@@ -5,8 +5,8 @@
 How the planner orders and explores methods: the method selection strategy contract and its base
 implementations (#15), and the planner that turns root tasks into a plan with method-level
 backtracking and decomposition records (#16), the declared heuristic strategy (#17), and the
-planner's events and planning cost (#18). The cost-ordered heuristic (#33) and optimal search (#34)
-extend this file.
+planner's events and planning cost (#18), and the cost-ordered heuristic (#33). Optimal search
+(#34) extends this file.
 
 ## Concepts
 
@@ -176,6 +176,36 @@ extend this file.
     culture: `Planning: 1 plan (0 replans), 2 of 3 feasible methods tried, 0 backtracks, depth 0,
     1 decision, 0.05 ms`.
 
+### Cost-ordered strategy
+
+45. The strategy copies the simulated state once per call into a scratch state and never writes the
+    received state. It reads the agent's current weights once per call and uses them for every
+    comparison of that call.
+46. Each feasible method is estimated inside a trial on the scratch state, walking its subtasks in
+    port order from cost zero. A primitive whose preconditions fail makes the estimate infeasible;
+    otherwise its cost (cost.md) is added and its effects applied. A compound at nested depth `d`
+    (the method's direct subtasks are at depth 1) beyond the lookahead depth, or met with the
+    expansion budget spent, makes the estimate partial with the cost so far and stops the walk, since
+    the state after an unexpanded compound is unknown. Otherwise its feasible methods are tried in
+    port order, one expansion each, in nested trials; the first whose simulation is not infeasible is
+    kept and its cost added, a partial nested result makes the whole estimate partial, and when none
+    succeeds the estimate is infeasible. A method without subtasks is complete at zero.
+47. Complete and partial estimates come first, sorted ascending with the agent's cost model; infeasible
+    estimates come last. The sort is stable, so equal costs and infeasible methods keep port order. A
+    partial cost is an optimistic prefix, a lower bound when steps are non-negative.
+48. The strategy only orders: the result is a permutation of its input, the planner keeps
+    backtracking in that order, and an infeasible estimate, limited by the lookahead, stays offered.
+49. Worked example, objectives (time, risk): `reach_goal` offers `[short_route, safe_route]`, where
+    `short_route` is `cross_hazard` (time +2, risk +3) and `safe_route` is `detour` (time +4, risk +1).
+    Cautious weighted sum (0.2, 0.8) gives 2.8 and 1.6 and offers `[safe_route, short_route]`;
+    aggressive (0.8, 0.2) gives 2.2 and 3.4 and offers `[short_route, safe_route]`.
+50. Effect and objective errors propagate after every trial rolls back. The same inputs and weights
+    give the same order.
+51. The last estimates are kept in returned order for diagnostics; with a logger, one debug line per
+    call: `Task <compound>: cost estimates [<methodId>=<kind>:<cost>, ...]`.
+52. The strategy holds a scratch state and its last estimates, so one instance belongs to one agent.
+    A call costs at most `feasible × maxExpansions` method attempts plus their primitive effects.
+
 ## Errors
 
 - A missing compound, method list, state or generator is a programming error.
@@ -188,6 +218,9 @@ extend this file.
   `Score key '<key>' is missing from the world state.`; or not numeric:
   `Score key '<key>' holds <Kind>; expected Int or Float.`
 - A root of an unsupported task type fails with the task-type error of domain.md.
+
+- Lookahead limits: `maxDepth must be non-negative, got <value>.` and `maxExpansions must be at
+  least 1, got <value>.`
 
 ## Divergences
 
@@ -232,3 +265,6 @@ extend this file.
   `PlanningTraceKind` and `InfeasibleMethod`). `PlanningCostRecorder.Attach(planner)` returns a
   handle; `Snapshot()` returns a `PlanningCost`. The duration uses `Stopwatch.GetTimestamp`, which
   does not allocate.
+- `CostOrderedStrategy(costModel, options, logger)` with `LastEstimates`, `MethodCostEstimator`,
+  `MethodCostEstimate`, `MethodCostEstimateKind` and `CostLookaheadOptions` (defaults: depth 3,
+  256 expansions).
