@@ -10,7 +10,8 @@ A small 3D level where robot NPCs are driven by the HTN planner through `HtnAgen
 | Scene | What it shows |
 |---|---|
 | `DemoPatrol` | Six robots looping over their patrol waypoints with the minimal patrol domain |
-| `DemoLevel` | The full level: coins, falling platforms, jumps, the enemy, the recharge station; the robot scenarios arrive with #29 |
+| `DemoLevel` | The full level: coins, falling platforms, jumps, the enemy, the recharge station |
+| `DemoV01` | 12 robots: A plan the compound `live` (flee, investigate, recharge, greet, coins, patrol), B get their roots from a Behavior Tree; side panel with the planning data of the nearest or followed robot |
 
 ## Controls
 
@@ -20,6 +21,13 @@ A small 3D level where robot NPCs are driven by the HTN planner through `HtnAgen
 | Jump | Space | South button |
 | Follow the next robot | Tab | |
 | Follow the player again | Esc | |
+| Debug panel and labels | F1 | |
+| Add or remove 12 robots | F2 | |
+| Drop the falling platforms | F3 | |
+| Low battery on the selected robot | F4 | |
+| Alarm at the player | F5 | |
+| Island coin wave | F6 | |
+| Jump trap | F7 | |
 
 ## Packages
 
