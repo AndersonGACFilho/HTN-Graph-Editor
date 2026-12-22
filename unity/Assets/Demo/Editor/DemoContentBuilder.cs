@@ -44,7 +44,7 @@ namespace HtnGraph.Demo.Editor
         [MenuItem("HTN Demo/Rebuild Content")]
         public static void BuildAll()
         {
-            foreach (var folder in new[] { "Materials", "Animation", "Prefabs", "Scenes" })
+            foreach (var folder in new[] { "Materials", "Animation", "Prefabs", "Scenes", "Domains", "Hddl" })
             {
                 Directory.CreateDirectory(Path.Combine(Root, folder));
             }
@@ -77,6 +77,7 @@ namespace HtnGraph.Demo.Editor
             BuildScene("DemoLevel", prefabs, robots: 0, coins: true, scenario: false);
             BuildScene("DemoPatrol", prefabs, robots: 6, coins: false, scenario: false);
             BuildScene("DemoV01", prefabs, robots: 12, coins: true, scenario: true);
+            BuildCourierScenes(prefabs, materials, controller);
             AssetDatabase.SaveAssets();
             Debug.Log("[HTN Demo] Content rebuilt; character clips: "
                 + string.Join(", ", AssetDatabase.LoadAllAssetsAtPath(Platformer + "character.glb").OfType<AnimationClip>().Select(c => c.name)));
@@ -420,10 +421,196 @@ namespace HtnGraph.Demo.Editor
             EditorSceneManager.SaveScene(scene, Root + "/Scenes/" + name + ".unity");
         }
 
+        private static void BuildCourierScenes(Prefabs prefabs, (Material Robot, Material Player) materials, AnimatorController controller)
+        {
+            var courierDomain = AssetDatabase.LoadAssetAtPath<CourierDomainSource>(HddlRoundTripMenu.DomainAssetPath)
+                ?? Save(ScriptableObject.CreateInstance<CourierDomainSource>(), HddlRoundTripMenu.DomainAssetPath);
+            var hddl = HddlRoundTripMenu.Run();
+            var importedPath = Root + "/Domains/Imported Courier Domain.asset";
+            var importedDomain = AssetDatabase.LoadAssetAtPath<ImportedDomainSource>(importedPath)
+                ?? Save(ScriptableObject.CreateInstance<ImportedDomainSource>(), importedPath);
+            importedDomain.Configure(hddl, courierDomain);
+            EditorUtility.SetDirty(importedDomain);
+            var blue = Tint(materials.Robot, "CourierBlue", new Color(0.25f, 0.5f, 1f));
+            var aggressive = BuildCourier("CourierAggressive", materials.Player, controller, courierDomain, cautious: false, holdTicks: 1);
+            var cautious = BuildCourier("CourierCautious", blue, controller, courierDomain, cautious: true, holdTicks: 1);
+            var replanner = BuildCourier("CourierReplan", blue, controller, courierDomain, cautious: true, holdTicks: 3);
+            var importedCourier = BuildCourier("CourierImported", blue, controller, importedDomain, cautious: true, holdTicks: 3);
+            BuildCourierScene("V02_Preferences", prefabs, new[] { ("Aggressive", aggressive), ("Cautious", cautious) }, null);
+            BuildCourierScene("V02_PartialReplan", prefabs, new[] { ("Courier", replanner) }, ("Courier (imported domain)", importedCourier));
+        }
+
+        private static GameObject BuildCourier(string name, Material material, AnimatorController controller, DomainSource domain, bool cautious, int holdTicks)
+        {
+            var root = new GameObject(name);
+            var model = Place(Platformer + "character.glb", root.transform, Vector3.zero, RobotHeight, byHeight: true);
+            Paint(model, material);
+            var animator = model.GetComponent<Animator>() != null ? model.GetComponent<Animator>() : model.AddComponent<Animator>();
+            animator.runtimeAnimatorController = controller;
+            animator.applyRootMotion = false;
+            var agent = root.AddComponent<NavMeshAgent>();
+            agent.agentTypeID = 0;
+            agent.speed = 3f;
+            agent.angularSpeed = 540f;
+            agent.radius = 0.3f;
+            agent.height = RobotHeight;
+            agent.autoTraverseOffMeshLink = false;
+            var body = root.AddComponent<CapsuleCollider>();
+            body.isTrigger = true;
+            body.radius = 0.3f;
+            body.height = RobotHeight;
+            body.center = new Vector3(0f, RobotHeight / 2f, 0f);
+            root.AddComponent<RobotJumper>();
+            root.AddComponent<RobotNavigator>();
+            root.AddComponent<Battery>();
+            root.AddComponent<RobotServices>();
+            root.AddComponent<RobotAnimationDriver>();
+            root.AddComponent<RobotDebugRecorder>();
+            var crate = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.DestroyImmediate(crate.GetComponent<Collider>());
+            crate.name = "Crate";
+            crate.transform.SetParent(root.transform, false);
+            crate.transform.localPosition = new Vector3(0f, RobotHeight + 0.25f, 0f);
+            crate.transform.localScale = Vector3.one * 0.4f;
+            crate.SetActive(false);
+            root.AddComponent<CourierServices>();
+            root.AddComponent<CourierSensor>();
+            var behaviour = root.AddComponent<HtnAgentBehaviour>();
+            root.AddComponent<StopRecovery>();
+            root.AddComponent<CourierBrain>().Configure(cautious, null);
+            var label = new GameObject("Label").AddComponent<TextMesh>();
+            label.transform.SetParent(root.transform, false);
+            label.transform.localPosition = new Vector3(0f, RobotHeight + 0.9f, 0f);
+            var font = Resources.GetBuiltinResource<Font>("LegacyRuntime.ttf");
+            label.font = font;
+            label.GetComponent<MeshRenderer>().sharedMaterial = font.material;
+            label.fontSize = 48;
+            label.characterSize = 0.05f;
+            label.anchor = TextAnchor.LowerCenter;
+            label.color = Color.white;
+            root.AddComponent<RobotStatusLabel>().Configure(label);
+
+            var serialized = new SerializedObject(behaviour);
+            serialized.FindProperty("_domain").objectReferenceValue = domain;
+            var roots = serialized.FindProperty("_rootTaskIds");
+            roots.arraySize = 2;
+            roots.GetArrayElementAtIndex(0).stringValue = "recharge";
+            roots.GetArrayElementAtIndex(1).stringValue = "deliver";
+            serialized.FindProperty("_strategy").managedReferenceValue = new CourierStrategyOption();
+            serialized.FindProperty("_replanHoldTicks").intValue = holdTicks;
+            serialized.FindProperty("_logLevel").enumValueIndex = (int)HtnLogLevel.Warning;
+            serialized.FindProperty("_tickMode").enumValueIndex = (int)AgentTickMode.FixedInterval;
+            serialized.FindProperty("_tickInterval").floatValue = 0.1f;
+            serialized.ApplyModifiedPropertiesWithoutUndo();
+            return SavePrefab(root, name);
+        }
+
+        private static void BuildCourierScene(string name, Prefabs prefabs, (string Name, GameObject Prefab)[] couriers, (string Name, GameObject Prefab)? imported)
+        {
+            var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
+            var light = new GameObject("Sun").AddComponent<Light>();
+            light.type = LightType.Directional;
+            light.intensity = 1.2f;
+            light.shadows = LightShadows.Soft;
+            light.transform.rotation = Quaternion.Euler(50f, -30f, 0f);
+            RenderSettings.ambientMode = UnityEngine.Rendering.AmbientMode.Flat;
+            RenderSettings.ambientLight = new Color(0.55f, 0.6f, 0.7f);
+            var world = new GameObject("World").AddComponent<HtnWorldBehaviour>();
+            var level = new GameObject("LevelGeometry").transform;
+            BuildLayout(level, prefabs);
+            var surface = level.gameObject.AddComponent<NavMeshSurface>();
+            surface.agentTypeID = 0;
+            surface.collectObjects = CollectObjects.Children;
+            surface.useGeometry = NavMeshCollectGeometry.PhysicsColliders;
+            surface.BuildNavMesh();
+            var navMeshPath = Root + "/Scenes/" + name + "NavMesh.asset";
+            AssetDatabase.DeleteAsset(navMeshPath);
+            AssetDatabase.CreateAsset(surface.navMeshData, navMeshPath);
+
+            var markers = new GameObject("CourierSites").transform;
+            var sites = markers.gameObject.AddComponent<CourierSites>();
+            sites.Assign(
+                Site("Crate", markers, new Vector3(-14f, 0f, -14f), new Color(0.75f, 0.55f, 0.3f)),
+                Site("HazardGate", markers, new Vector3(-6f, 0f, -2f), Color.red),
+                Site("HazardExit", markers, new Vector3(4f, 0f, 6f), Color.red),
+                Site("DoorA", markers, new Vector3(-14f, 0f, 2f), Color.green),
+                Site("DoorAExit", markers, new Vector3(-12f, 0f, 8f), Color.green),
+                Site("DoorB", markers, new Vector3(-18f, 0f, 12f), Color.cyan),
+                Site("DoorBExit", markers, new Vector3(-6f, 0f, 16f), Color.cyan),
+                Site("Dropoff", markers, new Vector3(12f, 0f, 14f), Color.yellow));
+            var strip = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.DestroyImmediate(strip.GetComponent<Collider>());
+            strip.name = "HazardStrip";
+            strip.transform.position = new Vector3(-1f, 0.03f, 2f);
+            strip.transform.rotation = Quaternion.Euler(0f, 51f, 0f);
+            strip.transform.localScale = new Vector3(2.5f, 0.05f, 12.8f);
+            strip.GetComponent<MeshRenderer>().sharedMaterial = Tint(AssetDatabase.LoadAssetAtPath<Material>(Root + "/Materials/RobotGrey.mat"), "HazardRed", new Color(0.9f, 0.2f, 0.15f));
+            var doorObject = new GameObject("DoorA");
+            doorObject.transform.position = new Vector3(-13f, 0f, 5f);
+            var barrier = GameObject.CreatePrimitive(PrimitiveType.Cube);
+            Object.DestroyImmediate(barrier.GetComponent<Collider>());
+            barrier.name = "Barrier";
+            barrier.transform.SetParent(doorObject.transform, false);
+            barrier.transform.localPosition = new Vector3(0f, 1f, 0f);
+            barrier.transform.localScale = new Vector3(3f, 2f, 0.3f);
+            var door = doorObject.AddComponent<CourierDoor>();
+            door.Configure(world, barrier);
+            var station = Instantiate(prefabs.Station, null, new Vector3(10f, 0f, -14f)).GetComponent<RechargeStation>();
+
+            var controls = new GameObject("ScenarioControls").AddComponent<ScenarioControls>();
+            var spawned = new List<GameObject>();
+            foreach (var (courierName, prefab) in couriers)
+            {
+                spawned.Add(SpawnCourier(courierName, prefab, sites, door, station, controls, spawned.Count));
+            }
+
+            GameObject importedCourier = null;
+            if (imported.HasValue)
+            {
+                importedCourier = SpawnCourier(imported.Value.Name, imported.Value.Prefab, sites, door, station, controls, spawned.Count);
+                importedCourier.SetActive(false);
+            }
+
+            controls.Configure(door, imported.HasValue ? spawned[0] : null, importedCourier);
+            var camera = new GameObject("Main Camera") { tag = "MainCamera" };
+            camera.AddComponent<Camera>().nearClipPlane = 0.1f;
+            camera.transform.position = new Vector3(-2f, 30f, -26f);
+            camera.transform.LookAt(new Vector3(-2f, 0f, 2f));
+            camera.AddComponent<DemoHelpOverlay>().Configure(SceneTitle(name), SceneSummary(name), false, null);
+            EditorSceneManager.SaveScene(scene, Root + "/Scenes/" + name + ".unity");
+        }
+
+        private static GameObject SpawnCourier(string courierName, GameObject prefab, CourierSites sites, CourierDoor door, RechargeStation station, ScenarioControls controls, int index)
+        {
+            var courier = Instantiate(prefab, null, new Vector3(-10f + index * 0.8f, 0f, -16f));
+            courier.name = courierName;
+            courier.GetComponent<CourierServices>().Assign(sites, door, courier.transform.Find("Crate").gameObject);
+            courier.GetComponent<RobotServices>().Assign(null, null, station, new Transform[0]);
+            var brain = courier.GetComponent<CourierBrain>();
+            brain.Configure(brain.Cautious, controls);
+            return courier;
+        }
+
+        private static Transform Site(string name, Transform parent, Vector3 position, Color color)
+        {
+            var site = GameObject.CreatePrimitive(PrimitiveType.Cylinder);
+            Object.DestroyImmediate(site.GetComponent<Collider>());
+            site.name = name;
+            site.transform.SetParent(parent, false);
+            site.transform.position = position + (Vector3.up * 0.02f);
+            site.transform.localScale = new Vector3(1.2f, 0.02f, 1.2f);
+            site.GetComponent<MeshRenderer>().sharedMaterial = Tint(AssetDatabase.LoadAssetAtPath<Material>(Root + "/Materials/RobotGrey.mat"), "Site" + name, color);
+            return site.transform;
+        }
+
         private static string SceneTitle(string scene)
         {
             switch (scene)
             {
+                case "V02_Preferences":
+                    return "HTN Graph v0.2: cautious and aggressive";
+                case "V02_PartialReplan":
+                    return "HTN Graph v0.2: partial replanning";
                 case "DemoV01":
                     return "HTN Graph demo: robots that live";
                 case "DemoPatrol":
@@ -437,6 +624,14 @@ namespace HtnGraph.Demo.Editor
         {
             switch (scene)
             {
+                case "V02_Preferences":
+                    return "Two couriers share one domain and differ only in preferences. Orange (aggressive, time 3 : risk 1) "
+                        + "crosses the red hazard strip; blue (cautious rules) walks through door A. The danger slider changes the "
+                        + "cautious profile without interrupting a plan; B drops its battery below 30, so its rule becomes 'Low battery' and it recharges.";
+                case "V02_PartialReplan":
+                    return "D closes door A while the courier walks to it: only reach_dropoff is redecomposed (the crate stays fetched) "
+                        + "and the label shows the replan record. M switches to full replanning for comparison. F flickers 'area calm' for "
+                        + "one tick: the persistence policy (3 ticks) holds the plan. I swaps in a courier whose domain was imported from HDDL.";
                 case "DemoV01":
                     return "Teal robots (A) plan the root task live: flee the enemy, check an alarm, recharge, greet you or another robot, "
                         + "collect a coin, or patrol, chosen by method priority. Grey robots (B) get collect_coins, recharge or patrol "

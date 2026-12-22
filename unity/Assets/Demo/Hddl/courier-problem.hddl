@@ -1,0 +1,10 @@
+; @htn-graph format=1
+(define (problem courier-problem)
+  (:domain courier)
+  (:htn
+    :parameters ()
+    :ordered-subtasks (and (deliver)))
+  ; @htn {"element":"init","facts":[{"key":"battery","value":{"kind":"Float","value":100}},{"key":"delivered","value":{"kind":"Int","value":0}},{"key":"risk_taken","value":{"kind":"Int","value":0}},{"key":"time_spent","value":{"kind":"Int","value":0}}]}
+  (:init
+    (area_calm)
+    (door_a_open)))

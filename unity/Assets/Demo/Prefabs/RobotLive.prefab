@@ -273,11 +273,13 @@ MonoBehaviour:
   _rootTaskIds:
   - live
   _strategy:
-    rid: 8749300518749208578
+    rid: 8749300519647838210
   _seed: 1615937592
   _maxDepth: 64
   _stallLimit: 5
   _validateOnlyWhenChanged: 1
+  _replanMode: 1
+  _replanHoldTicks: 1
   _tickMode: 1
   _tickInterval: 0.1
   _listenToSharedFacts: 1
@@ -287,7 +289,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300518749208578
+    - rid: 8749300519647838210
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!114 &3824601268122967229
