@@ -53,6 +53,7 @@ learning/       Private submodule: reinforcement and deep learning (not added ye
 ```
 
 Open `unity/` (not the repository root) in Unity Hub, with Unity `6000.6.2f1`.
+Read [CONTRIBUTING.md](CONTRIBUTING.md) before opening a pull request.
 
 ### Unity package
 
