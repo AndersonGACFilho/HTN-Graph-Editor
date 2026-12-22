@@ -28,7 +28,7 @@ namespace HtnGraph.Unity
         private static IEnumerable<Type> Candidates()
         {
 #if UNITY_EDITOR
-            return UnityEditor.TypeCache.GetTypesWithAttribute<HtnActionAttribute>();
+            return UnityEditor.TypeCache.GetTypesWithAttribute<HtnActionAttribute>(); // hook-allow: csharp-conventions editor-only path behind #if UNITY_EDITOR
 #else
             return AppDomain.CurrentDomain.GetAssemblies()
                 .Where(assembly => !SkippedAssemblyPrefixes.Any(prefix => assembly.GetName().Name.StartsWith(prefix, StringComparison.Ordinal)))

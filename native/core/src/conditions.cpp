@@ -34,14 +34,9 @@ Status evaluate(const Condition& condition, const WorldState& state, bool& satis
         return Status::Ok;
     }
     switch (condition.op) {
-        case ConditionOp::Equal:
-            satisfied = values_equal(*current, condition.expected);
-            return Status::Ok;
-        case ConditionOp::NotEqual:
-            satisfied = !values_equal(*current, condition.expected);
-            return Status::Ok;
-        default:
-            break;
+        case ConditionOp::Equal: satisfied = values_equal(*current, condition.expected); return Status::Ok;
+        case ConditionOp::NotEqual: satisfied = !values_equal(*current, condition.expected); return Status::Ok;
+        default: break;
     }
     if (!current->is_number() || !condition.expected.is_number()) {
         return type_error(error, condition.key, OperatorKind::Condition, static_cast<int32_t>(condition.op), *current,

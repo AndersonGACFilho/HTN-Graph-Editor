@@ -61,7 +61,7 @@ namespace HtnGraph.Planning
                 entries.Add((feasibleMethods[i], _estimator.Estimate(feasibleMethods[i], scratch), i));
             }
 
-            entries.Sort((left, right) => Compare(left, right, weights));
+            entries.Sort((left, right) => Compare(left, right, weights)); // hook-allow: csharp-conventions Compare ends with the port index, a total order
             _lastEstimates = entries.Select(entry => (entry.Method, entry.Estimate)).ToArray();
             if (_logger != null && _logger.IsEnabled(HtnLogLevel.Debug))
             {

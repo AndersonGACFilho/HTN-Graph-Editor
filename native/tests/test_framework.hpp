@@ -33,14 +33,14 @@ inline void fail(const char* file, int line, const char* expression) {
 
 }  // namespace htn_test
 
-#define HTN_TEST(name)                                                    \
-    static void name();                                                   \
-    static const ::htn_test::Registrar name##_registrar(#name, &name);    \
+#define HTN_TEST(name)                                                 \
+    static void name();                                                \
+    static const ::htn_test::Registrar name##_registrar(#name, &name); \
     static void name()
 
-#define HTN_CHECK(expression)                                             \
-    do {                                                                  \
-        if (!(expression)) {                                              \
-            ::htn_test::fail(__FILE__, __LINE__, #expression);            \
-        }                                                                 \
+#define HTN_CHECK(expression)                                  \
+    do {                                                       \
+        if (!(expression)) {                                   \
+            ::htn_test::fail(__FILE__, __LINE__, #expression); \
+        }                                                      \
     } while (false)

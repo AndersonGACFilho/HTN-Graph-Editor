@@ -121,7 +121,70 @@ configuration); review is authoritative.
   static mutable state in `HtnGraph.Runtime`, seeded randomness, and the commit and branch
   formats.
 
+## Pre-commit hooks
+
+`.pre-commit-config.yaml` runs local checks before every commit and on every commit message. All
+hooks are `repo: local`: nothing is downloaded, every tool comes from your machine (`python3`,
+`clang-format`, `dotnet`, `cmake`). The hook logic lives in `tools/hooks/` (Python standard library
+only, tests in `tools/hooks/tests/`).
+
+- **Install** (once per clone, needs [pre-commit](https://pre-commit.com) 3.2 or later):
+
+  ```bash
+  pre-commit install --hook-type pre-commit --hook-type commit-msg
+  ```
+
+  Only the `pre-commit` and `commit-msg` hooks are installed; the Git LFS `pre-push` hook stays as
+  it is. Run everything by hand with `pre-commit run --all-files`.
+- **Tools.** `clang-format` with the major version pinned in the config (`--major` of the
+  `clang-format` hook), the .NET SDK (`dotnet format`), CMake for `native/`. A missing tool fails
+  its hook with `<hook-id>: <tool> not found`.
+- **Output.** Every finding reads `<path>:<line>: <hook-id>: <problem>` (no line for whole-file
+  findings).
+
+| Hook | Checks |
+| --- | --- |
+| `file-hygiene` | Trailing whitespace (Markdown hard breaks allowed), final newline, LF endings unless `.gitattributes` says otherwise, merge-conflict markers, files over 5 MB outside Git LFS, JSON and YAML syntax (YAML only when PyYAML is importable). Unity-serialized files skip the whitespace checks. |
+| `unity-meta` | Under `unity/Assets/` and the package folder: every file and folder has a `.meta`, no `.meta` is orphaned, no two share a `guid`. |
+| `clang-format` | C++ under `native/` and `unreal/` matches the nearest `.clang-format`. |
+| `dotnet-whitespace` | `dotnet format whitespace --folder --verify-no-changes` on staged C# (honours `.editorconfig`). |
+| `csharp-conventions` | No `TODO`/`FIXME`/`HACK`/`XXX`; block-scoped namespaces with `using` inside; one public top-level type named after the file; XML `<summary>` or `<inheritdoc/>` on public and protected members of the package's `Runtime/` and `Editor/`; in `Runtime/Core/` no `.Sort(`, no mutable static field, no `UnityEngine`/`UnityEditor`; in `Runtime/Unity/` no `UnityEditor`. |
+| `hardcoded-secrets` | Private keys, GitHub, AWS and Slack tokens, Unity license files, a literal of 8+ characters assigned to a password, secret, token or API key name. The value is never printed. |
+| `hardcoded-paths` | Machine-specific absolute paths: home folders, mounted drives, temporary assistant folders, Windows drive letters. Generic locations (`~`, `$HOME`, `/opt`, `/usr`, `/snap`) are fine. |
+| `hardcoded-ids` | Added lines of C# under `unity/Assets/Demo/` and `Runtime/Unity/`: a stable-ID string literal containing `_` or `.` outside a constants class (a type ending with `Facts`, `Ids`, `Keys` or `Names`). Tests and conformance code are excluded. |
+| `magic-numbers` | Added lines of C# under the package's `Runtime/` and `unity/Assets/Demo/`: numeric literals other than 0, 1, -1 and 2 outside `const` and `static readonly` fields, enum members, default parameter values and attribute arguments. Tests are excluded. |
+| `no-attribution` | Assistant attribution in any text file: co-author trailers naming an assistant, generated-with footers, assistant tool names, phrases calling the code machine-written. Product terms (game AI, AI director, RL, LLM authoring) are fine. |
+| `unreal-mutable-statics` | `unreal/Tools/check_no_mutable_statics.sh` when a file under `unreal/Plugins/` is staged. |
+| `fixture-ids` | A staged conformance fixture's `id` equals its file name and matches the pattern of `docs/specs/conformance.md`. |
+| `native-tests` | When a file under `native/` is staged: configures, builds (warnings as errors) and runs the native tests in `native/build-pre-commit/`. |
+| `hook-tests` | When a file under `tools/hooks/` is staged: `python3 -I -m unittest discover tools/hooks/tests`. |
+| `commit-message` | (`commit-msg` stage) The subject is `type(scope): summary` or `type: summary` with a type from [Commits](#commits), at most 72 characters (`Merge ...`, `fixup!` and `squash!` pass); the whole message goes through the `no-attribution` patterns. |
+| `unity-editmode` | (`manual` stage) The EditMode suite, headless. |
+
+- **Hardcoded IDs and magic numbers** look only at the lines a commit adds (the staged lines
+  locally, the pull request's lines in CI). Existing code is not reported until it is touched.
+- **Exceptions.** Mark an intended exception on the same line with the hook ID and a reason:
+  `// hook-allow: magic-numbers <reason>` in C# and C++, `# hook-allow: <hook-id> <reason>` in
+  YAML, Python and shell. A marker without a reason is itself a finding. Path exclusions live in
+  `.pre-commit-config.yaml`, each with a comment giving its reason, never in the scripts.
+- **Unity tests.** `unity-editmode` runs only on request, with the editor executable in
+  `UNITY_EDITOR` (the repository holds no default path) and the editor closed (it fails with
+  "Close the Unity editor first" while `unity/Temp/UnityLockfile` is locked):
+
+  ```bash
+  UNITY_EDITOR=<path to the Unity executable> pre-commit run unity-editmode --hook-stage manual
+  ```
+- **Skipping.** `git commit --no-verify` and `SKIP=<hook-id> git commit` exist for emergencies;
+  justify every use in the pull request description. CI runs the same hooks, so a skipped finding
+  still fails the `Lint` workflow.
+
 ## Continuous integration
+
+The `Lint` workflow (`.github/workflows/lint.yml`) runs on every pull request and on pushes to
+`main`: `pre-commit run --from-ref <base> --to-ref HEAD` over the changed files (without
+`native-tests` and `unity-editmode`, which have their own workflows) and the `commit-message` check
+on every commit of the pull request. It installs `pre-commit` and the pinned `clang-format` with pip
+and sets up .NET.
 
 The `Unity tests` workflow (`.github/workflows/unity-tests.yml`) runs every EditMode test of
 `unity/` on pull requests and on pushes to `main` that touch `unity/**`, `conformance/**` or the

@@ -115,7 +115,7 @@ namespace HtnGraph.World
         public IReadOnlyList<KeyValuePair<string, WorldValue>> GetEntries()
         {
             var entries = new List<KeyValuePair<string, WorldValue>>(_values);
-            entries.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key));
+            entries.Sort((left, right) => string.CompareOrdinal(left.Key, right.Key)); // hook-allow: csharp-conventions keys are unique, a total order
             return entries;
         }
 

@@ -12,9 +12,7 @@ HTN_TEST(Value_IntAgainstEqualFloat_IsEqual) {
     HTN_CHECK(htn::values_equal(Value::from_int(1), Value::from_float(1.0)));
 }
 
-HTN_TEST(Value_BoolAgainstInt_IsNotEqual) {
-    HTN_CHECK(!htn::values_equal(Value::from_bool(true), Value::from_int(1)));
-}
+HTN_TEST(Value_BoolAgainstInt_IsNotEqual) { HTN_CHECK(!htn::values_equal(Value::from_bool(true), Value::from_int(1))); }
 
 HTN_TEST(Value_LargeIntAgainstRoundedFloat_OrdersExactly) {
     HTN_CHECK(htn::order_numbers(Value::from_int(9007199254740993), Value::from_float(9007199254740992.0))

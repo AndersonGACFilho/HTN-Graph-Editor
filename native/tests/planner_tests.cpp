@@ -166,10 +166,6 @@ HTN_TEST(Domain_AddAfterFreeze_IsFrozen) {
     HTN_CHECK(domain.add_primitive("go", task) == Status::Frozen);
 }
 
-HTN_TEST(Domain_SlashSeparatedTaskId_IsValid) {
-    HTN_CHECK(htn::is_valid_task_id("guard/patrol_2"));
-}
+HTN_TEST(Domain_SlashSeparatedTaskId_IsValid) { HTN_CHECK(htn::is_valid_task_id("guard/patrol_2")); }
 
-HTN_TEST(Domain_MethodIdWithSlashInSegment_IsInvalid) {
-    HTN_CHECK(!htn::is_valid_method_id("guard.patrol/x"));
-}
+HTN_TEST(Domain_MethodIdWithSlashInSegment_IsInvalid) { HTN_CHECK(!htn::is_valid_method_id("guard.patrol/x")); }

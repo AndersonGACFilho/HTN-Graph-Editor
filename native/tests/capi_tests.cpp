@@ -81,12 +81,16 @@ struct KeyDoor {
         root = tasks["escape"];
         const std::vector<MethodSpec> specs = {
             {"escape", "escape.exit_through_open_door", {{"done", false}, {"door_open", true}}, {"go_to_goal"}},
-            {"escape", "escape.prepare_and_exit", {{"done", false}, {"door_open", false}},
+            {"escape",
+             "escape.prepare_and_exit",
+             {{"done", false}, {"door_open", false}},
              {"ensure_has_key", "ensure_door_open", "go_to_goal"}},
             {"ensure_has_key", "ensure_has_key.already_has_key", {{"has_key", true}}, {}},
             {"ensure_has_key", "ensure_has_key.acquire_key", {{"has_key", false}}, {"go_to_key", "pickup_key"}},
             {"ensure_door_open", "ensure_door_open.already_open", {{"door_open", true}}, {}},
-            {"ensure_door_open", "ensure_door_open.open_door", {{"door_open", false}, {"has_key", true}},
+            {"ensure_door_open",
+             "ensure_door_open.open_door",
+             {{"door_open", false}, {"has_key", true}},
              {"go_to_door", "open_door"}},
         };
         for (const MethodSpec& m : specs) {
@@ -255,7 +259,8 @@ HTN_TEST(Capi_AddOnMissingKey_ReportsMissingKeyWithKeyAndOperator) {
     const int32_t status = htn_plan(planner, state, &earn, 1, nullptr);
     htn_error error{};
     htn_planner_last_error(planner, &error);
-    HTN_CHECK(status == HTN_ERR_MISSING_KEY && error.key == gold && error.op == HTN_EFFECT_ADD && error.element == earn);
+    HTN_CHECK(status == HTN_ERR_MISSING_KEY && error.key == gold && error.op == HTN_EFFECT_ADD
+              && error.element == earn);
     htn_planner_destroy(planner);
     htn_state_destroy(state);
     htn_domain_destroy(domain);
@@ -303,6 +308,4 @@ HTN_TEST(Capi_StateGetOnMissingKey_ReturnsZero) {
     htn_domain_destroy(domain);
 }
 
-HTN_TEST(Capi_HeaderCompiledAsC_ReportsTheAbiVersion) {
-    HTN_CHECK(htn_c_header_abi_version() == htn_abi_version());
-}
+HTN_TEST(Capi_HeaderCompiledAsC_ReportsTheAbiVersion) { HTN_CHECK(htn_c_header_abi_version() == htn_abi_version()); }
