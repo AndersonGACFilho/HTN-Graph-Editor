@@ -1,0 +1,273 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://github.com/AndersonGACFilho/HTN-Graph-Editor/conformance/schema/scenario.schema.json",
+  "title": "HTN Graph Editor conformance scenario",
+  "description": "One scenario: a domain in data form, a scripted episode and the result the executable spec produces. See docs/specs/conformance.md.",
+  "type": "object",
+  "required": ["id", "title", "requires", "expectedSource", "domain", "state", "goal", "expected"],
+  "additionalProperties": false,
+  "properties": {
+    "$schema": { "type": "string" },
+    "id": { "type": "string", "pattern": "^[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$" },
+    "title": { "type": "string" },
+    "description": { "type": "string" },
+    "requires": {
+      "type": "array",
+      "items": { "enum": ["planning", "execution", "declaredHeuristic", "planningCost", "depthLimit", "returns"] }
+    },
+    "expectedSource": { "enum": ["spec", "handWritten"] },
+    "rationale": { "type": "string" },
+    "domain": { "$ref": "#/$defs/domain" },
+    "strategy": { "$ref": "#/$defs/strategy" },
+    "planner": {
+      "type": "object",
+      "required": ["maxDepth"],
+      "additionalProperties": false,
+      "properties": { "maxDepth": { "type": "integer" } }
+    },
+    "state": { "$ref": "#/$defs/facts" },
+    "changes": {
+      "type": "object",
+      "propertyNames": { "pattern": "^[0-9]+$" },
+      "additionalProperties": { "$ref": "#/$defs/facts" }
+    },
+    "scripts": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/taskId" },
+      "additionalProperties": {
+        "type": "array",
+        "items": { "enum": ["running", "success", "failure"] }
+      }
+    },
+    "goal": { "$ref": "#/$defs/conditions" },
+    "terminal": { "$ref": "#/$defs/conditions" },
+    "maxTicks": { "type": "integer", "minimum": 1, "default": 100 },
+    "stallLimit": { "type": "integer", "minimum": 1, "default": 5 },
+    "rewards": {
+      "type": "object",
+      "propertyNames": { "$ref": "#/$defs/taskId" },
+      "additionalProperties": { "type": "number" }
+    },
+    "expected": { "$ref": "#/$defs/result" }
+  },
+  "allOf": [
+    {
+      "if": { "properties": { "expectedSource": { "const": "handWritten" } }, "required": ["expectedSource"] },
+      "then": { "required": ["rationale"] }
+    },
+    {
+      "if": { "required": ["rewards"] },
+      "then": { "properties": { "expected": { "required": ["returns"] } } },
+      "else": { "properties": { "expected": { "not": { "required": ["returns"] } } } }
+    },
+    {
+      "if": { "properties": { "requires": { "contains": { "const": "returns" } } }, "required": ["requires"] },
+      "then": { "required": ["rewards"] }
+    }
+  ],
+  "$defs": {
+    "taskId": { "type": "string", "pattern": "^[a-z][a-z0-9_]*$" },
+    "methodId": { "type": "string", "pattern": "^[a-z][a-z0-9_]*\\.[a-z][a-z0-9_]*$" },
+    "literal": { "type": ["boolean", "number", "string"] },
+    "facts": {
+      "type": "object",
+      "additionalProperties": { "$ref": "#/$defs/literal" }
+    },
+    "conditions": {
+      "description": "The spec's dictionary form: at most one condition per key.",
+      "type": "object",
+      "additionalProperties": {
+        "type": "array",
+        "prefixItems": [
+          { "enum": ["=", "!=", ">", "<", ">=", "<="] },
+          { "$ref": "#/$defs/literal" }
+        ],
+        "minItems": 2,
+        "maxItems": 2
+      }
+    },
+    "effects": {
+      "description": "The spec's dictionary form: at most one effect per key; the operand of 'not' is null.",
+      "type": "object",
+      "additionalProperties": {
+        "oneOf": [
+          {
+            "type": "array",
+            "prefixItems": [
+              { "enum": ["=", "+", "-", "*", "/", "%", "**", "//"] },
+              { "$ref": "#/$defs/literal" }
+            ],
+            "minItems": 2,
+            "maxItems": 2
+          },
+          {
+            "type": "array",
+            "prefixItems": [{ "const": "not" }, { "type": "null" }],
+            "minItems": 2,
+            "maxItems": 2
+          }
+        ]
+      }
+    },
+    "primitive": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "pre": { "$ref": "#/$defs/conditions" },
+        "eff": { "$ref": "#/$defs/effects" }
+      }
+    },
+    "method": {
+      "type": "object",
+      "required": ["id", "subtasks"],
+      "additionalProperties": false,
+      "properties": {
+        "id": { "$ref": "#/$defs/methodId" },
+        "pre": { "$ref": "#/$defs/conditions" },
+        "inv": { "$ref": "#/$defs/conditions" },
+        "subtasks": { "type": "array", "items": { "$ref": "#/$defs/taskId" } }
+      }
+    },
+    "domain": {
+      "type": "object",
+      "required": ["primitives", "compounds", "roots"],
+      "additionalProperties": false,
+      "properties": {
+        "primitives": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/taskId" },
+          "additionalProperties": { "$ref": "#/$defs/primitive" }
+        },
+        "compounds": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/taskId" },
+          "additionalProperties": { "type": "array", "items": { "$ref": "#/$defs/method" } }
+        },
+        "roots": { "type": "array", "items": { "$ref": "#/$defs/taskId" } }
+      }
+    },
+    "strategy": {
+      "type": "object",
+      "required": ["kind"],
+      "properties": {
+        "kind": { "enum": ["depthFirst", "declaredHeuristic"] },
+        "scores": {
+          "type": "object",
+          "propertyNames": { "$ref": "#/$defs/methodId" },
+          "additionalProperties": {
+            "type": "object",
+            "oneOf": [
+              { "required": ["constant"], "properties": { "constant": { "type": "number" } }, "additionalProperties": false },
+              { "required": ["stateKey"], "properties": { "stateKey": { "type": "string" } }, "additionalProperties": false }
+            ]
+          }
+        }
+      },
+      "if": { "properties": { "kind": { "const": "depthFirst" } } },
+      "then": { "not": { "required": ["scores"] } },
+      "additionalProperties": false
+    },
+    "stringList": { "type": "array", "items": { "type": "string" } },
+    "decomposition": {
+      "type": "object",
+      "required": ["method", "compound", "start", "end", "depth", "candidates", "failed"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "$ref": "#/$defs/methodId" },
+        "compound": { "$ref": "#/$defs/taskId" },
+        "start": { "type": "integer", "minimum": 0 },
+        "end": { "type": "integer", "minimum": 0 },
+        "depth": { "type": "integer", "minimum": 0 },
+        "candidates": { "$ref": "#/$defs/stringList" },
+        "failed": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "planStats": {
+      "type": "object",
+      "required": ["feasible", "tried", "backtracks", "maxDepth"],
+      "additionalProperties": false,
+      "properties": {
+        "feasible": { "$ref": "#/$defs/stringList" },
+        "tried": { "$ref": "#/$defs/stringList" },
+        "backtracks": { "type": "integer", "minimum": 0 },
+        "maxDepth": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "cost": {
+      "type": "object",
+      "required": ["plansBuilt", "replans", "feasible", "tried", "backtracks", "maxDepth", "decisions"],
+      "additionalProperties": false,
+      "properties": {
+        "plansBuilt": { "type": "integer", "minimum": 0 },
+        "replans": { "type": "integer", "minimum": 0 },
+        "feasible": { "type": "integer", "minimum": 0 },
+        "tried": { "type": "integer", "minimum": 0 },
+        "backtracks": { "type": "integer", "minimum": 0 },
+        "maxDepth": { "type": "integer", "minimum": 0 },
+        "decisions": { "type": "integer", "minimum": 0 }
+      }
+    },
+    "violation": {
+      "type": "object",
+      "required": ["kind", "planIndex", "replanTarget", "method", "failedConditions"],
+      "additionalProperties": false,
+      "properties": {
+        "kind": { "enum": ["INFEASIBLE_TASK", "UNJUSTIFIED_METHOD"] },
+        "planIndex": { "type": "integer", "minimum": 0 },
+        "replanTarget": { "type": ["string", "null"] },
+        "method": { "type": ["string", "null"] },
+        "failedConditions": { "$ref": "#/$defs/stringList" }
+      }
+    },
+    "tick": {
+      "type": "object",
+      "required": ["tick", "task", "status", "replanned", "planned", "remaining", "violation"],
+      "additionalProperties": false,
+      "properties": {
+        "tick": { "type": "integer", "minimum": 1 },
+        "task": { "type": ["string", "null"] },
+        "status": { "enum": ["running", "success", "failure", null] },
+        "replanned": { "type": "boolean" },
+        "planned": { "$ref": "#/$defs/stringList" },
+        "remaining": { "$ref": "#/$defs/stringList" },
+        "violation": { "oneOf": [{ "type": "null" }, { "$ref": "#/$defs/violation" }] }
+      }
+    },
+    "methodReturn": {
+      "type": "object",
+      "required": ["method", "value", "steps", "duration", "complete"],
+      "additionalProperties": false,
+      "properties": {
+        "method": { "$ref": "#/$defs/methodId" },
+        "value": { "type": "number" },
+        "steps": { "type": "integer", "minimum": 0 },
+        "duration": { "type": "number" },
+        "complete": { "type": "boolean" }
+      }
+    },
+    "planReturns": {
+      "type": "object",
+      "required": ["reason", "returns"],
+      "additionalProperties": false,
+      "properties": {
+        "reason": { "enum": ["violation", "replan", "failure", "end"] },
+        "returns": { "type": "array", "items": { "$ref": "#/$defs/methodReturn" } }
+      }
+    },
+    "result": {
+      "type": "object",
+      "required": ["end", "ticks", "succeeded", "plans", "planStats", "cost", "ticksLog"],
+      "additionalProperties": false,
+      "properties": {
+        "end": { "enum": ["goal", "failure", "no_plan", "stall", "budget"] },
+        "ticks": { "type": "integer", "minimum": 0 },
+        "succeeded": { "type": "boolean" },
+        "plans": { "type": "array", "items": { "type": "array", "items": { "$ref": "#/$defs/decomposition" } } },
+        "planStats": { "type": "array", "items": { "$ref": "#/$defs/planStats" } },
+        "cost": { "$ref": "#/$defs/cost" },
+        "ticksLog": { "type": "array", "items": { "$ref": "#/$defs/tick" } },
+        "returns": { "type": "array", "items": { "$ref": "#/$defs/planReturns" } }
+      }
+    }
+  }
+}
