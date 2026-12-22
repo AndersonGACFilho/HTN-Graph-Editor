@@ -2,8 +2,11 @@ namespace HtnGraph.Planning
 {
     using System;
     using System.Collections.Generic;
+    using System.Diagnostics;
     using System.Linq;
+    using HtnGraph.Conditions;
     using HtnGraph.Domain;
+    using HtnGraph.Events;
     using HtnGraph.World;
 
     /// <summary>Builds plans by recursive HTN decomposition with method-level backtracking.</summary>
@@ -13,6 +16,11 @@ namespace HtnGraph.Planning
         private WorldState _simulated;
         private List<PrimitiveTask> _tasks;
         private List<MethodDecomposition> _records;
+        private bool _traceOn;
+        private List<string> _feasibleIds;
+        private List<string> _triedIds;
+        private int _backtracks;
+        private int _maxDepth;
 
         /// <summary>Creates a planner over a shared, read-only domain.</summary>
         /// <param name="domain">The domain.</param>
@@ -34,6 +42,15 @@ namespace HtnGraph.Planning
 
         /// <summary>Limits applied to every call.</summary>
         public PlannerOptions Options { get; }
+
+        /// <summary>Raised once per Plan call with the cost of that call.</summary>
+        public HtnEvent<PlanningStats> PlanBuilt { get; } = new HtnEvent<PlanningStats>();
+
+        /// <summary>Raised once per Plan call, after PlanBuilt, with the records of the returned plan.</summary>
+        public HtnEvent<IReadOnlyList<MethodDecomposition>> PlanDecided { get; } = new HtnEvent<IReadOnlyList<MethodDecomposition>>();
+
+        /// <summary>Raised synchronously for each step of the search while a Plan call runs.</summary>
+        public HtnEvent<PlanningTraceEntry> TraceRecorded { get; } = new HtnEvent<PlanningTraceEntry>();
 
         /// <summary>Plans the root tasks in order from a private copy of <paramref name="state"/>.</summary>
         /// <param name="rootTasks">Root tasks, compound or primitive, planned in order.</param>
@@ -66,6 +83,14 @@ namespace HtnGraph.Planning
             _isPlanning = true;
             try
             {
+                var startTimestamp = Stopwatch.GetTimestamp();
+                var statsOn = PlanBuilt.HasSubscribers;
+                var decidedOn = PlanDecided.HasSubscribers;
+                _traceOn = TraceRecorded.HasSubscribers;
+                _feasibleIds = statsOn ? new List<string>() : null;
+                _triedIds = statsOn ? new List<string>() : null;
+                _backtracks = 0;
+                _maxDepth = 0;
                 _simulated = state.Copy();
                 _tasks = new List<PrimitiveTask>();
                 _records = new List<MethodDecomposition>();
@@ -73,8 +98,17 @@ namespace HtnGraph.Planning
                 var unplanned = new List<ITask>();
                 for (var i = 0; i < rootTasks.Count; i++)
                 {
+                    if (_traceOn)
+                    {
+                        TraceRecorded.Invoke(PlanningTraceEntry.RootStarted(rootTasks[i]));
+                    }
                     if (!PlanTask(rootTasks[i], 0))
                     {
+                        if (_traceOn)
+                        {
+                            TraceRecorded.Invoke(PlanningTraceEntry.RootUnplanned(rootTasks[i]));
+                        }
+
                         unplanned.AddRange(rootTasks.Skip(i));
                         break;
                     }
@@ -82,13 +116,28 @@ namespace HtnGraph.Planning
                     planned.Add(rootTasks[i]);
                 }
 
-                return new PlanningResult(_tasks, _records, _simulated, planned, unplanned);
+                var result = new PlanningResult(_tasks, _records, _simulated, planned, unplanned);
+                if (statsOn)
+                {
+                    var elapsed = Stopwatch.GetTimestamp() - startTimestamp;
+                    var duration = TimeSpan.FromTicks((long)(elapsed * ((double)TimeSpan.TicksPerSecond / Stopwatch.Frequency)));
+                    PlanBuilt.Invoke(new PlanningStats(duration, _feasibleIds, _triedIds, _backtracks, _maxDepth));
+                }
+
+                if (decidedOn)
+                {
+                    PlanDecided.Invoke(result.Decompositions);
+                }
+
+                return result;
             }
             finally
             {
                 _simulated = null;
                 _tasks = null;
                 _records = null;
+                _feasibleIds = null;
+                _triedIds = null;
                 _isPlanning = false;
             }
         }
@@ -98,7 +147,7 @@ namespace HtnGraph.Planning
             switch (task)
             {
                 case PrimitiveTask primitive:
-                    return PlanPrimitive(primitive);
+                    return PlanPrimitive(primitive, depth);
                 case CompoundTask compound:
                     return PlanCompound(compound, depth);
                 default:
@@ -106,15 +155,27 @@ namespace HtnGraph.Planning
             }
         }
 
-        private bool PlanPrimitive(PrimitiveTask primitive)
+        private bool PlanPrimitive(PrimitiveTask primitive, int depth)
         {
             if (!primitive.ArePreconditionsSatisfied(_simulated))
             {
+                if (_traceOn)
+                {
+                    TraceRecorded.Invoke(PlanningTraceEntry.PrimitiveRejected(
+                        primitive, depth, ConstraintEvaluation.FindUnsatisfied(primitive.Preconditions, _simulated)));
+                }
+
                 return false;
             }
 
             primitive.ApplyPlanningEffects(_simulated);
             _tasks.Add(primitive);
+            var index = _tasks.Count - 1;
+            if (_traceOn)
+            {
+                TraceRecorded.Invoke(PlanningTraceEntry.PrimitivePlanned(primitive, depth, index));
+            }
+
             return true;
         }
 
@@ -122,18 +183,30 @@ namespace HtnGraph.Planning
         {
             if (depth >= Options.MaxDepth)
             {
+                if (_traceOn)
+                {
+                    TraceRecorded.Invoke(PlanningTraceEntry.DepthLimitReached(task, depth));
+                }
+
                 return false;
             }
 
+            _maxDepth = Math.Max(_maxDepth, depth);
             var feasible = new List<Method>();
             task.CollectFeasibleMethods(_simulated, feasible);
+            _feasibleIds?.AddRange(feasible.Select(method => method.Id));
             var ordered = Strategy.OrderMethods(task, feasible, depth, _simulated);
             RequirePermutation(task, feasible, ordered);
+            if (_traceOn)
+            {
+                TraceRecorded.Invoke(PlanningTraceEntry.CompoundExpanded(task, depth, feasible, ordered, Infeasible(task, feasible)));
+            }
             for (var k = 0; k < ordered.Count; k++)
             {
                 var method = ordered[k];
                 var startIndex = _tasks.Count;
                 var recordCount = _records.Count;
+                _triedIds?.Add(method.Id);
                 using (var trial = _simulated.BeginTrial())
                 {
                     if (PlanSubtasks(method, depth + 1))
@@ -141,12 +214,23 @@ namespace HtnGraph.Planning
                         trial.Commit();
                         _records.Add(new MethodDecomposition(
                             method, task, startIndex, _tasks.Count, depth, ordered, Prefix(ordered, k)));
+                        var endIndex = _tasks.Count;
+                        if (_traceOn)
+                        {
+                            TraceRecorded.Invoke(PlanningTraceEntry.MethodApplied(task, depth, method, startIndex, endIndex));
+                        }
+
                         return true;
                     }
                 }
 
                 _tasks.RemoveRange(startIndex, _tasks.Count - startIndex);
                 _records.RemoveRange(recordCount, _records.Count - recordCount);
+                _backtracks++;
+                if (_traceOn)
+                {
+                    TraceRecorded.Invoke(PlanningTraceEntry.MethodFailed(task, depth, method));
+                }
             }
 
             return false;
@@ -163,6 +247,25 @@ namespace HtnGraph.Planning
             }
 
             return true;
+        }
+
+        private List<InfeasibleMethod> Infeasible(CompoundTask task, List<Method> feasible)
+        {
+            var infeasible = new List<InfeasibleMethod>();
+            foreach (var method in task.Methods)
+            {
+                if (feasible.Contains(method))
+                {
+                    continue;
+                }
+
+                var failed = ConstraintEvaluation.FindUnsatisfied(method.Preconditions, _simulated)
+                    .Concat(ConstraintEvaluation.FindUnsatisfied(method.Invariants, _simulated))
+                    .ToList();
+                infeasible.Add(new InfeasibleMethod(method, failed));
+            }
+
+            return infeasible;
         }
 
         private static IReadOnlyList<Method> Prefix(IReadOnlyList<Method> ordered, int count)

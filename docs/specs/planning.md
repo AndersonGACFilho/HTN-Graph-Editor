@@ -4,8 +4,9 @@
 
 How the planner orders and explores methods: the method selection strategy contract and its base
 implementations (#15), and the planner that turns root tasks into a plan with method-level
-backtracking and decomposition records (#16), and the declared heuristic strategy (#17). Planning
-events and cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend this file.
+backtracking and decomposition records (#16), the declared heuristic strategy (#17), and the
+planner's events and planning cost (#18). The cost-ordered heuristic (#33) and optimal search (#34)
+extend this file.
 
 ## Concepts
 
@@ -137,6 +138,44 @@ events and cost (#18), the cost-ordered heuristic (#33) and optimal search (#34)
     The score does not change with the agent's preferences; preference-aware ordering comes with
     #33 and the learning module, through the same strategy interface.
 
+### Planning events
+
+37. Debugger, profiler and log never query the planner; they subscribe to its events (events.md).
+    Every planning call that returns raises, after the search, first "plan built" with the cost of
+    the call and then "plan decided" with the records of the returned plan, once each, also without
+    a plan. A call that fails raises neither; trace entries already raised stay raised.
+38. "Plan decided" carries the records of the planned prefix in post-order; records of abandoned
+    branches and unplanned roots never appear, and a failing first root gives an empty list (D-C12-3).
+39. The planning trace is raised synchronously in search order (D-C12-1): root started (before each
+    root); compound expanded (after the strategy returned, with the feasible methods, the offered
+    order and, for each infeasible method in declaration order, its failed preconditions then failed
+    invariants); method failed (after the rollback); method applied (with its span); primitive
+    planned (with its plan index); primitive rejected (with its failed preconditions); depth limit
+    reached; and root unplanned (for the first failing root only).
+40. The subscriptions are read at the start of each call: without a "plan built" subscriber no ID
+    lists or stats are built, without a trace subscriber no entries are created and no failed
+    conditions computed, without a "plan decided" subscriber nothing is raised. A subscriber added
+    during a call takes effect on the next call.
+
+### Planning cost
+
+41. The counters match the spec: the feasible method IDs of every expansion in declaration order
+    (pre-order, abandoned branches included); the tried method IDs in attempt order; backtracks
+    (failed attempts); and the deepest expanded compound (also one with no feasible method; compounds
+    stopped by the depth limit change no counter). The duration runs from the start of the call to
+    just before "plan built" is raised.
+42. Conformance case 9: feasible `[gather.water, gather.berries, gather.wood, gather.stone]`, tried
+    `[gather.water, gather.berries]`, 1 backtrack, depth 0. Case 1: feasible and tried
+    `[escape.prepare_and_exit, ensure_has_key.acquire_key, ensure_door_open.open_door]`, 0 backtracks,
+    depth 1.
+43. A cost recorder sums the calls it hears: plans built, total duration, feasible and tried counts,
+    backtracks, the maximum depth, and decisions (kept records with more than one candidate; a
+    compound with a single feasible method is not a decision, conformance case 8). Replans are the
+    plans after the first. It may listen to several planners; detaching stops both subscriptions.
+44. The summary line follows the spec, with singular nouns for counts of exactly 1, in the invariant
+    culture: `Planning: 1 plan (0 replans), 2 of 3 feasible methods tried, 0 backtracks, depth 0,
+    1 decision, 0.05 ms`.
+
 ## Errors
 
 - A missing compound, method list, state or generator is a programming error.
@@ -164,6 +203,9 @@ events and cost (#18), the cost-ordered heuristic (#33) and optimal search (#34)
 - [D-C11-1](divergences.md): a NaN score is rejected.
 - [D-C11-2](divergences.md): score helpers and the unknown-ID check are plugin additions.
 - [D-C11-3](divergences.md): the declared heuristic does not log its scores.
+- [D-C12-1](divergences.md): the search is reported as trace events, not log lines.
+- [D-C12-2](divergences.md): event names and the duration type.
+- [D-C12-3](divergences.md): a failed plan announces the records of its planned prefix.
 
 ## Engine notes
 
@@ -185,3 +227,8 @@ events and cost (#18), the cost-ordered heuristic (#33) and optimal search (#34)
   `IReadOnlyWorldState`; `MethodScores.Constant` and `MethodScores.FromKey`. A NaN score throws
   `InvalidOperationException`; an absent key throws `KeyNotFoundException`; a non-numeric key throws
   `WorldValueException`.
+- The planner's events are `HtnEvent<T>` properties: `PlanBuilt` (`PlanningStats`), `PlanDecided`
+  (`IReadOnlyList<MethodDecomposition>`) and `TraceRecorded` (`PlanningTraceEntry` with
+  `PlanningTraceKind` and `InfeasibleMethod`). `PlanningCostRecorder.Attach(planner)` returns a
+  handle; `Snapshot()` returns a `PlanningCost`. The duration uses `Stopwatch.GetTimestamp`, which
+  does not allocate.

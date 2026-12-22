@@ -55,6 +55,14 @@ using (planner.PlanBuilt.Subscribe(recorder.OnPlanBuilt))
 13. There is no clear operation: a discarded publisher becomes unreachable with its event, and
     subscribers that outlive a publisher dispose their tokens.
 
+### Events of the core
+
+| Publisher | Event | Payload | Defined by |
+|---|---|---|---|
+| Planner | plan built | cost of one planning call | #18 (planning.md) |
+| Planner | plan decided | records of the returned plan | #18 (planning.md) |
+| Planner | trace recorded | one step of the search | #18 (planning.md) |
+
 ## Errors
 
 - Subscribing a missing handler is a programming error.
