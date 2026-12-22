@@ -22,7 +22,7 @@ A small 3D level where robot NPCs are driven by the HTN planner through `HtnAgen
 | Follow the next robot | Tab | |
 | Follow the player again | Esc | |
 | Debug panel and labels | F1 | |
-| Add or remove 12 robots | F2 | |
+| Add 12 extra robots, or remove them | F2 | |
 | Drop the falling platforms | F3 | |
 | Low battery on the selected robot | F4 | |
 | Alarm at the player | F5 | |
