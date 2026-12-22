@@ -65,7 +65,8 @@ engine APIs verified against the pinned version.
    -Project=<abs>/unreal/HtnGraphHost.uproject -WaitMutex -NoHotReload`; test
    `<UE>/Engine/Binaries/Linux/UnrealEditor-Cmd <abs>/unreal/HtnGraphHost.uproject
    -ExecCmds="Automation RunTests HtnGraph" -TestExit="Automation Test Queue Empty" -unattended
-   -nopause -nullrhi -nosplash -nosound -abslog=<file>`. `;Quit` inside `-ExecCmds` exits before the
+   -nopause -nullrhi -nosplash -nosound -abslog=<file>` (CI adds `-ReportExportPath=<dir> -log -stdout`
+   and checks `index.json`; see CONTRIBUTING.md, "Unreal continuous integration"). `;Quit` inside `-ExecCmds` exits before the
    queue empties and skips specs; `-TestExit` waits for "Automation Test Queue Empty". Read results
    from the lines `Test Completed. Result={...}`: the process exits with 1 even when every spec passes,
    because the engine's own startup self-checks (5.9.0) log `LogAutomationTest: Error: Condition
@@ -94,4 +95,7 @@ Not applicable: the Unity layout is described in [unity.md](unity.md).
 |---|---|---|---|---|
 | `EAutomationTestFlags::EditorContext`, `ProductFilter`, `EAutomationTestFlags_ApplicationContextMask` | `Misc/AutomationTest.h` | 5.9.0 | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | enum class flags; the mask is a namespace-level `constexpr` |
 | `BEGIN_DEFINE_SPEC` / `It` path joining | `Misc/AutomationTest.h` | 5.9.0 | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | spec name and `It` text joined with a dot: `HtnGraph.Smoke.CoreModule_AfterStartup_IsLoaded` |
+| `-NoShaderCompile` | command line | 5.9.0 | [#57](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/57) | not used: with it the editor crashes at startup (`FShaderCompilerStats::GetTotalShadersCompiled`, null `TNotNull`) |
+| `-ReportExportPath=<dir>` → `index.json` | command line | 5.9.0 | [#57](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/57) | UTF-8 with BOM; top-level `succeeded`, `succeededWithWarnings`, `failed`, `notRun`, `inProcess`, `totalDuration`, `tests[]` with `fullTestPath` and `state` (`Success`, `Fail`) |
+| `IWYUSupport` (`IWYUSupport.Full`) | `ModuleRules` (UBT) | 5.9.0 | [#57](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/57) | property exists; `Full` is already the default, set explicitly in every plugin `Build.cs` |
 | `-TestExit="Automation Test Queue Empty"` | command line | 5.9.0 | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | `;Quit` in `-ExecCmds` ran only two of three specs |

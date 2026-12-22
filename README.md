@@ -9,6 +9,7 @@
 [![HTN Planning](https://img.shields.io/badge/technique-HTN%20Planning-6A5ACD.svg)](https://github.com/AndersonGACFilho/htn-morl-agent)
 [![Research: Game AI](https://img.shields.io/badge/research-Game%20AI-8A2BE2.svg)](https://andersongacfilho.github.io/research)
 [![Unity tests](https://github.com/AndersonGACFilho/HTN-Graph-Editor/actions/workflows/unity-tests.yml/badge.svg?branch=main)](https://github.com/AndersonGACFilho/HTN-Graph-Editor/actions/workflows/unity-tests.yml)
+[![Unreal tests](https://github.com/AndersonGACFilho/HTN-Graph-Editor/actions/workflows/unreal-tests.yml/badge.svg?branch=main)](https://github.com/AndersonGACFilho/HTN-Graph-Editor/actions/workflows/unreal-tests.yml)
 
 An HTN (Hierarchical Task Network) planner and graph editor for NPC behaviour,
 built as one engine-neutral core with integrations for Unity and Unreal, and
