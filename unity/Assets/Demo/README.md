@@ -22,8 +22,10 @@ Each scene opens with a help card (H hides it) that explains what it shows and l
 | Look around (first person) | Click to lock the mouse, Esc frees it | |
 | Move | WASD | Left stick |
 | Jump | Space | South button |
-| Follow the next robot | Tab | |
-| Back to first person | Esc | |
+| Possess the next robot (isometric view) | Tab | |
+| Rotate and tilt the isometric view | Right-drag, or A/D and arrows to rotate | |
+| Zoom the isometric view | Mouse wheel | |
+| Back to your own body | Q or Esc | |
 | Help card | H | |
 | Debug panel and labels | F1 | |
 | Add 12 extra robots, or remove them | F2 | |

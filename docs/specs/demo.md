@@ -34,7 +34,10 @@ from `HtnAgentBehaviour` to movement on screen.
 
 4. Coins spin, are collected within 1.0 m, and all respawn 8 s after the last one of a wave is
    collected. The nearest coin is measured by NavMesh path length; coins without a complete path are
-   skipped.
+   skipped. A collector heading for a coin holds an exclusive reservation on it (a 10 s lease, renewed every
+   tick while it walks, dropped when the coin is collected or the collector picks another); others skip
+   reserved coins, and `coins_remaining` counts only the coins free for the robot, so two robots never
+   race for one coin.
 5. A falling platform that a player, robot or enemy stands on for 0.4 s becomes unstable, shakes for
    0.8 s, falls, disables its links, and after 4 s returns to its pose with its links enabled.
 6. A jump link is usable when every platform it touches is stable.
@@ -43,15 +46,19 @@ from `HtnAgentBehaviour` to movement on screen.
    fallen robot returns to the nearest checkpoint after 1 s below the fall height.
 8. The enemy patrols its waypoints at 2 m/s; robots consider it near within its threat radius (6 m by
    default, set per enemy). It chases the nearest robot or the player within 7 m at 3.2 m/s (slower than
-   both), gives up beyond 12 m, and after a catch (1.1 m) rests 4 s and returns to the closest waypoint.
+   both). It gives up when the prey is beyond 12 m, after 6 s of chase, when it strays more than 14 m from its
+   closest waypoint, or after a catch (1.1 m, then it rests 4 s); it then ignores that prey for 10 s and
+   returns to the closest waypoint.
 9. A battery drains 0.02 per second while the robot moves faster than 0.1 m/s and 0.005 per second
    otherwise; the station charges a robot within 0.8 m of its dock by 0.2 per second. A level at or
    below 0.25 is low.
 10. The player plays in first person: a click locks the cursor for mouse look (Esc frees it), WASD or the
     left stick moves relative to the view, Space or the south button jumps; the player collects coins by
-    touching them and sets off falling platforms by standing on them. The body only casts a shadow in
-    first person. Tab follows the next robot from behind, highlighted in blue, and Esc returns to first
-    person.
+    touching them and sets off falling platforms by standing on them. In first person the body only casts
+    a shadow. Tab possesses the next robot: an orthographic isometric view (35.264°, 45°) follows it; dragging
+    with the right button rotates it and tilts it (15° to 75°), A/D or the arrows rotate it at 90° per
+    second, the mouse wheel zooms, the cursor is free for the panel and the player stands still (its body visible);
+    past the last robot, or with Q or Esc, the camera returns to the player's eyes.
 11. Every scene shows a help card at the top left (what the scene shows, its controls and debug keys);
     H hides it and leaves key prompts at the bottom right. A top counter shows the coins left and, in
     `DemoV01`, whether the alarm is raised. The UI is IMGUI with generated textures (`DemoUiSkin`):
@@ -78,10 +85,11 @@ from `HtnAgentBehaviour` to movement on screen.
 ### v0.1 scenarios (#29)
 
 15. `DemoV01` has 12 robots in two groups. Robots A (teal, suffix `A`) plan the root `live`, whose methods are
-    tried in priority order: `flee` (enemy within 6 m) > `investigate` (alarm raised) > `recharge` (battery low)
+    tried in priority order: `flee` (enemy within 6 m; the robot runs to the safe point farthest from the enemies among those it can walk to) > `investigate` (alarm to check) > `recharge` (battery low)
     > `greet_player` (player within 3 m, not greeted for 20 s) > `greet_robot` (another robot within 4 m, not
     greeted for 20 s) > `collect_one` (one coin) > `patrol`. Each plan is short, so priorities are re-evaluated
-    after every coin or greeting. Robots B (grey, suffix `B`) get their root from a Behavior Tree above the
+    after every coin or greeting; a stopped robot A (stalled, for example during a fall) resumes after 1.5 s
+    (`StopRecovery`). Robots B (grey, suffix `B`) get their root from a Behavior Tree above the
     HTN (`RobotBrain`, every 0.25 s): `recharge` while the battery is low and until it is full, else
     `collect_coins` while coins remain, else `patrol`.
 16. `collect_coins` follows #29: `investigate_alarm`, `evade` (flee, then recurse), `next` (`go_to_coin`,
@@ -99,7 +107,7 @@ from `HtnAgentBehaviour` to movement on screen.
     look around and mark the sighting checked, so they check it once instead of following the player. The world's
     planning queue serves 2 plans per frame.
 19. Real-time debugging: a label above every robot shows its current task (or its stop reason). The side panel
-    opens for the robot the camera follows (Tab) or the nearest robot within 5 m of the player, and shows the
+    opens for the possessed robot (Tab) or the nearest robot within 5 m of the player, and shows the
     group, roots, current task and status, the plan with its cursor, the method choice of each decomposition
     (chosen method, tried ones, and for the others the facts they need now), the blackboard, the last 8
     replans (trigger, scope, violation) and the planning cost; plus the queue's pending count.
