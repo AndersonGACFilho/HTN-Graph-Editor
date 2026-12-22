@@ -193,8 +193,7 @@ int32_t htn_primitive_add_effect(htn_domain* domain, int32_t primitive, int32_t 
     return guarded([&] { return code(to_core(domain)->add_primitive_effect(primitive, effect)); });
 }
 
-int32_t htn_method_add_condition(htn_domain* domain, int32_t method, int32_t key, int32_t op,
-                                 const htn_value* value) {
+int32_t htn_method_add_condition(htn_domain* domain, int32_t method, int32_t key, int32_t op, const htn_value* value) {
     htn::Condition condition;
     if (domain == nullptr || !to_value(value, condition.expected) || !htn::is_condition_op(op)) {
         return HTN_ERR_ARGUMENT;

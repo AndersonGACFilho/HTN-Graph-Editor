@@ -30,9 +30,7 @@ std::size_t task_id_length(std::string_view text) {
 
 }  // namespace
 
-bool is_valid_task_id(std::string_view text) {
-    return !text.empty() && task_id_length(text) == text.size();
-}
+bool is_valid_task_id(std::string_view text) { return !text.empty() && task_id_length(text) == text.size(); }
 
 bool is_valid_method_id(std::string_view text) {
     const std::size_t dot = text.rfind('.');
@@ -42,7 +40,7 @@ bool is_valid_method_id(std::string_view text) {
     const std::string_view task = text.substr(0, dot);
     const std::string_view segment = text.substr(dot + 1);
     return is_valid_task_id(task) && !segment.empty() && segment.find('/') == std::string_view::npos
-        && is_valid_task_id(segment);
+           && is_valid_task_id(segment);
 }
 
 Domain::Domain() = default;

@@ -45,7 +45,7 @@ namespace HtnGraph.Tests
         [Test]
         public void ToString_Lambda_UsesFileNameOnly()
         {
-            Assert.That(FreeLogicOrigin.ForLambda("/home/dev/Game/Assets/Npc/Domain.cs", 42).ToString(), Is.EqualTo("lambda at Domain.cs:42"));
+            Assert.That(FreeLogicOrigin.ForLambda("/home/dev/Game/Assets/Npc/Domain.cs", 42).ToString(), Is.EqualTo("lambda at Domain.cs:42")); // hook-allow: hardcoded-paths sample absolute path under test
         }
 
         /// <summary>An unknown location says so.</summary>

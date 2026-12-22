@@ -115,9 +115,7 @@ public:
     bool is_task(TaskId task) const { return task >= 0 && static_cast<std::size_t>(task) < tasks_.size(); }
 
     /** True when `method` is a valid method id. */
-    bool is_method(MethodId method) const {
-        return method >= 0 && static_cast<std::size_t>(method) < methods_.size();
-    }
+    bool is_method(MethodId method) const { return method >= 0 && static_cast<std::size_t>(method) < methods_.size(); }
 
     /** Kind of a valid task. */
     TaskKind kind(TaskId task) const { return tasks_[static_cast<std::size_t>(task)].kind; }

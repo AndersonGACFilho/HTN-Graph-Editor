@@ -149,8 +149,7 @@ HTN_API int32_t htn_plan(htn_planner* planner, const htn_state* state, const int
 /** Copies the last plan's task ids; *out_count is always the full count, HTN_ERR_CAPACITY when
  * `capacity` is smaller. */
 HTN_API int32_t htn_planner_tasks(const htn_planner* planner, int32_t* out, int32_t capacity, int32_t* out_count);
-HTN_API int32_t htn_planner_records(const htn_planner* planner, htn_record* out, int32_t capacity,
-                                    int32_t* out_count);
+HTN_API int32_t htn_planner_records(const htn_planner* planner, htn_record* out, int32_t capacity, int32_t* out_count);
 /** Number of roots the last htn_plan planned, or an error. */
 HTN_API int32_t htn_planner_planned_roots(const htn_planner* planner);
 HTN_API int32_t htn_planner_last_error(const htn_planner* planner, htn_error* out);
