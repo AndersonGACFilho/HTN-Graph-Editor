@@ -16,6 +16,7 @@ namespace HtnGraph.Execution
         /// <param name="planningQueue">Queue the agent plans through; null plans immediately.</param>
         /// <param name="authority">Authority consulted every tick; null means LocalAuthority.Instance.</param>
         /// <param name="replanMode">How a plan that stopped being valid is repaired; Full reproduces the spec.</param>
+        /// <param name="replanPolicy">Decides whether an unjustified method replans now; null means a new ImmediateReplanPolicy per agent.</param>
         /// <exception cref="ArgumentOutOfRangeException">stallLimit is below 1.</exception>
         public HtnAgentOptions(
             Constraint goal = null,
@@ -23,7 +24,8 @@ namespace HtnGraph.Execution
             bool validateOnlyWhenChanged = true,
             PlanningQueue planningQueue = null,
             IAuthority authority = null,
-            ReplanMode replanMode = ReplanMode.Partial)
+            ReplanMode replanMode = ReplanMode.Partial,
+            IReplanPolicy replanPolicy = null)
         {
             if (stallLimit < 1)
             {
@@ -36,6 +38,7 @@ namespace HtnGraph.Execution
             PlanningQueue = planningQueue;
             Authority = authority ?? LocalAuthority.Instance;
             ReplanMode = replanMode;
+            ReplanPolicy = replanPolicy;
         }
 
         /// <summary>Goal condition group, or null.</summary>
@@ -55,5 +58,8 @@ namespace HtnGraph.Execution
 
         /// <summary>How a plan that stopped being valid is repaired.</summary>
         public ReplanMode ReplanMode { get; }
+
+        /// <summary>Policy for unjustified methods, or null for the immediate policy.</summary>
+        public IReplanPolicy ReplanPolicy { get; }
     }
 }

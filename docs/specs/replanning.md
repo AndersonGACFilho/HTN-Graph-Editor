@@ -5,8 +5,8 @@
 How the agent repairs a plan that stopped being valid (#35): partial replanning redecomposes the
 lowest violated ancestor from the simulated state at its slice boundary, splices the result in,
 revalidates and climbs one level when that fails; the root is the last level, so a full replan is
-the extreme case. `ReplanMode.Full` keeps the spec's behavior (always replan from the roots). The
-replan policy that may defer unjustified-method replans comes with #36.
+the extreme case. `ReplanMode.Full` keeps the spec's behavior (always replan from the roots). A
+replan policy decides whether an unjustified method replans now or keeps executing (#36).
 
 ## Concepts
 
@@ -73,8 +73,40 @@ Positions are absolute plan positions; `c` is the cursor.
     the boundary state has `unlocked = true`, so `pass.kick` (which requires it) is feasible, though
     planning from the current state would reject it.
 
+### Replan policy
+
+14. The agent consults its policy only for `UnjustifiedMethod`; `InfeasibleTask`, a failed action,
+    no plan and requested replans never go through it, since waiting only wastes ticks.
+15. The policy is consulted on every tick whose validation result holds an unjustified method. On a
+    tick without a new validation the last result still stands, so a persisting violation is
+    consulted again each tick.
+16. Two violations are the same when kind, method, compound and the record's absolute start match.
+    The consecutive count includes the current tick; it restarts at 1 on a different violation and at
+    0 on a tick without an unjustified violation or after a new plan is installed.
+17. On `Continue` the agent executes the current task as if the plan were valid; the tick result
+    carries the violation, no replan and the policy outcome. On `Replan` it replans as it would
+    without a policy, then resets the policy.
+18. The immediate policy (the default) always replans, as the spec does. The persistence policy
+    replans once the same violation held for `N` consecutive ticks (`N = 1` is immediate); with
+    `N = 3`, a sensor that flips for 2 ticks and back causes no replan, and one that holds 3 ticks
+    replans on the third.
+19. The gain-band policy compares the scalarized cost of continuing (the remaining tasks from the
+    current state) with the candidate's, and replans only when the gain exceeds its margin. Without a
+    candidate it continues. An objective or effect error propagates: a cost that cannot be computed is
+    a design error, never a silent zero. Example: continuing 10, candidate 9.5, margin 1: continue;
+    candidate 8: replan.
+20. The candidate is the replan the agent would run (partial in `Partial` mode, else full), built
+    without installing it or aborting anything, at most once per tick, and raising the planner's
+    events. When the policy replans that tick, the agent installs exactly that candidate.
+21. A policy instance belongs to one agent; decisions depend only on the context and the policy's
+    configuration. Policies explain their decision (for example `violation held 2 of 3 ticks`), and
+    the tick result reports the decision, the count and the reason.
+
 ## Errors
 
+- Policy settings: `Required ticks must be at least 1, got <value>.`, `The gain-band policy needs a
+  scalar-valued scalarizer; '<name>' is not.` and `Minimum gain must be finite and non-negative, got
+  <value>.`
 - A request position outside the plan: `Replan position <p> is outside the plan of <n> tasks.`
 - A request trigger other than `InfeasibleTask`, `UnjustifiedMethod` or `ActionFailed` is a
   programming error, as are null arguments. Effect errors propagate.
@@ -83,6 +115,7 @@ Positions are absolute plan positions; `c` is the cursor.
 
 - [D-C30-1](divergences.md): partial replanning by default; `Full` reproduces the spec.
 - [D-C30-2](divergences.md): `Planner.Decompose` with excluded methods.
+- [D-C31-1](divergences.md): an agent may defer unjustified-method replans.
 
 ## Engine notes
 
@@ -93,3 +126,7 @@ Positions are absolute plan positions; `c` is the cursor.
   excludedMethodIds)`; `HtnAgentOptions.ReplanMode` (default `Partial`); `AgentTickResult.Replan`
   and `PlanChange.Replan`. Conformance fixtures may set `"replanMode": "full" | "partial"` (default
   `"full"`).
+- `IReplanPolicy` (`ShouldReplan`, `Reset`), `ImmediateReplanPolicy`, `PersistenceReplanPolicy`,
+  `GainBandReplanPolicy`, `ReplanPolicyContext` (with `GetCandidate` and `Explain`), `ReplanCandidate`,
+  `ReplanDecision` and `ReplanPolicyOutcome`; `HtnAgentOptions.ReplanPolicy` (null means a new
+  immediate policy per agent) and `AgentTickResult.PolicyOutcome`.

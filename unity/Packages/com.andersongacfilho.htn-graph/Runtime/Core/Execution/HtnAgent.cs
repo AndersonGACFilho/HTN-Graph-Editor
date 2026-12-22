@@ -32,6 +32,11 @@ namespace HtnGraph.Execution
         private int _failedPosition;
         private ReplanRecord _tickReplan;
         private IReadOnlyList<string> _failedExclusions;
+        private readonly IReplanPolicy _policy;
+        private PlanViolation _standingViolation;
+        private string _violationIdentity;
+        private int _consecutiveViolationTicks;
+        private ReplanPolicyOutcome? _tickPolicyOutcome;
 
         /// <summary>Creates an agent; the planner becomes owned by this agent.</summary>
         /// <param name="planner">The planner, owned by this agent from now on.</param>
@@ -70,6 +75,7 @@ namespace HtnGraph.Execution
             planner.OwnerAgentId = Id;
             _pool = new ActionInstancePool(actions);
             _partialReplanner = new PartialReplanner(planner, new PlanValidator());
+            _policy = _options.ReplanPolicy ?? new ImmediateReplanPolicy();
         }
 
         /// <summary>Identifier taken from the context.</summary>
@@ -143,6 +149,7 @@ namespace HtnGraph.Execution
             Context.TickIndex = TickCount;
             _tickReplan = null;
             _failedExclusions = null;
+            _tickPolicyOutcome = null;
             if (!Authority.HasAuthority)
             {
                 HadAuthority = false;
@@ -196,7 +203,28 @@ namespace HtnGraph.Execution
             {
                 trigger = DecideTrigger(changed || actionEnded || !_options.ValidateOnlyWhenChanged, out violation);
                 var repaired = false;
-                if (trigger.HasValue && _options.ReplanMode == ReplanMode.Partial)
+                if (trigger == ReplanTrigger.UnjustifiedMethod)
+                {
+                    var context = ConsultPolicy(violation, out var partialCandidate, out var fullCandidate);
+                    if (_tickPolicyOutcome.Value.Decision == ReplanDecision.Continue)
+                    {
+                        trigger = null;
+                    }
+                    else if (context.CandidateBuilt)
+                    {
+                        abortedTask = partialCandidate != null
+                            ? InstallPartial(trigger.Value, violation, partialCandidate)
+                            : InstallFull(trigger.Value, violation, context.GetCandidate()?.Plan ?? ExecutablePlan.Empty, fullCandidate.UnplannedRoots);
+                        repaired = true;
+                    }
+                }
+                else
+                {
+                    _violationIdentity = null;
+                    _consecutiveViolationTicks = 0;
+                }
+
+                if (!repaired && trigger.HasValue && _options.ReplanMode == ReplanMode.Partial)
                 {
                     repaired = TryPartialReplan(trigger.Value, violation, out abortedTask);
                 }
@@ -386,12 +414,12 @@ namespace HtnGraph.Execution
                 return Plan.Tasks.Count == 0 ? ReplanTrigger.NoPlan : ReplanTrigger.PlanCompleted;
             }
 
-            if (!validationDue)
+            if (validationDue)
             {
-                return null;
+                _standingViolation = _validate(Plan, Blackboard).Violation;
             }
 
-            violation = _validate(Plan, Blackboard).Violation;
+            violation = _standingViolation;
             return violation == null ? (ReplanTrigger?)null : TriggerFor(violation);
         }
 
@@ -438,6 +466,7 @@ namespace HtnGraph.Execution
             _cutPlan = null;
             Plan = plan;
             _tickReplan = FullRecord(trigger.Value, violation, previous, Plan);
+            PlanInstalled();
             if (PlanChanged.HasSubscribers)
             {
                 PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger.Value, violation, result.UnplannedRoots, _tickReplan));
@@ -465,19 +494,96 @@ namespace HtnGraph.Execution
 
         private PrimitiveTask Replan(ReplanTrigger trigger, PlanViolation violation)
         {
+            var result = Planner.Plan(_rootTasks, Blackboard);
+            return InstallFull(trigger, violation, result.HasPlan ? ExecutablePlan.FromResult(result) : ExecutablePlan.Empty, result.UnplannedRoots);
+        }
+
+        private PrimitiveTask InstallFull(ReplanTrigger trigger, PlanViolation violation, ExecutablePlan plan, IReadOnlyList<ITask> unplannedRoots)
+        {
             var aborted = AbortCurrent();
             var previous = _failedPlan ?? Plan;
-            var result = Planner.Plan(_rootTasks, Blackboard);
-            Plan = result.HasPlan ? ExecutablePlan.FromResult(result) : ExecutablePlan.Empty;
+            Plan = plan;
             _pendingRequest = null;
             _failedPlan = null;
             _tickReplan = FullRecord(trigger, violation, previous, Plan);
+            PlanInstalled();
             if (PlanChanged.HasSubscribers)
             {
-                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, result.UnplannedRoots, _tickReplan));
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, unplannedRoots, _tickReplan));
             }
 
             return aborted;
+        }
+
+        private PrimitiveTask InstallPartial(ReplanTrigger trigger, PlanViolation violation, PartialReplanOutcome outcome)
+        {
+            var aborted = outcome.ReplacesRunningAction ? AbortCurrent() : null;
+            var previous = Plan;
+            Plan = outcome.Plan;
+            _pendingRequest = null;
+            _tickReplan = outcome.Record;
+            PlanInstalled();
+            if (PlanChanged.HasSubscribers)
+            {
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, Array.Empty<ITask>(), _tickReplan));
+            }
+
+            return aborted;
+        }
+
+        private void PlanInstalled()
+        {
+            _standingViolation = null;
+            _violationIdentity = null;
+            _consecutiveViolationTicks = 0;
+            _policy.Reset();
+        }
+
+        private ReplanPolicyContext ConsultPolicy(PlanViolation violation, out PartialReplanOutcome partialCandidate, out PlanningResult fullCandidate)
+        {
+            var identity = violation.Kind + "|" + violation.Method?.Id + "|" + violation.ReplanTarget?.Id + "|" + RecordStart(violation);
+            _consecutiveViolationTicks = identity == _violationIdentity ? _consecutiveViolationTicks + 1 : 1;
+            _violationIdentity = identity;
+            PartialReplanOutcome partial = null;
+            PlanningResult full = null;
+            var context = new ReplanPolicyContext(violation, _consecutiveViolationTicks, Plan, Blackboard, () =>
+            {
+                if (_options.ReplanMode == ReplanMode.Partial)
+                {
+                    var outcome = _partialReplanner.TryReplan(
+                        Plan, new PartialReplanRequest(ReplanTrigger.UnjustifiedMethod, Plan.ExecutedCount + violation.PlanIndex, violation), Blackboard);
+                    if (outcome.Succeeded)
+                    {
+                        partial = outcome;
+                        return new ReplanCandidate(outcome.Plan, ReplanScope.Partial);
+                    }
+
+                    _failedExclusions = outcome.Record.ExcludedMethodIds;
+                }
+
+                full = Planner.Plan(_rootTasks, Blackboard);
+                return full.HasPlan ? new ReplanCandidate(ExecutablePlan.FromResult(full), ReplanScope.Full) : null;
+            });
+            var decision = _policy.ShouldReplan(context);
+            _tickPolicyOutcome = new ReplanPolicyOutcome(decision, _consecutiveViolationTicks, context.Reason ?? decision.ToString());
+            partialCandidate = partial;
+            fullCandidate = full;
+            return context;
+        }
+
+        private int RecordStart(PlanViolation violation)
+        {
+            var cursor = Plan.ExecutedCount;
+            foreach (var record in Plan.Decompositions)
+            {
+                if (record.Method == violation.Method && record.CompoundTask == violation.ReplanTarget
+                    && Math.Max(record.StartIndex - cursor, 0) == violation.PlanIndex)
+                {
+                    return record.StartIndex;
+                }
+            }
+
+            return cursor + violation.PlanIndex;
         }
 
         private ReplanRecord FullRecord(ReplanTrigger trigger, PlanViolation violation, ExecutablePlan previous, ExecutablePlan current)
@@ -502,20 +608,7 @@ namespace HtnGraph.Execution
                 return false;
             }
 
-            if (outcome.ReplacesRunningAction)
-            {
-                abortedTask = AbortCurrent();
-            }
-
-            var previous = Plan;
-            Plan = outcome.Plan;
-            _pendingRequest = null;
-            _tickReplan = outcome.Record;
-            if (PlanChanged.HasSubscribers)
-            {
-                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, Array.Empty<ITask>(), _tickReplan));
-            }
-
+            abortedTask = InstallPartial(trigger, violation, outcome);
             return true;
         }
 
@@ -600,6 +693,8 @@ namespace HtnGraph.Execution
             {
                 result.Replan = _tickReplan;
             }
+
+            result.PolicyOutcome = _tickPolicyOutcome;
 
             if (Ticked.HasSubscribers)
             {
