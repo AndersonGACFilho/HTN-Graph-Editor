@@ -29,6 +29,19 @@ namespace HtnGraph.Hddl
             return text.ToString();
         }
 
+        /// <summary>Plugin id of an imported HDDL name: lower case, '-' and any character outside [a-z0-9_] become '_', "t_" when the first character is not a letter.</summary>
+        public static string ToId(string name)
+        {
+            var id = new System.Text.StringBuilder();
+            foreach (var character in name.ToLowerInvariant())
+            {
+                id.Append((character >= 'a' && character <= 'z') || (character >= '0' && character <= '9') || character == '_' ? character : '_');
+            }
+
+            var text = id.ToString();
+            return text.Length > 0 && text[0] >= 'a' && text[0] <= 'z' ? text : "t_" + text;
+        }
+
         /// <summary>Maps a name, adding "-2", "-3"… on collision; the same original always maps to the same name.</summary>
         public string Get(string original)
         {
