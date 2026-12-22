@@ -4,12 +4,15 @@ namespace HtnGraph.Demo.Robots
     using UnityEngine;
 
     /// <summary>Stops and turns toward the player for half a second.</summary>
-    [HtnAction("demo.face_player")]
+    [HtnAction(RobotActionIds.FacePlayer)]
     public sealed class FacePlayerAction : TimedAction
     {
+        /// <summary>Duration of the turn.</summary>
+        public const float Seconds = 0.5f;
+
         /// <summary>Creates the action.</summary>
         public FacePlayerAction()
-            : base(0.5f)
+            : base(Seconds)
         {
         }
 

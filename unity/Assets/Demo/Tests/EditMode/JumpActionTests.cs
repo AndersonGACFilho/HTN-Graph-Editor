@@ -45,7 +45,7 @@ namespace HtnGraph.Demo.Tests
         private (AgentContext Context, FakeRobotNavigator Navigator) Context()
         {
             var services = _objects.Add<RobotServices>("Robot");
-            services.AssignScenario(new[] { _objects.Add<JumpLink>("Jump") }, null, null, null, null, null);
+            services.AssignScenario(new[] { _objects.Add<JumpLink>("Jump") }, null, null, null, null, null, null);
             var navigator = new FakeRobotNavigator { JumpState = JumpState.Jumping };
             var context = new AgentContext("robot", new WorldState(), new System.Random(1));
             context.SetService<IRobotNavigator>(navigator);

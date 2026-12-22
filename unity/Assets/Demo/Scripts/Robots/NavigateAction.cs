@@ -16,6 +16,12 @@ namespace HtnGraph.Demo.Robots
         /// <summary>Distance the robot must cover within stuckSeconds to count as progressing.</summary>
         public const float ProgressDistance = 0.1f;
 
+        /// <summary>Default distance at which a walk succeeds.</summary>
+        public const float DefaultArriveDistance = 0.6f;
+
+        /// <summary>Default time without progress after which a walk fails.</summary>
+        public const float DefaultStuckSeconds = 2f;
+
         private readonly Func<AgentContext, Vector3?> _target;
         private readonly Action<AgentContext> _onStart;
         private readonly float _arriveDistance;
@@ -32,7 +38,7 @@ namespace HtnGraph.Demo.Robots
         /// <param name="stuckSeconds">Time without progress after which the walk fails.</param>
         /// <param name="onStart">Optional hook run before the first target evaluation (the patrol advances its cursor here).</param>
         /// <exception cref="ArgumentNullException">target is null.</exception>
-        public NavigateAction(Func<AgentContext, Vector3?> target, float arriveDistance = 0.6f, float stuckSeconds = 2f, Action<AgentContext> onStart = null)
+        public NavigateAction(Func<AgentContext, Vector3?> target, float arriveDistance = DefaultArriveDistance, float stuckSeconds = DefaultStuckSeconds, Action<AgentContext> onStart = null)
         {
             _target = target ?? throw new ArgumentNullException(nameof(target));
             _arriveDistance = arriveDistance;

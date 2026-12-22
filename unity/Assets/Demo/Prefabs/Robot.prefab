@@ -171,6 +171,7 @@ MonoBehaviour:
   _alarm: {fileID: 0}
   _safePoints: {fileID: 0}
   _player: {fileID: 0}
+  _island: {fileID: 0}
 --- !u!114 &681576935785073242
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -251,7 +252,7 @@ MonoBehaviour:
   _rootTaskIds:
   - patrol
   _strategy:
-    rid: 8749300516948279296
+    rid: 8749300517580832768
   _seed: -1181912878
   _maxDepth: 64
   _stallLimit: 5
@@ -265,7 +266,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300516948279296
+    - rid: 8749300517580832768
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &6451773478091791661

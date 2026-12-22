@@ -38,6 +38,9 @@ namespace HtnGraph.Demo.Robots
         [SerializeField]
         private Transform _player;
 
+        [SerializeField]
+        private IslandArea _island;
+
         /// <summary>Coins of the scene.</summary>
         public CoinField Coins => _coins;
 
@@ -68,6 +71,9 @@ namespace HtnGraph.Demo.Robots
         /// <summary>The player.</summary>
         public Transform Player => _player;
 
+        /// <summary>Ground area of the island.</summary>
+        public IslandArea Island => _island;
+
         /// <summary>Assigns the scenario services of #29 (used by the level builder and tests).</summary>
         /// <param name="jumpRoute">Jump links of the platform route, in order.</param>
         /// <param name="bridgeStart">Start of the bridge path.</param>
@@ -75,7 +81,9 @@ namespace HtnGraph.Demo.Robots
         /// <param name="alarm">The alarm.</param>
         /// <param name="safePoints">The safe points.</param>
         /// <param name="player">The player.</param>
-        public void AssignScenario(IEnumerable<JumpLink> jumpRoute, Transform bridgeStart, Transform bridgeEnd, AlarmService alarm, SafePoints safePoints, Transform player)
+        /// <param name="island">Ground area of the island.</param>
+        public void AssignScenario(
+            IEnumerable<JumpLink> jumpRoute, Transform bridgeStart, Transform bridgeEnd, AlarmService alarm, SafePoints safePoints, Transform player, IslandArea island)
         {
             _jumpRoute = new List<JumpLink>(jumpRoute ?? new JumpLink[0]);
             _bridgeStart = bridgeStart;
@@ -83,6 +91,7 @@ namespace HtnGraph.Demo.Robots
             _alarm = alarm;
             _safePoints = safePoints;
             _player = player;
+            _island = island;
         }
 
         /// <summary>Assigns the scene services (used by the level builder and tests).</summary>

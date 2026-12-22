@@ -173,6 +173,7 @@ MonoBehaviour:
   _alarm: {fileID: 0}
   _safePoints: {fileID: 0}
   _player: {fileID: 0}
+  _island: {fileID: 0}
 --- !u!114 &2251439272261121078
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -236,6 +237,7 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 072080cc784081a12860036ea37e35ab, type: 3}
   m_Name: 
   m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Robots.RobotSensor
+  _robotListRefreshSeconds: 1
 --- !u!114 &2094561958015391808
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -251,6 +253,8 @@ MonoBehaviour:
   _range: 12
   _halfAngle: 60
   _intervalSeconds: 0.2
+  _eyeHeight: 0.9
+  _playerAimHeight: 0.6
 --- !u!114 &7189396821091692011
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -281,7 +285,7 @@ MonoBehaviour:
   _rootTaskIds:
   - collect_coins
   _strategy:
-    rid: 8749300516948279300
+    rid: 8749300517580832772
   _seed: 1533310174
   _maxDepth: 64
   _stallLimit: 5
@@ -295,7 +299,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300516948279300
+    - rid: 8749300517580832772
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &7337182934283792675

@@ -22,7 +22,8 @@ from `HtnAgentBehaviour` to movement on screen.
 1. Areas (about 60 × 60 m): a start plaza with the player spawn and 24 robot spawns, a coin meadow, an
    island reachable over a chain of three falling platforms with two jumps or over a longer bridge
    path around the gap, an enemy yard on the enemy's patrol loop, and a recharge station near the
-   plaza. A robot below y = −6 counts as fallen.
+   plaza. A robot below y = −6 counts as fallen. An `IslandArea` covers the island's tiles; a coin
+   is on the island when its x and z fall inside it.
 2. Counts: 14 coins (4 on the island), 3 falling platforms, 2 jump links, 1 enemy with 4 waypoints,
    1 recharge station, 6 robot patrol waypoints, 4 checkpoints, 24 robot spawns.
 3. Navigation: one NavMesh baked for the robot agent type (radius 0.3, height 1.2, step 0.3, max slope
@@ -40,7 +41,8 @@ from `HtnAgentBehaviour` to movement on screen.
 7. A jump is a parabolic arc of 0.6 s with a 1.2 m apex. At landing, an unstable platform or no
    NavMesh within 0.5 m of the end makes the robot fall; otherwise it lands and completes the link. A
    fallen robot returns to the nearest checkpoint after 1 s below the fall height.
-8. The enemy patrols its waypoints at 2 m/s; robots consider it near within 6 m.
+8. The enemy patrols its waypoints at 2 m/s; robots consider it near within its threat radius (6 m by
+   default, set per enemy).
 9. A battery drains 0.02 per second while the robot moves faster than 0.1 m/s and 0.005 per second
    otherwise; the station charges a robot within 0.8 m of its dock by 0.2 per second. A level at or
    below 0.25 is low.
@@ -90,7 +92,7 @@ from `HtnAgentBehaviour` to movement on screen.
     group, roots, current task and status, the plan with its cursor, the method choice of each decomposition
     (chosen method, tried ones, and for the others the facts they need now), the blackboard, the last 8
     replans (trigger, scope, violation) and the planning cost; plus the queue's pending count.
-19. Debug keys: F1 panel and labels, F2 add or remove 12 robots, F3 drop the falling platforms, F4 battery to
+19. Debug keys: F1 panel and labels, F2 add 12 extra robots or remove the ones it added, F3 drop the falling platforms, F4 battery to
     0.2 on the selected robot, F5 alarm at the player, F6 island wave, F7 jump trap (the landing platform of the
     next jump falls 0.3 s after take-off).
 
@@ -114,5 +116,10 @@ heads for the island, and watch it switch to the bridge; failed jump: F6, F7, an
 
 - Scripts in `unity/Assets/Demo/Scripts/` (assembly `HtnGraph.Demo`), generated content from
   `Editor/DemoContentBuilder.cs`, tests in `Tests/EditMode/` (assembly `HtnGraph.Demo.Tests`).
+- Blackboard keys, action IDs and compound IDs are constants in `RobotFacts`, `RobotActionIds` and
+  `RobotTaskIds`; sensors, domains, the Behavior Tree and the builder use them, never string literals.
+- Tuning values are serialized fields with the defaults above: arrive and stuck distances on the
+  `RobotDomain` asset, threat radius on `Enemy`, eye heights on `PlayerSpotter`, and the debug keys'
+  extra robot count, low battery level and trap delay on `DemoDebugControls`.
 - Models are imported with glTFast 6.14.1 (Mecanim clips) and navigation uses AI Navigation 2.0.14,
   the versions the Unity 6000.6 editor manifest recommends.

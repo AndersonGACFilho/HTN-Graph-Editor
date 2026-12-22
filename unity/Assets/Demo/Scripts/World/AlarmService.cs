@@ -1,14 +1,12 @@
 namespace HtnGraph.Demo.World
 {
+    using HtnGraph.Demo.Robots;
     using HtnGraph.Unity;
     using UnityEngine;
 
-    /// <summary>Alarm state of the level and its shared fact <c>alarm_raised</c>.</summary>
+    /// <summary>Alarm state of the level and its shared fact <see cref="RobotFacts.AlarmRaised"/>.</summary>
     public sealed class AlarmService : MonoBehaviour
     {
-        /// <summary>Key of the shared fact.</summary>
-        public const string FactKey = "alarm_raised";
-
         [SerializeField]
         private HtnWorldBehaviour _world;
 
@@ -32,7 +30,7 @@ namespace HtnGraph.Demo.World
             if (!IsRaised)
             {
                 IsRaised = true;
-                _world?.RaiseFact(FactKey, true);
+                _world?.RaiseFact(RobotFacts.AlarmRaised, true);
             }
         }
 
@@ -47,7 +45,7 @@ namespace HtnGraph.Demo.World
             if (_sinceLastSighting >= _clearSeconds)
             {
                 IsRaised = false;
-                _world?.RaiseFact(FactKey, false);
+                _world?.RaiseFact(RobotFacts.AlarmRaised, false);
             }
         }
     }

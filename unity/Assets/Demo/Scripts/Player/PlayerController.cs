@@ -23,6 +23,12 @@ namespace HtnGraph.Demo.Player
         [SerializeField]
         private float _gravity = -20f;
 
+        [SerializeField]
+        private float _turnSpeed = 12f;
+
+        [SerializeField]
+        private float _groundedFallSpeed = -1f;
+
         private CharacterController _controller;
         private InputAction _move;
         private InputAction _jump;
@@ -57,12 +63,12 @@ namespace HtnGraph.Demo.Player
             var horizontal = ((forward * input.y) + (right * input.x)) * _speed;
             if (horizontal.sqrMagnitude > 0.01f)
             {
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), 12f * Time.deltaTime);
+                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), _turnSpeed * Time.deltaTime);
             }
 
             if (_controller.isGrounded)
             {
-                _verticalSpeed = _jump != null && _jump.WasPressedThisFrame() ? Mathf.Sqrt(-2f * _gravity * _jumpHeight) : -1f;
+                _verticalSpeed = _jump != null && _jump.WasPressedThisFrame() ? Mathf.Sqrt(-2f * _gravity * _jumpHeight) : _groundedFallSpeed;
             }
             else
             {

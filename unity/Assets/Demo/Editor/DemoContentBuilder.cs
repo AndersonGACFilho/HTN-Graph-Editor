@@ -34,6 +34,12 @@ namespace HtnGraph.Demo.Editor
         private const float Tile = 4f;
         private const float RobotHeight = 1.2f;
 
+        // Centres of the first and last island tiles; IslandArea covers the tiles' full extent.
+        private const float IslandFirstX = -6f;
+        private const float IslandLastX = 6f;
+        private const float IslandFirstZ = 38f;
+        private const float IslandLastZ = 46f;
+
         /// <summary>Rebuilds every generated asset and both scenes.</summary>
         [MenuItem("HTN Demo/Rebuild Content")]
         public static void BuildAll()
@@ -51,9 +57,9 @@ namespace HtnGraph.Demo.Editor
             var liveMaterial = Tint(materials.Robot, "RobotLiveTeal", new Color(0.35f, 0.85f, 0.8f));
             var prefabs = new Prefabs
             {
-                Robot = BuildRobot("Robot", materials.Robot, controller, domain, "patrol", brain: false, scenario: false),
-                RobotLive = BuildRobot("RobotLive", liveMaterial, controller, robotDomain, "live", brain: false, scenario: true),
-                RobotBrain = BuildRobot("RobotBrain", materials.Robot, controller, robotDomain, "collect_coins", brain: true, scenario: true),
+                Robot = BuildRobot("Robot", materials.Robot, controller, domain, RobotTaskIds.Patrol, brain: false, scenario: false),
+                RobotLive = BuildRobot("RobotLive", liveMaterial, controller, robotDomain, RobotTaskIds.Live, brain: false, scenario: true),
+                RobotBrain = BuildRobot("RobotBrain", materials.Robot, controller, robotDomain, RobotTaskIds.CollectCoins, brain: true, scenario: true),
                 Player = BuildPlayer(materials.Player),
                 Coin = BuildPrefab("Coin", Platformer + "coin.glb", 0.8f, go => go.AddComponent<Coin>()),
                 FallingPlatform = BuildPrefab("FallingPlatform", Platformer + "platform-falling.glb", Tile, go =>
@@ -349,6 +355,9 @@ namespace HtnGraph.Demo.Editor
             SafePoints safePoints = null;
             Transform bridgeStart = null;
             Transform bridgeEnd = null;
+            var island = new GameObject("Island").AddComponent<IslandArea>();
+            island.transform.position = new Vector3((IslandFirstX + IslandLastX) / 2f, 0f, (IslandFirstZ + IslandLastZ) / 2f);
+            island.Size = new Vector2(IslandLastX - IslandFirstX + Tile, IslandLastZ - IslandFirstZ + Tile);
             if (scenario)
             {
                 alarm = new GameObject("Alarm").AddComponent<AlarmService>();
@@ -367,7 +376,7 @@ namespace HtnGraph.Demo.Editor
                 var robot = Instantiate(prefab, null, spawns[i].position);
                 robot.name = "Robot " + (i + 1).ToString("00") + (!scenario ? string.Empty : i % 2 == 0 ? " A" : " B");
                 robot.GetComponent<RobotServices>().Assign(coinField, enemies, station, patrol.Skip(i % patrol.Count).Concat(patrol.Take(i % patrol.Count)));
-                robot.GetComponent<RobotServices>().AssignScenario(links, bridgeStart, bridgeEnd, alarm, safePoints, player.transform);
+                robot.GetComponent<RobotServices>().AssignScenario(links, bridgeStart, bridgeEnd, alarm, safePoints, player.transform, island);
                 robot.GetComponent<FallRecovery>().Checkpoints.AddRange(checkpoints);
             }
 
@@ -396,6 +405,7 @@ namespace HtnGraph.Demo.Editor
                 controlsSerialized.FindProperty("_coins").objectReferenceValue = coinField;
                 controlsSerialized.FindProperty("_alarm").objectReferenceValue = alarm;
                 controlsSerialized.FindProperty("_spawns").objectReferenceValue = markers.Find("Spawn");
+                controlsSerialized.FindProperty("_island").objectReferenceValue = island;
                 controlsSerialized.ApplyModifiedPropertiesWithoutUndo();
             }
 
@@ -412,9 +422,9 @@ namespace HtnGraph.Demo.Editor
                 }
             }
 
-            for (var x = -6f; x <= 6f; x += Tile)
+            for (var x = IslandFirstX; x <= IslandLastX; x += Tile)
             {
-                for (var z = 38f; z <= 46f; z += Tile)
+                for (var z = IslandFirstZ; z <= IslandLastZ; z += Tile)
                 {
                     Ground(Platformer + "platform-large.glb", level, new Vector3(x, 0f, z));
                 }

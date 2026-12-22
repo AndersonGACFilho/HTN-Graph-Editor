@@ -1,6 +1,7 @@
 namespace HtnGraph.Demo.Editor
 {
     using System.Collections.Generic;
+    using System.Globalization;
     using System.Linq;
     using HtnGraph.Demo.Robots;
     using HtnGraph.Unity;
@@ -20,6 +21,7 @@ namespace HtnGraph.Demo.Editor
         private const string ScenarioKey = "HtnDemoSmokeScenario";
         private const float PatrolSeconds = 8f;
         private const float StressSeconds = 8f;
+        private const int StressRobots = 24;
 
         private static readonly Dictionary<HtnAgentBehaviour, Vector3> Starts = new Dictionary<HtnAgentBehaviour, Vector3>();
         private static double _phaseStart = -1;
@@ -96,9 +98,9 @@ namespace HtnGraph.Demo.Editor
             if (_phase == 0 && now - _phaseStart >= PatrolSeconds)
             {
                 var report = Starts.Keys.OrderBy(r => r.name).Select(r => r.name + ": ticks " + (r.Agent?.TickCount ?? 0)
-                    + ", moved " + Vector3.Distance(Starts[r], r.transform.position).ToString("0.0") + " m").ToList();
-                Debug.Log("[HTN Demo smoke] patrol after " + PatrolSeconds + " s:\n" + string.Join("\n", report));
-                AddRobots(24);
+                    + ", moved " + Vector3.Distance(Starts[r], r.transform.position).ToString("0.0", CultureInfo.InvariantCulture) + " m").ToList();
+                Debug.Log("[HTN Demo smoke] patrol after " + PatrolSeconds.ToString(CultureInfo.InvariantCulture) + " s:\n" + string.Join("\n", report));
+                AddRobots(StressRobots);
                 _phase = 1;
                 _phaseStart = now;
                 _frames = 0;
@@ -108,7 +110,8 @@ namespace HtnGraph.Demo.Editor
                 var robots = Object.FindObjectsByType<HtnAgentBehaviour>();
                 var walking = robots.Count(r => r.Agent != null && r.Agent.TickCount > 0);
                 Debug.Log("[HTN Demo smoke] " + robots.Length + " robots (" + walking + " ticking): "
-                    + (_frames / (now - _phaseStart)).ToString("0") + " frames per second over " + StressSeconds + " s");
+                    + (_frames / (now - _phaseStart)).ToString("0", CultureInfo.InvariantCulture) + " frames per second over "
+                    + StressSeconds.ToString(CultureInfo.InvariantCulture) + " s");
                 Finish();
             }
         }
@@ -122,7 +125,8 @@ namespace HtnGraph.Demo.Editor
                 var copy = Object.Instantiate(template.gameObject, spawns[i].position, Quaternion.identity);
                 copy.name = "Robot " + (i + 1).ToString("00");
                 var services = template.GetComponent<RobotServices>();
-                copy.GetComponent<RobotServices>().Assign(services.Coins, services.Enemies, services.Station, services.Waypoints.Skip(i % 6).Concat(services.Waypoints.Take(i % 6)));
+                var shift = services.Waypoints.Count > 0 ? i % services.Waypoints.Count : 0;
+                copy.GetComponent<RobotServices>().Assign(services.Coins, services.Enemies, services.Station, services.Waypoints.Skip(shift).Concat(services.Waypoints.Take(shift)));
             }
         }
 

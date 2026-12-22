@@ -19,7 +19,13 @@ namespace HtnGraph.Demo.Mechanics
         private float _respawnSeconds = 4f;
 
         [SerializeField]
+        private float _shakeAmplitude = 0.05f;
+
+        [SerializeField]
         private Vector3 _standAreaHalfExtents = new Vector3(1f, 0.5f, 1f);
+
+        [SerializeField]
+        private float _standAreaLift = 0.2f;
 
         [SerializeField]
         private List<NavMeshLink> _links = new List<NavMeshLink>();
@@ -106,7 +112,7 @@ namespace HtnGraph.Demo.Mechanics
             _sinceDestabilized += Time.deltaTime;
             if (_sinceDestabilized < _shakeSeconds)
             {
-                transform.position = _homePosition + (UnityEngine.Random.insideUnitSphere * 0.05f);
+                transform.position = _homePosition + (UnityEngine.Random.insideUnitSphere * _shakeAmplitude);
             }
             else if (_body == null || _body.isKinematic)
             {
@@ -123,7 +129,7 @@ namespace HtnGraph.Demo.Mechanics
 
         private bool SomethingStandsOnTop()
         {
-            var center = transform.position + (Vector3.up * (_standAreaHalfExtents.y + 0.2f));
+            var center = transform.position + (Vector3.up * (_standAreaHalfExtents.y + _standAreaLift));
             var count = Physics.OverlapBoxNonAlloc(center, _standAreaHalfExtents, _overlaps, transform.rotation);
             for (var i = 0; i < count; i++)
             {

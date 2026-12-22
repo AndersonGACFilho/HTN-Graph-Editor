@@ -4,12 +4,15 @@ namespace HtnGraph.Demo.Robots
     using UnityEngine;
 
     /// <summary>Waves (the jump clip) for one second, facing the partner or the player, and records the greeting.</summary>
-    [HtnAction("demo.wave")]
+    [HtnAction(RobotActionIds.Wave)]
     public sealed class WaveAction : TimedAction
     {
+        /// <summary>Duration of the wave.</summary>
+        public const float Seconds = 1f;
+
         /// <summary>Creates the action.</summary>
         public WaveAction()
-            : base(1f)
+            : base(Seconds)
         {
         }
 
@@ -18,7 +21,7 @@ namespace HtnGraph.Demo.Robots
         {
             if (context.TryGet<RobotAnimationDriver>(out var animation))
             {
-                animation.Wave(1f);
+                animation.Wave(Seconds);
             }
 
             if (context.TryGet<IRobotNavigator>(out var navigator))
