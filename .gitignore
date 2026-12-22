@@ -28,6 +28,9 @@ Desktop.ini
 /unreal/**/*.VC.db
 /unreal/**/*.xcodeproj
 /unreal/**/*.xcworkspace
+/unreal/**/*.code-workspace
+/unreal/.vsconfig
+/unreal/.idea/
 /unreal/Build/*
 !/unreal/Build/*/
 /unreal/Build/*/**
