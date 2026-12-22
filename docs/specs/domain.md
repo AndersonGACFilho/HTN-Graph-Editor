@@ -3,8 +3,8 @@
 ## Scope
 
 The task model: primitive tasks, compound tasks, methods and the immutable domain that holds them,
-with stable IDs (#11); the fluent builder that produces the same model from code (#12). The
-validator (#13) extends this file.
+with stable IDs (#11); the fluent builder that produces the same model from code (#12); and the
+validator that reports what a well-formed domain can still get wrong (#13).
 
 ## Concepts
 
@@ -228,6 +228,74 @@ var combat = new DomainBuilder("Combat")
 // attack.fire -> [aim, shoot, attack]; attack.reload -> [reload, aim] (same aim instance).
 ```
 
+### Validation
+
+A built domain is well formed by construction: invalid or duplicate IDs, unknown references,
+conflicting names and unsupported task types cannot exist in it (rules 12 and 19). The validator
+reports everything else, in one report that the editor's validation window (#45), the HDDL import
+report (#38) and the logs share.
+
+| Code | Severity | Element | Finding |
+|---|---|---|---|
+| `primitive-without-action` | Error | Primitive | no action bound |
+| `unregistered-action` | Error | Primitive | action ID unknown to the action catalog |
+| `method-id-prefix-mismatch` | Warning | Method | ID prefix differs from the compound's ID |
+| `precondition-invariant-same-key` | Warning | Method | a key in both a precondition and an invariant |
+| `method-without-subtasks` | Info | Method | no subtasks |
+| `invariant-written-in-subtree` | Warning | Method | an invariant key written in the method's own subtree |
+| `unguarded-recursion` | Warning | Compound | a recursion with no condition on its path |
+
+#### Built-in rules, in order
+
+33. `primitive-without-action`: every primitive, in order, with no action.
+    `Primitive '<id>' has no action.`
+34. `unregistered-action`: only when an action catalog is given; every primitive whose action the
+    catalog does not know. `Primitive '<id>' uses action '<actionId>', which is not registered.`
+35. `method-id-prefix-mismatch`: every method whose ID before the last `.` differs from its
+    compound's ID (`attack.reload` under `combat` warns).
+    `Method '<id>' belongs to compound '<compound>' but its ID prefix is '<prefix>'.`
+36. `precondition-invariant-same-key`: one issue per key that appears in a precondition and in an
+    invariant of one method, in order of first appearance in the preconditions. `Method '<id>'
+    tests key '<key>' in a precondition and in an invariant; both are evaluated (the spec keeps
+    only the invariant).`
+37. `method-without-subtasks`: every method with no subtasks. `Method '<id>' has no subtasks
+    (intentional for an already-satisfied case such as already_has_key).`
+38. `invariant-written-in-subtree`: for each method with invariants, its subtree is every
+    primitive reachable from its subtasks, where a compound contributes all its methods (any may be
+    chosen), recursively, each compound visited once. Every effect of every set counts as a write,
+    whatever its type or operator. One issue per written invariant key, in invariant order, naming
+    the first writing primitive (subtasks in port order, depth first). `Invariant key '<key>' of
+    method '<id>' is written by primitive '<primitive>' in the method's own subtree; the method
+    would invalidate itself.` (`route.safe` with invariant `route_is_dangerous` and a subtask that
+    sets `route_is_dangerous` warns; with no writer it does not.)
+39. `unguarded-recursion`: compounds form a graph with an edge `C -> D` for each method of `C` and
+    each position where it calls `D`, when the edge is unguarded: the method has no precondition or
+    invariant condition (empty constraints do not count) and no primitive before that position has
+    a precondition condition. Each strongly connected component with more than one compound, or one
+    compound with an unguarded edge to itself, is one issue on the component's smallest ID
+    (ordinal), listing its IDs in ordinal order: `Recursion through <id1> -> <id2> -> ... has no
+    condition on its path; planning can only stop at the depth limit.` (`attack.fire = [aim,
+    shoot, attack]` with `Ammo > 0` does not warn; without conditions it warns; `loop_a` and
+    `loop_b` calling each other give one warning on `loop_a`.)
+
+#### Not checked here
+
+40. Construction errors (rules 12 and 19) are not report entries; the asset loader (#42) and HDDL
+    import (#38) convert such failures into report entries themselves.
+41. The rule on plan-and-execute effects over keys mirrored from the Gameplay Ability System is
+    Unreal-only (v2.0).
+
+#### Report
+
+42. Validation runs the built-in rules in order, then each additional rule in the order given.
+43. A report orders issues by severity (error, warning, info), keeping the found order within a
+    severity, so the same domain always gives the same text. Issues can be looked up by element
+    kind and ID; merging two reports keeps this report's issues first within each severity.
+44. A rule that fails makes validation fail (a broken rule is a bug, not a finding); rules never
+    evaluate conditions, so domain content cannot make validation fail (D-C7-1).
+45. The validator is stateless and reusable; the report is immutable. No static mutable state.
+46. The action catalog is implemented by the action registry (#21).
+
 ## Errors
 
 - Invalid IDs and blank names, a duplicate method ID in one compound, and the problems of rule 12:
@@ -253,6 +321,7 @@ var combat = new DomainBuilder("Combat")
 - [D-C5-3](divergences.md): method IDs are unique across the domain; task IDs per kind.
 - [D-C5-4](divergences.md): a precondition and an invariant on the same key are both evaluated.
 - [D-C5-5](divergences.md): an unsupported subtask type is rejected at creation.
+- [D-C7-1](divergences.md): the plugin reports the validation of rules 33–39.
 
 ## Engine notes
 
@@ -270,3 +339,6 @@ var combat = new DomainBuilder("Combat")
   Builder problems throw `DomainDefinitionException`; misuse after building throws
   `InvalidOperationException`.
 - Lambda actions (`.Do(ctx => ...)`) arrive with the action contract (#21).
+- Validation types: `DomainValidator`, `ValidationReport`, `ValidationIssue`,
+  `ValidationSeverity`, `ValidationElementKind`, `ValidationCodes`, `IActionIdCatalog` and
+  `IDomainValidationRule`; the built-in rules are internal classes, one per file.
