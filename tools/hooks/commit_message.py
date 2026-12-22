@@ -17,7 +17,7 @@ HOOK = "commit-message"
 MAX_SUBJECT = 72
 TYPES = ("feat", "fix", "docs", "refactor", "test", "chore")
 SUBJECT = re.compile(r"^(?P<type>[a-z]+)(?:\((?P<scope>[a-z0-9][a-z0-9._/-]*)\))?: \S")
-EXEMPT_SUBJECT = re.compile(r"^(?:Merge |fixup! |squash! )")
+EXEMPT_SUBJECT = re.compile(r"^(?:Merge |Revert \"|fixup! |squash! )")
 SCISSORS = re.compile(r"^# -+ >8 -+$")
 
 
