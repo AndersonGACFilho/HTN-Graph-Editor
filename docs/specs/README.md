@@ -13,7 +13,7 @@ record.
 |---|---|---|---|
 | [`world.md`](world.md) | World values and world state | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7), [#8](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/8) | complete |
 | [`conditions.md`](conditions.md) | Conditions and constraints | [#9](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/9) | complete |
-| `effects.md` | Effects and effect sets | [#10](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/10) | planned |
+| [`effects.md`](effects.md) | Effects and effect sets | [#10](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/10) | complete |
 | `domain.md` | Task model, builder, validator | [#11](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/11), [#12](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/12), [#13](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/13) | planned |
 | `events.md` | Typed events | [#14](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/14) | planned |
 | `planning.md` | Strategies, planner, planning events and cost | [#15](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/15), [#16](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/16), [#17](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/17), [#18](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/18), [#33](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/33), [#34](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/34) | planned |
