@@ -1,0 +1,26 @@
+(define (domain mydomain)
+  (:requirements :htn :htn-method-prec :negative-preconditions)
+  (:predicates
+    (hasa)
+    (hasb)
+    (hasc))
+  (:task get_c :parameters ())
+  (:method get_c-has_a_and_b
+    :parameters ()
+    :task (get_c)
+    :precondition (and (hasa) (hasb) (not (hasc)))
+    :ordered-subtasks (and (acquire_c)))
+  (:method get_c-fetch_a_and_b
+    :parameters ()
+    :task (get_c)
+    :precondition (and (not (hasa)) (not (hasb)))
+    :ordered-subtasks (and (acquire_a) (acquire_b)))
+  (:action acquire_a
+    :parameters ()
+    :effect (and (hasa)))
+  (:action acquire_b
+    :parameters ()
+    :effect (and (hasb)))
+  (:action acquire_c
+    :parameters ()
+    :effect (and (hasc))))
