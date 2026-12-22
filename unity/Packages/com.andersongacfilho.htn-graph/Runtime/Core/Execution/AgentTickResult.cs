@@ -76,5 +76,8 @@ namespace HtnGraph.Execution
 
         /// <summary>The replan of this tick, or null when the tick did not replan.</summary>
         public ReplanRecord Replan { get; internal set; }
+
+        /// <summary>The replan policy's answer, on ticks where it was consulted.</summary>
+        public ReplanPolicyOutcome? PolicyOutcome { get; internal set; }
     }
 }
