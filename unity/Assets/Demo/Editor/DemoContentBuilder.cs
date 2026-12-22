@@ -351,6 +351,7 @@ namespace HtnGraph.Demo.Editor
             }
 
             var player = Instantiate(prefabs.Player, null, scenario ? new Vector3(-17f, 0.1f, -18f) : new Vector3(0f, 0.1f, -12f));
+            enemy.Player = player.transform;
             AlarmService alarm = null;
             SafePoints safePoints = null;
             Transform bridgeStart = null;
@@ -384,8 +385,10 @@ namespace HtnGraph.Demo.Editor
             playerSerialized.FindProperty("_coins").objectReferenceValue = coinField;
             playerSerialized.ApplyModifiedPropertiesWithoutUndo();
             var camera = new GameObject("Main Camera") { tag = "MainCamera" };
-            camera.AddComponent<Camera>();
+            camera.AddComponent<Camera>().nearClipPlane = 0.05f;
             camera.transform.position = new Vector3(0f, 7f, -20f);
+            camera.AddComponent<DemoHelpOverlay>().Configure(SceneTitle(name), SceneSummary(name), scenario);
+            camera.AddComponent<DemoHud>().Configure(coins ? coinField : null, alarm);
             var follow = camera.AddComponent<FollowCamera>();
             var cameraSerialized = new SerializedObject(follow);
             cameraSerialized.FindProperty("_player").objectReferenceValue = player.transform;
@@ -410,6 +413,37 @@ namespace HtnGraph.Demo.Editor
             }
 
             EditorSceneManager.SaveScene(scene, Root + "/Scenes/" + name + ".unity");
+        }
+
+        private static string SceneTitle(string scene)
+        {
+            switch (scene)
+            {
+                case "DemoV01":
+                    return "HTN Graph demo: robots that live";
+                case "DemoPatrol":
+                    return "HTN Graph demo: patrol pipeline";
+                default:
+                    return "HTN Graph demo: the level";
+            }
+        }
+
+        private static string SceneSummary(string scene)
+        {
+            switch (scene)
+            {
+                case "DemoV01":
+                    return "Teal robots (A) plan the root task live: flee the enemy, check an alarm, recharge, greet you or another robot, "
+                        + "collect a coin, or patrol, chosen by method priority. Grey robots (B) get collect_coins, recharge or patrol "
+                        + "from a Behavior Tree. A robot that sees you raises an alarm; nearby robots check that spot once and move on. "
+                        + "The flying enemy chases whoever comes close, and robots flee from it.";
+                case "DemoPatrol":
+                    return "The smallest domain: six robots plan patrol, walk to the next waypoint and replan. It proves the "
+                        + "planner, actions and NavMesh work together. The full demo is the DemoV01 scene.";
+                default:
+                    return "The level alone: coins, falling platforms, the bridge, the recharge station and the enemy, with no robots. "
+                        + "The full demo is the DemoV01 scene.";
+            }
         }
 
         private static FallingPlatform[] BuildLayout(Transform level, Prefabs prefabs)

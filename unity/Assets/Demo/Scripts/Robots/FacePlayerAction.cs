@@ -23,6 +23,12 @@ namespace HtnGraph.Demo.Robots
             {
                 navigator.ResetPath();
             }
+
+            // Greeting the player ends any robot greeting an interrupted plan left open, so the wave counts for the player.
+            if (context.TryGet<RobotSocial>(out var social))
+            {
+                social.CancelGreeting();
+            }
         }
 
         /// <inheritdoc/>

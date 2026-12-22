@@ -3,7 +3,7 @@ namespace HtnGraph.Demo.Robots
     using HtnGraph.Execution;
     using UnityEngine;
 
-    /// <summary>Turns in place for three seconds.</summary>
+    /// <summary>Turns in place for three seconds, then marks the alarm as checked.</summary>
     [HtnAction(RobotActionIds.LookAround)]
     public sealed class LookAroundAction : TimedAction
     {
@@ -17,6 +17,16 @@ namespace HtnGraph.Demo.Robots
         public LookAroundAction()
             : base(Seconds)
         {
+        }
+
+        /// <inheritdoc/>
+        public override void OnEnd(AgentContext context, TaskStatus status)
+        {
+            base.OnEnd(context, status);
+            if (status == TaskStatus.Success && context.TryGet<RobotSensor>(out var sensor))
+            {
+                sensor.MarkAlarmChecked();
+            }
         }
 
         /// <inheritdoc/>

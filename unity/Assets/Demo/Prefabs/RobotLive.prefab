@@ -212,6 +212,7 @@ MonoBehaviour:
   _greetRadius: 4
   _playerRadius: 3
   _cooldownSeconds: 20
+  _greetingTimeoutSeconds: 10
 --- !u!114 &1676555200579839383
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -271,7 +272,7 @@ MonoBehaviour:
   _rootTaskIds:
   - live
   _strategy:
-    rid: 8749300517580832770
+    rid: 8749300517819121666
   _seed: 1615937592
   _maxDepth: 64
   _stallLimit: 5
@@ -285,7 +286,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300517580832770
+    - rid: 8749300517819121666
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &6443926790007947074

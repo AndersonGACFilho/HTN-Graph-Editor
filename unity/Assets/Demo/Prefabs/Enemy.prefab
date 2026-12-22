@@ -69,8 +69,15 @@ MonoBehaviour:
   m_Name: 
   m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Mechanics.Enemy
   _waypoints: []
+  _player: {fileID: 0}
   _threatRadius: 6
   _speed: 2
+  _chaseSpeed: 3.2
+  _sightRadius: 7
+  _loseRadius: 12
+  _catchRadius: 1.1
+  _restSeconds: 4
+  _scanSeconds: 0.25
   _waypointReachDistance: 0.5
 --- !u!1001 &7208705668778106456
 PrefabInstance:

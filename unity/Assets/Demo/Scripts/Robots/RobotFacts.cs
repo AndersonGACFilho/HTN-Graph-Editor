@@ -38,5 +38,8 @@ namespace HtnGraph.Demo.Robots
 
         /// <summary>Whether the level alarm is raised; a shared fact of the world (Bool).</summary>
         public const string AlarmRaised = "alarm_raised";
+
+        /// <summary>A raised alarm this robot hears (close to its point) and has not checked yet.</summary>
+        public const string AlarmToCheck = "alarm_to_check";
     }
 }

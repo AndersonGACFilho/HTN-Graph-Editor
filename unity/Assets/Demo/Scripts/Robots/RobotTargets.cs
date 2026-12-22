@@ -99,10 +99,10 @@ namespace HtnGraph.Demo.Robots
             var partner = social.FindPartner(new List<RobotSocial>(Object.FindObjectsByType<RobotSocial>()), Time.time);
             if (partner != null)
             {
-                social.BeginGreeting(partner);
+                social.BeginGreeting(partner, Time.time);
                 if (partner.Partner == null)
                 {
-                    partner.BeginGreeting(social);
+                    partner.BeginGreeting(social, Time.time);
                 }
             }
         }
