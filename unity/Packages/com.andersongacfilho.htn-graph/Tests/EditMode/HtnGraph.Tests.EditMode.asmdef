@@ -5,6 +5,7 @@
         "HtnGraph.Runtime",
         "HtnGraph.Unity",
         "HtnGraph.Editor",
+        "HtnGraph.Tests.Support",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],
