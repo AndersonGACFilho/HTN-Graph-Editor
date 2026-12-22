@@ -12,3 +12,8 @@ that introduced it.
 
 | ID | Area | Spec behavior | Plugin behavior | Reason | Issue |
 |---|---|---|---|---|---|
+| D-C1-1 | World | `True == 1` and `False == 0.0` are true. | A Bool never equals an Int or Float; `=` is false. | A boolean flag compared with a number is a domain bug. | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7) |
+| D-C1-2 | World | Ints are unbounded. | Int is 64-bit; `+`, `-`, `*`, `**` and `//` overflow throws. | Game state values never approach 2^63. | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7) |
+| D-C1-3 | World | A negative base with a fractional exponent gives a complex number. | It fails with a kind error. | No later operation accepts a complex number. | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7) |
+| D-C1-4 | World | `None` can be stored and comparing it raises. | There is no null value; missing keys are absent. | Absence already expresses a missing fact (#8). | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7) |
+| D-C1-5 | World | Int `/` Int is correctly rounded. | Ints beyond 2^53 are converted to doubles first and may differ in the last bit. | Exact division of huge integers is out of scope for game state. | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7) |
