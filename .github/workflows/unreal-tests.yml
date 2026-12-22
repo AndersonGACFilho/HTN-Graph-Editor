@@ -27,8 +27,15 @@ jobs:
       - id: check
         env:
           UNREAL_CI_ENABLED: ${{ vars.UNREAL_CI_ENABLED }}
+          EVENT_NAME: ${{ github.event_name }}
+          HEAD_REPO: ${{ github.event.pull_request.head.repo.full_name }}
+          REPO: ${{ github.repository }}
         run: |
-          if [ "$UNREAL_CI_ENABLED" = "true" ]; then
+          # The automation job runs on a self-hosted machine: never run code from a fork's pull request there.
+          if [ "$EVENT_NAME" = "pull_request" ] && [ "$HEAD_REPO" != "$REPO" ]; then
+            echo "::notice::Unreal tests skipped: pull requests from forks never run on the self-hosted runner."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          elif [ "$UNREAL_CI_ENABLED" = "true" ]; then
             echo "enabled=true" >> "$GITHUB_OUTPUT"
           else
             echo "::notice::Unreal tests skipped: no Unreal runner is configured (set UNREAL_CI_ENABLED)."
