@@ -4,10 +4,13 @@ namespace HtnGraph.Demo.Editor
     using System.IO;
     using System.Linq;
     using global::Unity.AI.Navigation;
+    using HtnGraph.Demo.BehaviorTree;
     using HtnGraph.Demo.Mechanics;
     using HtnGraph.Demo.Patrol;
     using HtnGraph.Demo.Player;
     using HtnGraph.Demo.Robots;
+    using HtnGraph.Demo.Ui;
+    using HtnGraph.Demo.World;
     using HtnGraph.Diagnostics;
     using HtnGraph.Unity;
     using UnityEditor;
@@ -43,10 +46,14 @@ namespace HtnGraph.Demo.Editor
             AssetDatabase.Refresh();
             var materials = BuildMaterials();
             var controller = BuildAnimator();
-            var domain = BuildDomainAsset();
+            var domain = BuildDomainAsset<PatrolDomainSource>("PatrolDomain");
+            var robotDomain = BuildDomainAsset<RobotDomainSource>("RobotDomain");
+            var liveMaterial = Tint(materials.Robot, "RobotLiveTeal", new Color(0.35f, 0.85f, 0.8f));
             var prefabs = new Prefabs
             {
-                Robot = BuildRobot(materials.Robot, controller, domain),
+                Robot = BuildRobot("Robot", materials.Robot, controller, domain, "patrol", brain: false, scenario: false),
+                RobotLive = BuildRobot("RobotLive", liveMaterial, controller, robotDomain, "live", brain: false, scenario: true),
+                RobotBrain = BuildRobot("RobotBrain", materials.Robot, controller, robotDomain, "collect_coins", brain: true, scenario: true),
                 Player = BuildPlayer(materials.Player),
                 Coin = BuildPrefab("Coin", Platformer + "coin.glb", 0.8f, go => go.AddComponent<Coin>()),
                 FallingPlatform = BuildPrefab("FallingPlatform", Platformer + "platform-falling.glb", Tile, go =>
@@ -61,8 +68,9 @@ namespace HtnGraph.Demo.Editor
                 Enemy = BuildEnemy(),
                 Station = BuildStation(),
             };
-            BuildScene("DemoLevel", prefabs, robots: 0, coins: true, materials.Highlight);
-            BuildScene("DemoPatrol", prefabs, robots: 6, coins: false, materials.Highlight);
+            BuildScene("DemoLevel", prefabs, robots: 0, coins: true, materials.Highlight, scenario: false);
+            BuildScene("DemoPatrol", prefabs, robots: 6, coins: false, materials.Highlight, scenario: false);
+            BuildScene("DemoV01", prefabs, robots: 12, coins: true, materials.Highlight, scenario: true);
             AssetDatabase.SaveAssets();
             Debug.Log("[HTN Demo] Content rebuilt; character clips: "
                 + string.Join(", ", AssetDatabase.LoadAllAssetsAtPath(Platformer + "character.glb").OfType<AnimationClip>().Select(c => c.name)));
@@ -151,16 +159,17 @@ namespace HtnGraph.Demo.Editor
             transition.AddCondition(AnimatorConditionMode.If, 0f, parameter);
         }
 
-        private static PatrolDomainSource BuildDomainAsset()
+        private static T BuildDomainAsset<T>(string name)
+            where T : DomainSource
         {
-            var path = Root + "/Prefabs/PatrolDomain.asset";
-            var existing = AssetDatabase.LoadAssetAtPath<PatrolDomainSource>(path);
-            return existing != null ? existing : Save(ScriptableObject.CreateInstance<PatrolDomainSource>(), path);
+            var path = Root + "/Prefabs/" + name + ".asset";
+            var existing = AssetDatabase.LoadAssetAtPath<T>(path);
+            return existing != null ? existing : Save(ScriptableObject.CreateInstance<T>(), path);
         }
 
-        private static GameObject BuildRobot(Material material, AnimatorController controller, PatrolDomainSource domain)
+        private static GameObject BuildRobot(string name, Material material, AnimatorController controller, DomainSource domain, string rootTask, bool brain, bool scenario)
         {
-            var root = new GameObject("Robot");
+            var root = new GameObject(name);
             var model = Place(Platformer + "character.glb", root.transform, Vector3.zero, RobotHeight, byHeight: true);
             Paint(model, material);
             var animator = model.GetComponent<Animator>() != null ? model.GetComponent<Animator>() : model.AddComponent<Animator>();
@@ -185,16 +194,38 @@ namespace HtnGraph.Demo.Editor
             root.AddComponent<RobotServices>();
             root.AddComponent<RobotAnimationDriver>();
             root.AddComponent<PatrolCursor>();
-            root.AddComponent<PatrolSensor>();
+            root.AddComponent<RobotSocial>();
+            root.AddComponent<RobotDebugRecorder>();
+            if (scenario)
+            {
+                root.AddComponent<RobotSensor>();
+                root.AddComponent<PlayerSpotter>();
+            }
+            else
+            {
+                root.AddComponent<PatrolSensor>();
+            }
+
+            if (brain)
+            {
+                root.AddComponent<RobotBrain>();
+            }
+
             var behaviour = root.AddComponent<HtnAgentBehaviour>();
             var serialized = new SerializedObject(behaviour);
             serialized.FindProperty("_domain").objectReferenceValue = domain;
             var roots = serialized.FindProperty("_rootTaskIds");
             roots.arraySize = 1;
-            roots.GetArrayElementAtIndex(0).stringValue = "patrol";
+            roots.GetArrayElementAtIndex(0).stringValue = rootTask;
             serialized.FindProperty("_logLevel").enumValueIndex = (int)HtnLogLevel.Warning;
+            if (scenario)
+            {
+                serialized.FindProperty("_tickMode").enumValueIndex = (int)AgentTickMode.FixedInterval;
+                serialized.FindProperty("_tickInterval").floatValue = 0.1f;
+            }
+
             serialized.ApplyModifiedPropertiesWithoutUndo();
-            return SavePrefab(root, "Robot");
+            return SavePrefab(root, name);
         }
 
         private static GameObject BuildPlayer(Material material)
@@ -246,7 +277,7 @@ namespace HtnGraph.Demo.Editor
             return SavePrefab(root, name);
         }
 
-        private static void BuildScene(string name, Prefabs prefabs, int robots, bool coins, Material highlight)
+        private static void BuildScene(string name, Prefabs prefabs, int robots, bool coins, Material highlight, bool scenario)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var light = new GameObject("Sun").AddComponent<Light>();
@@ -258,6 +289,13 @@ namespace HtnGraph.Demo.Editor
             RenderSettings.ambientLight = new Color(0.55f, 0.6f, 0.7f);
 
             var world = new GameObject("World").AddComponent<HtnWorldBehaviour>();
+            if (scenario)
+            {
+                var worldSerialized = new SerializedObject(world);
+                worldSerialized.FindProperty("_maxPlansPerFrame").intValue = 2;
+                worldSerialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
             var level = new GameObject("LevelGeometry").transform;
             var markers = new GameObject("Markers").transform;
             var platforms = BuildLayout(level, prefabs);
@@ -306,15 +344,33 @@ namespace HtnGraph.Demo.Editor
                 spawns[i].name = "RobotSpawn " + (i + 1).ToString("00");
             }
 
+            var player = Instantiate(prefabs.Player, null, scenario ? new Vector3(-17f, 0.1f, -18f) : new Vector3(0f, 0.1f, -12f));
+            AlarmService alarm = null;
+            SafePoints safePoints = null;
+            Transform bridgeStart = null;
+            Transform bridgeEnd = null;
+            if (scenario)
+            {
+                alarm = new GameObject("Alarm").AddComponent<AlarmService>();
+                var alarmSerialized = new SerializedObject(alarm);
+                alarmSerialized.FindProperty("_world").objectReferenceValue = world;
+                alarmSerialized.ApplyModifiedPropertiesWithoutUndo();
+                safePoints = new GameObject("SafePoints").AddComponent<SafePoints>();
+                safePoints.Points.AddRange(Markers("SafePoint", markers, new Vector3(-16f, 0f, -16f), new Vector3(-16f, 0f, 16f), new Vector3(16f, 0f, -16f), new Vector3(0f, 0f, 44f)));
+                bridgeStart = Markers("Bridge", markers, new Vector3(18f, 0f, 18f))[0];
+                bridgeEnd = Markers("Bridge", markers, new Vector3(6f, 0f, 46f))[0];
+            }
+
             for (var i = 0; i < robots; i++)
             {
-                var robot = Instantiate(prefabs.Robot, null, spawns[i].position);
-                robot.name = "Robot " + (i + 1).ToString("00");
+                var prefab = !scenario ? prefabs.Robot : i % 2 == 0 ? prefabs.RobotLive : prefabs.RobotBrain;
+                var robot = Instantiate(prefab, null, spawns[i].position);
+                robot.name = "Robot " + (i + 1).ToString("00") + (!scenario ? string.Empty : i % 2 == 0 ? " A" : " B");
                 robot.GetComponent<RobotServices>().Assign(coinField, enemies, station, patrol.Skip(i % patrol.Count).Concat(patrol.Take(i % patrol.Count)));
+                robot.GetComponent<RobotServices>().AssignScenario(links, bridgeStart, bridgeEnd, alarm, safePoints, player.transform);
                 robot.GetComponent<FallRecovery>().Checkpoints.AddRange(checkpoints);
             }
 
-            var player = Instantiate(prefabs.Player, null, new Vector3(0f, 0.1f, -12f));
             var playerSerialized = new SerializedObject(player.GetComponent<PlayerController>());
             playerSerialized.FindProperty("_coins").objectReferenceValue = coinField;
             playerSerialized.ApplyModifiedPropertiesWithoutUndo();
@@ -326,7 +382,23 @@ namespace HtnGraph.Demo.Editor
             cameraSerialized.FindProperty("_player").objectReferenceValue = player.transform;
             cameraSerialized.FindProperty("_highlight").objectReferenceValue = highlight;
             cameraSerialized.ApplyModifiedPropertiesWithoutUndo();
-            _ = world;
+            if (scenario)
+            {
+                var panel = camera.AddComponent<RobotDebugPanel>();
+                var panelSerialized = new SerializedObject(panel);
+                panelSerialized.FindProperty("_camera").objectReferenceValue = follow;
+                panelSerialized.FindProperty("_world").objectReferenceValue = world;
+                panelSerialized.ApplyModifiedPropertiesWithoutUndo();
+                var controls = camera.AddComponent<DemoDebugControls>();
+                var controlsSerialized = new SerializedObject(controls);
+                controlsSerialized.FindProperty("_panel").objectReferenceValue = panel;
+                controlsSerialized.FindProperty("_camera").objectReferenceValue = follow;
+                controlsSerialized.FindProperty("_coins").objectReferenceValue = coinField;
+                controlsSerialized.FindProperty("_alarm").objectReferenceValue = alarm;
+                controlsSerialized.FindProperty("_spawns").objectReferenceValue = markers.Find("Spawn");
+                controlsSerialized.ApplyModifiedPropertiesWithoutUndo();
+            }
+
             EditorSceneManager.SaveScene(scene, Root + "/Scenes/" + name + ".unity");
         }
 
@@ -531,6 +603,10 @@ namespace HtnGraph.Demo.Editor
         private sealed class Prefabs
         {
             public GameObject Robot { get; set; }
+
+            public GameObject RobotLive { get; set; }
+
+            public GameObject RobotBrain { get; set; }
 
             public GameObject Player { get; set; }
 

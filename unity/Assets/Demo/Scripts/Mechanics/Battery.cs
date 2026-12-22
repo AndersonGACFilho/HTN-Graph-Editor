@@ -40,6 +40,13 @@ namespace HtnGraph.Demo.Mechanics
             _level = Mathf.Clamp01(_level + Mathf.Max(0f, amount));
         }
 
+        /// <summary>Sets the level directly (debug key F4).</summary>
+        /// <param name="level">New level, clamped to [0, 1].</param>
+        public void SetLevel(float level)
+        {
+            _level = Mathf.Clamp01(level);
+        }
+
         /// <summary>Removes the charge used over <paramref name="seconds"/> at the given speed; called every frame.</summary>
         /// <param name="seconds">Elapsed time.</param>
         /// <param name="speed">Current speed in m/s.</param>

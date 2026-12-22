@@ -18,6 +18,8 @@ GameObject:
   - component: {fileID: 6671349031509185083}
   - component: {fileID: 681576935785073242}
   - component: {fileID: 6870103233550828070}
+  - component: {fileID: 5129955826083985955}
+  - component: {fileID: 2506807043474465917}
   - component: {fileID: 8416150086868511856}
   - component: {fileID: 3678482542861673047}
   m_Layer: 0
@@ -163,6 +165,12 @@ MonoBehaviour:
   _enemies: {fileID: 0}
   _station: {fileID: 0}
   _waypoints: []
+  _jumpRoute: []
+  _bridgeStart: {fileID: 0}
+  _bridgeEnd: {fileID: 0}
+  _alarm: {fileID: 0}
+  _safePoints: {fileID: 0}
+  _player: {fileID: 0}
 --- !u!114 &681576935785073242
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -187,6 +195,33 @@ MonoBehaviour:
   m_Script: {fileID: 11500000, guid: 64afb0de7b94008928ba4dcea591d489, type: 3}
   m_Name: 
   m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Patrol.PatrolCursor
+--- !u!114 &5129955826083985955
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4597981968473060797}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 28964c631ef622ce1b0604a84bc2f0fa, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Robots.RobotSocial
+  _greetRadius: 4
+  _playerRadius: 3
+  _cooldownSeconds: 20
+--- !u!114 &2506807043474465917
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4597981968473060797}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 7def6cfe56cfe1fbdb57f4987365b6a2, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Ui.RobotDebugRecorder
 --- !u!114 &8416150086868511856
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -216,7 +251,7 @@ MonoBehaviour:
   _rootTaskIds:
   - patrol
   _strategy:
-    rid: 8749300516697669632
+    rid: 8749300516948279296
   _seed: -1181912878
   _maxDepth: 64
   _stallLimit: 5
@@ -230,7 +265,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300516697669632
+    - rid: 8749300516948279296
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &6451773478091791661

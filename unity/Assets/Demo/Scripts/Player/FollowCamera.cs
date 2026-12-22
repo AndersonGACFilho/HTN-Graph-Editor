@@ -26,6 +26,12 @@ namespace HtnGraph.Demo.Player
         private Renderer[] _highlighted = new Renderer[0];
         private Material[] _originalMaterials = new Material[0];
 
+        /// <summary>The robot the camera follows, or null when it follows the player.</summary>
+        public HtnAgentBehaviour Followed => _robotIndex >= 0 && _robotIndex < _robots.Count ? _robots[_robotIndex] : null;
+
+        /// <summary>The player.</summary>
+        public Transform Player => _player;
+
         private Transform Target => _robotIndex >= 0 && _robotIndex < _robots.Count && _robots[_robotIndex] != null ? _robots[_robotIndex].transform : _player;
 
         private void Start()
