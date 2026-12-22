@@ -5,6 +5,7 @@ namespace HtnGraph.Planning
     using System.Diagnostics;
     using System.Linq;
     using HtnGraph.Conditions;
+    using HtnGraph.Cost;
     using HtnGraph.Domain;
     using HtnGraph.Events;
     using HtnGraph.World;
@@ -98,31 +99,7 @@ namespace HtnGraph.Planning
                 _backtracks = 0;
                 _maxDepth = 0;
                 _simulated = state.Copy();
-                _tasks = new List<PrimitiveTask>();
-                _records = new List<MethodDecomposition>();
-                var planned = new List<ITask>();
-                var unplanned = new List<ITask>();
-                for (var i = 0; i < rootTasks.Count; i++)
-                {
-                    if (_traceOn)
-                    {
-                        TraceRecorded.Invoke(PlanningTraceEntry.RootStarted(rootTasks[i]));
-                    }
-                    if (!PlanTask(rootTasks[i], 0))
-                    {
-                        if (_traceOn)
-                        {
-                            TraceRecorded.Invoke(PlanningTraceEntry.RootUnplanned(rootTasks[i]));
-                        }
-
-                        unplanned.AddRange(rootTasks.Skip(i));
-                        break;
-                    }
-
-                    planned.Add(rootTasks[i]);
-                }
-
-                var result = new PlanningResult(_tasks, _records, _simulated, planned, unplanned);
+                var result = Options.OptimalSearch == null ? PlanFirstFound(rootTasks) : PlanOptimal(rootTasks, state);
                 if (statsOn)
                 {
                     var elapsed = Stopwatch.GetTimestamp() - startTimestamp;
@@ -146,6 +123,72 @@ namespace HtnGraph.Planning
                 _triedIds = null;
                 _isPlanning = false;
             }
+        }
+
+        /// <summary>Checks that a strategy returned a permutation of the feasible methods; shared with the optimal search.</summary>
+        internal void RequirePermutation(CompoundTask task, IReadOnlyList<Method> feasible, IReadOnlyList<Method> ordered)
+        {
+            RequirePermutation(task, feasible.ToList(), ordered);
+        }
+
+        private PlanningResult PlanFirstFound(IReadOnlyList<ITask> rootTasks)
+        {
+            _tasks = new List<PrimitiveTask>();
+            _records = new List<MethodDecomposition>();
+            var planned = new List<ITask>();
+            var unplanned = new List<ITask>();
+            for (var i = 0; i < rootTasks.Count; i++)
+            {
+                if (_traceOn)
+                {
+                    TraceRecorded.Invoke(PlanningTraceEntry.RootStarted(rootTasks[i]));
+                }
+
+                if (!PlanTask(rootTasks[i], 0))
+                {
+                    if (_traceOn)
+                    {
+                        TraceRecorded.Invoke(PlanningTraceEntry.RootUnplanned(rootTasks[i]));
+                    }
+
+                    unplanned.AddRange(rootTasks.Skip(i));
+                    break;
+                }
+
+                planned.Add(rootTasks[i]);
+            }
+
+            return new PlanningResult(_tasks, _records, _simulated, planned, unplanned);
+        }
+
+        private PlanningResult PlanOptimal(IReadOnlyList<ITask> rootTasks, IReadOnlyWorldState state)
+        {
+            var search = new BranchAndBoundSearch(this, _simulated, _feasibleIds, _triedIds);
+            search.Run(rootTasks);
+            _backtracks += search.Backtracks;
+            _maxDepth = Math.Max(_maxDepth, search.MaxDepth);
+            PlanningResult result;
+            CostVector cost;
+            if (search.Found)
+            {
+                var final = state.Copy();
+                foreach (var task in search.BestTasks)
+                {
+                    task.ApplyPlanningEffects(final);
+                }
+
+                result = new PlanningResult(search.BestTasks, search.BestRecords, final, rootTasks.ToList(), new List<ITask>());
+                cost = search.BestCost;
+            }
+            else
+            {
+                result = PlanFirstFound(rootTasks);
+                cost = new PlanCostCalculator(Options.OptimalSearch.CostModel.Objectives).Calculate(result.Tasks, state).Total;
+            }
+
+            result.OptimalSearch = new OptimalSearchReport(
+                cost, search.Found, search.BudgetExhausted, search.PruningDisabled, search.Expansions, search.CompletePlansFound, search.Prunes);
+            return result;
         }
 
         private bool PlanTask(ITask task, int depth)

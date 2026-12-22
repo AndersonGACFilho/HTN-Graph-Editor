@@ -25,6 +25,9 @@ namespace HtnGraph.Planning
         /// <summary>Primitive tasks of the planned prefix, in execution order.</summary>
         public IReadOnlyList<PrimitiveTask> Tasks { get; }
 
+        /// <summary>Report of the branch-and-bound search; null when the planner ran first-found search.</summary>
+        public OptimalSearchReport OptimalSearch { get; internal set; }
+
         /// <summary>One record per method kept in the plan, children before their parent.</summary>
         public IReadOnlyList<MethodDecomposition> Decompositions { get; }
 

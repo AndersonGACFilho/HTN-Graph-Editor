@@ -13,8 +13,9 @@ namespace HtnGraph.Planning
 
         /// <summary>Creates options with the given depth limit.</summary>
         /// <param name="maxDepth">Compound tasks are expanded only below this depth.</param>
+        /// <param name="optimalSearch">Branch-and-bound settings; null keeps the first-found search.</param>
         /// <exception cref="ArgumentOutOfRangeException"><paramref name="maxDepth"/> is outside [1, MaxSupportedDepth].</exception>
-        public PlannerOptions(int maxDepth = DefaultMaxDepth)
+        public PlannerOptions(int maxDepth = DefaultMaxDepth, OptimalSearchOptions optimalSearch = null)
         {
             if (maxDepth < 1 || maxDepth > MaxSupportedDepth)
             {
@@ -23,9 +24,13 @@ namespace HtnGraph.Planning
             }
 
             MaxDepth = maxDepth;
+            OptimalSearch = optimalSearch;
         }
 
         /// <summary>A compound task is expanded only when its depth is lower than this value.</summary>
         public int MaxDepth { get; }
+
+        /// <summary>Branch-and-bound settings; null keeps the first-found depth-first search.</summary>
+        public OptimalSearchOptions OptimalSearch { get; }
     }
 }
