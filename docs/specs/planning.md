@@ -4,8 +4,8 @@
 
 How the planner orders and explores methods: the method selection strategy contract and its base
 implementations (#15), and the planner that turns root tasks into a plan with method-level
-backtracking and decomposition records (#16). The declared heuristic (#17), planning events and
-cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend this file.
+backtracking and decomposition records (#16), and the declared heuristic strategy (#17). Planning
+events and cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend this file.
 
 ## Concepts
 
@@ -114,6 +114,29 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
     depth limit, so the largest limit cannot overflow the stack. The limit does not bound breadth:
     several recursive methods per level can still take exponential time (budgets arrive with #34).
 
+### Declared heuristic strategy
+
+30. The designer declares a score per method ID, constant or computed from the simulated state; the
+    strategy tries the lowest score first and holds no domain knowledge of its own, so one
+    implementation serves every domain. The scores are copied when the strategy is created.
+31. Each feasible method's score is evaluated once per call, in declaration order: its declared
+    score with the simulated state, or 0 when it has none.
+32. The result is a new list sorted by score ascending with a stable sort, so equal scores keep
+    declaration order. Example (conformance case 9): methods `[gather.water, gather.berries,
+    gather.wood, gather.stone]` with berries = 1, wood = the value of `forest_distance` (2) and
+    stone = 1, water undeclared, give `[gather.water (0), gather.berries (1), gather.stone (1),
+    gather.wood (2)]`.
+33. Negative scores and infinities are valid and sort numerically; a NaN score fails the call
+    (D-C11-1).
+34. The compound and the depth are ignored; the state only reaches the score functions, which must
+    not write it. The strategy has no mutable state and may be shared when its scores are pure.
+35. Helpers: a constant score, and a score that reads a numeric key (an Int converts to a double);
+    reading an absent or non-numeric key fails. Scored IDs that name no method of a domain can be
+    listed, for tools to warn about (D-C11-2).
+36. One score call per method and no allocation besides the result and one score buffer per call.
+    The score does not change with the agent's preferences; preference-aware ordering comes with
+    #33 and the learning module, through the same strategy interface.
+
 ## Errors
 
 - A missing compound, method list, state or generator is a programming error.
@@ -121,6 +144,10 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
   '<id>': expected a permutation of [<ids>], got [<ids>].`
 - A depth limit outside its range: `MaxDepth must lie in [1, 1024], got <value>.`
 - Planning from inside the same planner: `Planner.Plan is not reentrant.`
+- A NaN score: `Score of method '<id>' is NaN.`; a missing score function:
+  `Score of method '<id>' is null.`; a score key that is absent:
+  `Score key '<key>' is missing from the world state.`; or not numeric:
+  `Score key '<key>' holds <Kind>; expected Int or Float.`
 - A root of an unsupported task type fails with the task-type error of domain.md.
 
 ## Divergences
@@ -134,6 +161,9 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
 - [D-C10-3](divergences.md): planning always returns a result with the unplanned roots.
 - [D-C10-4](divergences.md): the planner keeps no state between calls.
 - [D-C5-5](divergences.md): an unsupported task type, as a subtask or as a root, is rejected.
+- [D-C11-1](divergences.md): a NaN score is rejected.
+- [D-C11-2](divergences.md): score helpers and the unknown-ID check are plugin additions.
+- [D-C11-3](divergences.md): the declared heuristic does not log its scores.
 
 ## Engine notes
 
@@ -150,3 +180,8 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
   (`Rebased`, value `Equals`). A non-permutation throws `HtnGraph.MethodOrderingException`;
   reentrancy throws `InvalidOperationException`; an unsupported root throws
   `UnknownTaskTypeException`.
+- `DeclaredHeuristicStrategy(IReadOnlyDictionary<string, MethodScore>)` with `UnscoredValue`,
+  `ScoredMethodIds` and `FindUnknownMethodIds(domain)`; `MethodScore` is a delegate over
+  `IReadOnlyWorldState`; `MethodScores.Constant` and `MethodScores.FromKey`. A NaN score throws
+  `InvalidOperationException`; an absent key throws `KeyNotFoundException`; a non-numeric key throws
+  `WorldValueException`.
