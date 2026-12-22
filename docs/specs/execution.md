@@ -2,9 +2,10 @@
 
 ## Scope
 
-How an agent holds and runs a plan: the executable plan with its cursor and opened methods (#19), and
-the two-level validation of the remaining plan (#20). Actions (#21), the agent tick loop (#22), shared facts and the planning queue
-(#23), authority (#24), partial replanning (#35) and the replan policy (#36) extend this file.
+How an agent holds and runs a plan: the executable plan with its cursor and opened methods (#19),
+the two-level validation of the remaining plan (#20), and the actions that run primitive tasks
+(#21). The agent tick loop (#22), shared facts and the planning queue (#23), authority (#24),
+partial replanning (#35) and the replan policy (#36) extend this file.
 
 ## Concepts
 
@@ -13,6 +14,11 @@ the two-level validation of the remaining plan (#20). Actions (#21), the agent t
   records point at plan positions; the cursor moves instead.
 - **Opened method**: a method whose span execution has entered; it is validated by its invariants
   only (#20), because its own subtasks may already have changed what its preconditions required.
+- **Action**: the code that runs a primitive task, ticked once per agent tick until it returns
+  `Success` or `Failure`. A primitive names its action by a stable ID; each agent resolves the ID
+  through a registry and reuses instances from its own pool.
+- **Agent context**: what an action sees of its agent: the blackboard, a seeded generator, the tick
+  index and delta time, and runtime services (explicit registrations, then an engine fallback).
 
 ## Behavior
 
@@ -91,6 +97,50 @@ the two-level validation of the remaining plan (#20). Actions (#21), the agent t
 21. Errors from conditions or effects propagate unchanged.
 22. One state copy per call plus one snapshot when a violation is found.
 
+### Actions
+
+The lifecycle of one execution (`ActionExecution`):
+
+| Call | When | How often |
+|------|------|-----------|
+| `OnStart(context)` | First tick of the execution, before `Tick` | Once |
+| `Tick(context)` | Every agent tick while the execution runs | Once per agent tick |
+| `OnEnd(context, status)` | Right after a tick returns `Success` or `Failure` | At most once |
+| `OnAbort(context)` | The running execution is interrupted | At most once, never with `OnEnd` |
+
+23. A new execution is not started. The first tick calls `OnStart`, marks it running and calls
+    `Tick` in the same call. `Running` keeps it running; `Success` or `Failure` calls `OnEnd` with
+    that status and ends it.
+24. Abort on a running execution calls `OnAbort` and returns true; on an execution not started,
+    ended or aborted it calls nothing and returns false. Every `OnStart` is followed by exactly
+    one of `OnEnd` or `OnAbort`.
+25. If `OnStart` throws, the execution stays not started; if `Tick` throws, it stays running (a
+    later abort calls `OnAbort`); if `OnEnd` throws, it is ended. The exception propagates.
+26. A tick returning a status outside `Running`, `Success` and `Failure` fails. Ticking an ended or
+    aborted execution fails.
+27. **One step per tick.** An action advances the world by at most one step per tick, and an action
+    that cannot make progress returns `Failure` instead of `Running` forever. The core cannot
+    check this; it is the contract of every action.
+28. The four calls of one execution receive the same context.
+29. Action IDs are lowercase segments of letters, digits and underscores joined by dots, with at
+    least two segments (`htn.navigate_to`). Registering an ID twice fails, except registering the
+    same class twice, which is a no-op.
+30. A class is registered by its `[HtnAction("id")]` attribute and its public parameterless
+    constructor. Discovery over a list of types registers every concrete action class carrying the
+    attribute, in order, and skips the others; reflection over assemblies is the caller's job.
+31. A lambda bound with `PrimitiveBuilder.Do(tick)` gets the ID `inline.` followed by the primitive
+    ID with `/` replaced by `.` (`combat/aim` gives `inline.combat.aim`). A successful build lists
+    the lambdas in `DomainBuilder.InlineActions`; registering them again from the same definitions
+    is a no-op, so several agents may share one registry.
+32. Creating an instance calls the factory every time; the registry never caches instances.
+33. A pool keeps up to its capacity of idle instances per ID (4 by default) and drops the rest.
+    Instances return after `OnEnd` or `OnAbort`, so `OnStart` resets per-execution state. Each
+    agent owns its pool.
+34. Services resolve from explicit registrations first, then from the fallback, whose result is
+    accepted only when it is a non-null instance of the requested type.
+35. Actions may write the blackboard; the agent treats those writes like any other change (#22).
+    Action parameters are passed by the factory in code until the asset format (#42).
+
 ## Errors
 
 - Advancing or starting a complete plan: `The plan has no current task.`
@@ -98,6 +148,15 @@ the two-level validation of the remaining plan (#20). Actions (#21), the agent t
   a plan of <count> tasks.`; missing lists or elements are programming errors.
 - Validating a record spanning beyond the remaining tasks: `Decomposition of method '<id>' spans
   [<start>,<end>) outside a remaining plan of <count> tasks.`
+- Malformed action ID: `Action id '<id>' must match <pattern>.`
+- Registering an unusable class: `Type <name> must derive from HtnAction, carry [HtnAction] and have
+  a public parameterless constructor.`
+- Duplicate action ID: `Action id '<id>' is already registered.`
+- Creating or renting an unknown ID: `No action is registered with id '<id>'.`
+- Ticking an ended execution: `Action '<actionId>' of task '<taskId>' has already ended.`
+- Undefined status: `Action '<actionId>' returned undefined status <value>.`
+- Missing service: `Service <name> is not available to agent '<agentId>'.`
+- A negative pool capacity and null arguments are programming errors.
 
 ## Divergences
 
@@ -106,6 +165,9 @@ the two-level validation of the remaining plan (#20). Actions (#21), the agent t
 - [D-C14-1](divergences.md): violations report each failed condition, not only keys.
 - [D-C14-2](divergences.md): an infeasible-task violation names the primitive.
 - [D-C14-3](divergences.md): validation applies effects to one simulated copy.
+- [D-C15-1](divergences.md): actions have start, end and abort hooks around the tick.
+- [D-C15-2](divergences.md): a primitive names its action by ID, resolved per agent.
+- [D-C15-3](divergences.md): actions receive an agent context instead of the world.
 - [D-C5-4](divergences.md): a precondition and an invariant on the same key are both checked.
 
 ## Engine notes
@@ -122,3 +184,10 @@ the two-level validation of the remaining plan (#20). Actions (#21), the agent t
   `INFEASIBLE_TASK` and `UNJUSTIFIED_METHOD` in fixtures), `PlanIndex`, `StateBeforeViolation`,
   `ReplanTarget`, `Method`, `Task`, `FailedConditions` and `FailedConditionKeys`. The validator is
   stateless and may serve every agent.
+- `HtnAction` (`OnStart`, `Tick`, `OnEnd`, `OnAbort`), `HtnActionAttribute`, `TaskStatus`,
+  `DelegateAction`, `ActionRegistry` (`IdPattern`, `Register`, `RegisterAll`, `RegisterDelegate`,
+  `RegisterInline`, `Contains`, `Create`, `ActionIds`; it is the `IActionIdCatalog` of domain
+  validation), `ActionInstancePool` (`Rent`, `Return`), `ActionExecution` (`State`, `LastStatus`,
+  `Tick`, `Abort`) and `AgentContext` (`AgentId`, `Blackboard`, `Random`, `TickIndex`,
+  `DeltaTime`, `SetService`, `TryGet`, `Get`). The Unity layer passes `GetComponent` as the service
+  fallback and discovers action classes with `TypeCache` (#26).
