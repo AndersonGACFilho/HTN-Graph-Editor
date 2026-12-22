@@ -19,10 +19,11 @@ namespace HtnGraph.Tests.Conformance
         private const string DepthFirst = "depthFirst";
         private const string DeclaredHeuristic = "declaredHeuristic";
         private const string HandWritten = "handWritten";
+        private const string Guideline = "guideline";
         private const string NotOperator = "not";
 
         private static readonly Regex ScenarioIdPattern =
-            new Regex("^[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
+            new Regex("^([0-9]{2}|partial-[0-9]{2})-[a-z0-9]+(-[a-z0-9]+)*$", RegexOptions.CultureInvariant);
 
         private static readonly Regex TaskIdPattern =
             new Regex("^[a-z][a-z0-9_]*$", RegexOptions.CultureInvariant);
@@ -39,6 +40,11 @@ namespace HtnGraph.Tests.Conformance
         private static readonly string[] StrategyKinds = { DepthFirst, DeclaredHeuristic };
         private static readonly string[] ActionStatuses = { "running", "success", "failure" };
         private static readonly string[] EndReasons = { "goal", "failure", "no_plan", "stall", "budget" };
+        private static readonly string[] Sources = { "spec", Guideline };
+        private static readonly string[] ReplanTriggers =
+            { "NoPlan", "PlanCompleted", "ActionFailed", "InfeasibleTask", "UnjustifiedMethod", "Requested", "RootTasksChanged" };
+
+        private static readonly string[] ReplanScopes = { "Partial", "Full" };
 
         private static readonly JsonSerializer ExpectedSerializer = JsonSerializer.Create(
             new JsonSerializerSettings
@@ -170,6 +176,8 @@ namespace HtnGraph.Tests.Conformance
                 StringArray(Required(root, "requires", JTokenType.Array));
                 Required(root, "expectedSource", JTokenType.String);
                 Optional(root, "rationale", JTokenType.String);
+                Optional(root, "source", JTokenType.String);
+                Optional(root, "notes", JTokenType.String);
 
                 var domain = (JObject)Required(root, "domain", JTokenType.Object);
                 foreach (var primitive in Properties(Required(domain, "primitives", JTokenType.Object)))
@@ -260,6 +268,25 @@ namespace HtnGraph.Tests.Conformance
                 Required(expected, "cost", JTokenType.Object);
                 Required(expected, "ticksLog", JTokenType.Array);
                 Optional(expected, "returns", JTokenType.Array);
+                foreach (var replan in Optional(expected, "replans", JTokenType.Array) ?? new JArray())
+                {
+                    var body = (JObject)Expect(replan, JTokenType.Object);
+                    IntegerField(body, "tick", required: true);
+                    Enumerated(Required(body, "trigger", JTokenType.String), ReplanTriggers, "replan trigger");
+                    Enumerated(Required(body, "scope", JTokenType.String), ReplanScopes, "replan scope");
+                    IntegerField(body, "levelsClimbed", required: true);
+                    StringArray(Required(body, "excludedMethods", JTokenType.Array));
+                    IntegerField(body, "spliceStart", required: true);
+                    StringArray(Required(body, "discarded", JTokenType.Array));
+                    IntegerField(body, "inserted", required: true);
+                }
+
+                foreach (var abort in Optional(expected, "aborts", JTokenType.Array) ?? new JArray())
+                {
+                    var body = (JObject)Expect(abort, JTokenType.Object);
+                    IntegerField(body, "tick", required: true);
+                    Required(body, "task", JTokenType.String);
+                }
                 try
                 {
                     return expected.ToObject<ScenarioResult>(ExpectedSerializer);
@@ -312,6 +339,17 @@ namespace HtnGraph.Tests.Conformance
                 if (source == HandWritten && string.IsNullOrWhiteSpace((string)root["rationale"]))
                 {
                     throw Error("$.rationale", "a hand-written expected result needs a rationale");
+                }
+
+                var origin = (string)root["source"] ?? "spec";
+                if (!Sources.Contains(origin))
+                {
+                    throw Error("$.source", "unknown source '" + origin + "'; expected one of " + string.Join(", ", Sources));
+                }
+
+                if (origin == Guideline && string.IsNullOrWhiteSpace((string)root["notes"]))
+                {
+                    throw Error("$.notes", "a guideline fixture needs notes deriving its expectation");
                 }
             }
 
@@ -606,7 +644,9 @@ namespace HtnGraph.Tests.Conformance
                     root["stallLimit"] == null ? DefaultStallLimit : (int)root["stallLimit"],
                     rewards,
                     expected,
-                    (string)root["replanMode"] ?? "full");
+                    (string)root["replanMode"] ?? "full",
+                    (string)root["source"] ?? "spec",
+                    (string)root["notes"]);
             }
 
             private static ScenarioStrategy Strategy(JToken strategy)
@@ -844,6 +884,14 @@ namespace HtnGraph.Tests.Conformance
             private void EffectsShape(JToken effects)
             {
                 ConditionsShape(effects);
+            }
+
+            private void Enumerated(JToken value, string[] allowed, string what)
+            {
+                if (!allowed.Contains((string)value))
+                {
+                    throw Error(PathOf(value), "unknown " + what + " '" + (string)value + "'; expected one of " + string.Join(", ", allowed));
+                }
             }
 
             private static string Describe(JTokenType type)

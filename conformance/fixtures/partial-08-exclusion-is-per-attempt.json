@@ -1,0 +1,68 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "partial-08-exclusion-is-per-attempt",
+  "title": "A later repair may choose the method an earlier repair excluded",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "handWritten",
+  "rationale": "Partial replanning (#35) has no counterpart in the spec; the expectation is derived by hand, see notes.",
+  "source": "guideline",
+  "notes": "Rule 3: only the target's method is excluded, and only in that attempt. Tick 2 repairs as in P1 (from_shelf excluded, from_truck chosen); go_truck starts and keeps running. After tick 2 the shelf clears and the truck leaves, so on tick 3 go_truck is infeasible: the target is get_package.from_truck [0,2), only from_truck is excluded, and from_shelf is chosen again. Both repairs splice at 0 and abort the running action (go_shelf on tick 2, go_truck on tick 3). Rules refer to docs/specs/replanning.md.",
+  "replanMode": "partial",
+  "domain": {
+    "primitives": {
+      "go_shelf": {"pre": {"shelf_blocked": ["=", false]}, "eff": {"at_shelf": ["=", true]}},
+      "go_truck": {"pre": {"truck_away": ["=", false]}, "eff": {"at_truck": ["=", true]}},
+      "pick": {"eff": {"has_package": ["=", true]}},
+      "carry": {"pre": {"has_package": ["=", true]}, "eff": {"at_door": ["=", true]}},
+      "drop": {"pre": {"at_door": ["=", true]}, "eff": {"delivered": ["=", true]}}
+    },
+    "compounds": {
+      "deliver": [
+        {"id": "deliver.by_hand", "subtasks": ["get_package", "carry", "drop"]}
+      ],
+      "get_package": [
+        {"id": "get_package.from_shelf", "subtasks": ["go_shelf", "pick"]},
+        {"id": "get_package.from_truck", "subtasks": ["go_truck", "pick"]}
+      ]
+    },
+    "roots": ["deliver"]
+  },
+  "state": {"shelf_blocked": false, "truck_away": false, "at_shelf": false, "at_truck": false, "has_package": false, "at_door": false, "delivered": false},
+  "changes": {"1": {"shelf_blocked": true}, "2": {"shelf_blocked": false, "truck_away": true}, "3": {"at_shelf": true}, "4": {"has_package": true}, "5": {"at_door": true}, "6": {"delivered": true}},
+  "scripts": {"go_shelf": ["running"], "go_truck": ["running"]},
+  "goal": {"delivered": ["=", true]},
+  "maxTicks": 12,
+  "expected": {
+    "end": "goal",
+    "ticks": 6,
+    "succeeded": true,
+    "plans": [
+      [{"method": "get_package.from_shelf", "compound": "get_package", "start": 0, "end": 2, "depth": 1, "candidates": ["get_package.from_shelf", "get_package.from_truck"], "failed": []}, {"method": "deliver.by_hand", "compound": "deliver", "start": 0, "end": 4, "depth": 0, "candidates": ["deliver.by_hand"], "failed": []}],
+      [{"method": "get_package.from_truck", "compound": "get_package", "start": 0, "end": 2, "depth": 1, "candidates": ["get_package.from_truck"], "failed": []}],
+      [{"method": "get_package.from_shelf", "compound": "get_package", "start": 0, "end": 2, "depth": 1, "candidates": ["get_package.from_shelf"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["deliver.by_hand", "get_package.from_shelf", "get_package.from_truck"], "tried": ["deliver.by_hand", "get_package.from_shelf"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["get_package.from_truck"], "tried": ["get_package.from_truck"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["get_package.from_shelf"], "tried": ["get_package.from_shelf"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 3, "replans": 2, "feasible": 5, "tried": 4, "backtracks": 0, "maxDepth": 1, "decisions": 1},
+    "ticksLog": [
+      {"tick": 1, "task": "go_shelf", "status": "running", "replanned": true, "planned": ["go_shelf", "pick", "carry", "drop"], "remaining": ["go_shelf", "pick", "carry", "drop"], "violation": null},
+      {"tick": 2, "task": "go_truck", "status": "running", "replanned": true, "planned": ["go_truck", "pick", "carry", "drop"], "remaining": ["go_truck", "pick", "carry", "drop"], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 0, "replanTarget": "get_package", "method": null, "failedConditions": ["shelf_blocked"]}},
+      {"tick": 3, "task": "go_shelf", "status": "success", "replanned": true, "planned": ["go_shelf", "pick", "carry", "drop"], "remaining": ["pick", "carry", "drop"], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 0, "replanTarget": "get_package", "method": null, "failedConditions": ["truck_away"]}},
+      {"tick": 4, "task": "pick", "status": "success", "replanned": false, "planned": [], "remaining": ["carry", "drop"], "violation": null},
+      {"tick": 5, "task": "carry", "status": "success", "replanned": false, "planned": [], "remaining": ["drop"], "violation": null},
+      {"tick": 6, "task": "drop", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ],
+    "replans": [
+      {"tick": 1, "trigger": "NoPlan", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": [], "inserted": 4},
+      {"tick": 2, "trigger": "InfeasibleTask", "scope": "Partial", "targetCompound": "get_package", "levelsClimbed": 0, "excludedMethods": ["get_package.from_shelf"], "spliceStart": 0, "discarded": ["go_shelf", "pick"], "inserted": 2},
+      {"tick": 3, "trigger": "InfeasibleTask", "scope": "Partial", "targetCompound": "get_package", "levelsClimbed": 0, "excludedMethods": ["get_package.from_truck"], "spliceStart": 0, "discarded": ["go_truck", "pick"], "inserted": 2}
+    ],
+    "aborts": [
+      {"tick": 2, "task": "go_shelf"},
+      {"tick": 3, "task": "go_truck"}
+    ]
+  }
+}

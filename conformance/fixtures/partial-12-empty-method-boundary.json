@@ -1,0 +1,63 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "partial-12-empty-method-boundary",
+  "title": "An empty method record before the target's slice is kept unchanged",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "handWritten",
+  "rationale": "Partial replanning (#35) has no counterpart in the spec; the expectation is derived by hand, see notes.",
+  "source": "guideline",
+  "notes": "enter.go = [get_key, pass]; has_key is true, so get_key.already_has_key, a method without subtasks, gives the empty record [0,0) d1; pass.push gives [open, walk_in] at [0,2). open runs on tick 1; door_stuck becomes true, so on tick 2 walk_in (remaining index 1) is infeasible. Rule 2: the innermost record containing 1 is pass.push (the empty record contains no position). Rule 3: b = 0 = c, pass.push excluded, pass decomposes to [kick_door]. Rule 4: only the target and its descendants are replaced; the empty record [0,0) belongs to the earlier sibling get_key, neither starts at or after the target's end nor contains it, so it is kept unchanged; enter.go shrinks to [0,1). open had started at b = c, so it is aborted. 'plans' shows only pass.kick [0,1) d1. Rules refer to docs/specs/replanning.md.",
+  "replanMode": "partial",
+  "domain": {
+    "primitives": {
+      "fetch_key": {"eff": {"has_key": ["=", true]}},
+      "open": {"eff": {"door_open": ["=", true]}},
+      "walk_in": {"pre": {"door_stuck": ["=", false]}, "eff": {"inside": ["=", true]}},
+      "kick_door": {"eff": {"inside": ["=", true]}}
+    },
+    "compounds": {
+      "enter": [
+        {"id": "enter.go", "subtasks": ["get_key", "pass"]}
+      ],
+      "get_key": [
+        {"id": "get_key.already_has_key", "pre": {"has_key": ["=", true]}, "subtasks": []},
+        {"id": "get_key.fetch", "subtasks": ["fetch_key"]}
+      ],
+      "pass": [
+        {"id": "pass.push", "subtasks": ["open", "walk_in"]},
+        {"id": "pass.kick", "subtasks": ["kick_door"]}
+      ]
+    },
+    "roots": ["enter"]
+  },
+  "state": {"has_key": true, "door_open": false, "door_stuck": false, "inside": false},
+  "changes": {"1": {"door_stuck": true}, "2": {"inside": true}},
+  "scripts": {"open": ["running"]},
+  "goal": {"inside": ["=", true]},
+  "maxTicks": 12,
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "get_key.already_has_key", "compound": "get_key", "start": 0, "end": 0, "depth": 1, "candidates": ["get_key.already_has_key", "get_key.fetch"], "failed": []}, {"method": "pass.push", "compound": "pass", "start": 0, "end": 2, "depth": 1, "candidates": ["pass.push", "pass.kick"], "failed": []}, {"method": "enter.go", "compound": "enter", "start": 0, "end": 2, "depth": 0, "candidates": ["enter.go"], "failed": []}],
+      [{"method": "pass.kick", "compound": "pass", "start": 0, "end": 1, "depth": 1, "candidates": ["pass.kick"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["enter.go", "get_key.already_has_key", "get_key.fetch", "pass.push", "pass.kick"], "tried": ["enter.go", "get_key.already_has_key", "pass.push"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["pass.kick"], "tried": ["pass.kick"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 6, "tried": 4, "backtracks": 0, "maxDepth": 1, "decisions": 2},
+    "ticksLog": [
+      {"tick": 1, "task": "open", "status": "running", "replanned": true, "planned": ["open", "walk_in"], "remaining": ["open", "walk_in"], "violation": null},
+      {"tick": 2, "task": "kick_door", "status": "success", "replanned": true, "planned": ["kick_door"], "remaining": [], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 1, "replanTarget": "pass", "method": null, "failedConditions": ["door_stuck"]}}
+    ],
+    "replans": [
+      {"tick": 1, "trigger": "NoPlan", "scope": "Full", "targetCompound": null, "levelsClimbed": 0, "excludedMethods": [], "spliceStart": 0, "discarded": [], "inserted": 2},
+      {"tick": 2, "trigger": "InfeasibleTask", "scope": "Partial", "targetCompound": "pass", "levelsClimbed": 0, "excludedMethods": ["pass.push"], "spliceStart": 0, "discarded": ["open", "walk_in"], "inserted": 1}
+    ],
+    "aborts": [
+      {"tick": 2, "task": "open"}
+    ]
+  }
+}

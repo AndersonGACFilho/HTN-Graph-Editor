@@ -71,6 +71,22 @@ namespace HtnGraph.Tests.Conformance
                 };
         }
 
+        private static ExpectedReplan ToReplan(int tick, ReplanRecord record)
+        {
+            return new ExpectedReplan
+            {
+                Tick = tick,
+                Trigger = record.Trigger.ToString(),
+                Scope = record.Scope.ToString(),
+                TargetCompound = record.TargetCompoundId,
+                LevelsClimbed = record.LevelsClimbed,
+                ExcludedMethods = record.ExcludedMethodIds.ToList(),
+                SpliceStart = record.SpliceStart,
+                Discarded = record.DiscardedTasks.Select(task => task.Id).ToList(),
+                Inserted = record.InsertedCount,
+            };
+        }
+
         private static ExpectedDecomposition ToDecomposition(MethodDecomposition record)
         {
             return new ExpectedDecomposition
@@ -96,6 +112,8 @@ namespace HtnGraph.Tests.Conformance
                 Plans = new List<List<ExpectedDecomposition>>(),
                 PlanStats = new List<ExpectedPlanStats>(),
                 TickLog = new List<ExpectedTick>(),
+                Replans = new List<ExpectedReplan>(),
+                Aborts = new List<ExpectedAbort>(),
             };
 
             private readonly PlanningCostRecorder _recorder = new PlanningCostRecorder();
@@ -158,6 +176,11 @@ namespace HtnGraph.Tests.Conformance
                 {
                     _tick++;
                     var tick = _agent.Tick();
+                    if (tick.Replan != null)
+                    {
+                        _result.Replans.Add(ToReplan(_tick, tick.Replan));
+                    }
+
                     if (tick.Replanned && tick.PlannedTasks.Count == 0)
                     {
                         noPlan = true;
@@ -184,6 +207,7 @@ namespace HtnGraph.Tests.Conformance
                 }
 
                 CloseSegment("end");
+                _result.Aborts.AddRange(_aborts.Select(abort => new ExpectedAbort { Tick = abort.Key, Task = abort.Value }));
                 _result.End = _succeeded ? "goal" : _done ? "failure" : noPlan ? "no_plan" : stalled ? "stall" : "budget";
                 _result.Ticks = _tick;
                 _result.Succeeded = _succeeded;

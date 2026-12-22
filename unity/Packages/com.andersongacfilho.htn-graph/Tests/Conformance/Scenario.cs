@@ -24,7 +24,9 @@ namespace HtnGraph.Tests.Conformance
         /// <param name="rewards">Scalar reward per successful primitive ID; empty when the scenario has no returns.</param>
         /// <param name="expected">Expected result.</param>
         /// <param name="replanMode">"full" (default, the spec) or "partial".</param>
-        public Scenario(string id, string title, IReadOnlyList<string> requires, string expectedSource, string rationale, ScenarioDomain domain, ScenarioStrategy strategy, int? maxDepth, IReadOnlyList<KeyValuePair<string, ScenarioValue>> initialState, IReadOnlyList<ScenarioChange> changes, IReadOnlyDictionary<string, IReadOnlyList<string>> actionScripts, IReadOnlyList<ScenarioCondition> goal, IReadOnlyList<ScenarioCondition> terminal, int maxTicks, int stallLimit, IReadOnlyDictionary<string, double> rewards, ScenarioResult expected, string replanMode = "full")
+        /// <param name="source">"spec" (default) or "guideline" for hand-authored expectations the spec generator skips.</param>
+        /// <param name="notes">Rule-by-rule derivation of a guideline fixture, or null.</param>
+        public Scenario(string id, string title, IReadOnlyList<string> requires, string expectedSource, string rationale, ScenarioDomain domain, ScenarioStrategy strategy, int? maxDepth, IReadOnlyList<KeyValuePair<string, ScenarioValue>> initialState, IReadOnlyList<ScenarioChange> changes, IReadOnlyDictionary<string, IReadOnlyList<string>> actionScripts, IReadOnlyList<ScenarioCondition> goal, IReadOnlyList<ScenarioCondition> terminal, int maxTicks, int stallLimit, IReadOnlyDictionary<string, double> rewards, ScenarioResult expected, string replanMode = "full", string source = "spec", string notes = null)
         {
             Id = id;
             Title = title;
@@ -44,6 +46,8 @@ namespace HtnGraph.Tests.Conformance
             Rewards = rewards;
             Expected = expected;
             ReplanMode = replanMode ?? "full";
+            Source = source ?? "spec";
+            Notes = notes;
         }
 
         /// <summary>Scenario ID; equals the file name without extension.</summary>
@@ -99,5 +103,11 @@ namespace HtnGraph.Tests.Conformance
 
         /// <summary>"full" (the spec's replanning) or "partial".</summary>
         public string ReplanMode { get; }
+
+        /// <summary>"spec" or "guideline"; the spec generator never regenerates a guideline fixture.</summary>
+        public string Source { get; }
+
+        /// <summary>Rule-by-rule derivation of a guideline fixture, or null.</summary>
+        public string Notes { get; }
     }
 }
