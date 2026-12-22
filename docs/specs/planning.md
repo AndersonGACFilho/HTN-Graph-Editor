@@ -5,8 +5,8 @@
 How the planner orders and explores methods: the method selection strategy contract and its base
 implementations (#15), and the planner that turns root tasks into a plan with method-level
 backtracking and decomposition records (#16), the declared heuristic strategy (#17), and the
-planner's events and planning cost (#18), and the cost-ordered heuristic (#33). Optimal search
-(#34) extends this file.
+planner's events and planning cost (#18), the cost-ordered heuristic (#33) and the optimal search
+by branch and bound (#34).
 
 ## Concepts
 
@@ -206,6 +206,49 @@ planner's events and planning cost (#18), and the cost-ordered heuristic (#33). 
 52. The strategy holds a scratch state and its last estimates, so one instance belongs to one agent.
     A call costs at most `feasible × maxExpansions` method attempts plus their primitive effects.
 
+### Branch and bound
+
+53. Without optimal search settings the planner is the first-found search above. With them, every
+    call runs branch and bound with the same domain, strategy, depth limit, trials and feasibility
+    checks.
+54. The roots are planned as one sequence, and the search enumerates complete decompositions of the
+    whole sequence depth-first: at each compound the strategy orders the feasible methods (the
+    permutation check still applies) and each is tried in a trial; a primitive whose preconditions
+    fail ends the branch; a primitive appended adds its predicted step cost (cost.md) to the branch
+    cost.
+55. A branch that completes every root is a candidate. It replaces the best plan only when the cost
+    model ranks it strictly cheaper, so equal costs keep the earlier candidate and the result equals
+    the first-found plan. The best plan is kept as copies of its tasks, records and cost, and the
+    search backtracks to look for cheaper plans.
+56. After a step, while pruning is enabled and a best plan exists, a branch that is not strictly
+    cheaper is cut, counted as a prune and as a backtrack of its method attempt. Pruning stays enabled
+    until the first step that is not safe (a gain, cost.md rule 21) and then stays off for the rest of
+    the call. The weights are read once per call.
+57. Each method attempt is one expansion. Before an attempt the search stops when the expansion
+    budget is spent or the time budget elapsed. The plan is proved optimal only when a complete plan
+    was found, the budget was not spent and pruning stayed on; with a gain anywhere in the explored
+    space the result is the best plan of a budgeted exploration.
+58. Without any complete candidate, the first-found search runs on the same roots and state and its
+    result is returned, prefix and unplanned roots included, with "no complete plan" and its predicted
+    cost in the report.
+59. The returned tasks and records are the best plan's; its final state replays the plan's effects on
+    a copy of the planning state; every root is planned.
+60. A kept record lists as candidates the strategy's order at that expansion, and as failed every
+    candidate offered before the chosen method: those were explored and failed, were pruned or led to
+    a costlier plan (D-C29-2).
+61. "Plan built" is raised once per call and covers the whole search, the fallback included: feasible
+    IDs of every expansion, tried IDs in attempt order, attempts without a complete plan below them as
+    backtracks, maximum depth and duration. "Plan decided" is raised once with the returned records.
+    The search raises no trace entries.
+62. Worked example: root `collect` offers `[long, short]`, objective time; `long` is `walk` (+3) twice
+    and `short` is `dash` (+2). First-found returns `[walk, walk]`. Branch and bound finds `long` at 6,
+    then `short` at 2, and returns `[dash]`, with the record `collect.short`, candidates
+    `[long, short]`, failed `[long]`; proved optimal, two complete plans, no prune. With the port
+    order reversed, the best plan `[dash]` costs 2, and in `long` the first `walk` reaches 3, which
+    cuts the branch: one prune and one complete plan.
+63. With an expansion budget only, results are identical across runs; a time budget makes the explored
+    part machine-dependent. Effect and objective errors propagate after every trial rolls back.
+
 ## Errors
 
 - A missing compound, method list, state or generator is a programming error.
@@ -219,11 +262,16 @@ planner's events and planning cost (#18), and the cost-ordered heuristic (#33). 
   `Score key '<key>' holds <Kind>; expected Int or Float.`
 - A root of an unsupported task type fails with the task-type error of domain.md.
 
+- Optimal search settings: `Max expansions must be at least 1, got <value>.` and `Time budget must be
+  positive, got <value>.`
 - Lookahead limits: `maxDepth must be non-negative, got <value>.` and `maxExpansions must be at
   least 1, got <value>.`
 
 ## Divergences
 
+- [D-C29-1](divergences.md): an optional optimal search by branch and bound.
+- [D-C29-2](divergences.md): under branch and bound, failed lists every candidate offered before the
+  chosen method.
 - [D-C9-1](divergences.md): the strategy receives the decomposition depth.
 - [D-C9-2](divergences.md): the random generator differs from the spec's.
 - [D-C9-3](divergences.md): there is no unseeded random strategy.
@@ -268,3 +316,7 @@ planner's events and planning cost (#18), and the cost-ordered heuristic (#33). 
 - `CostOrderedStrategy(costModel, options, logger)` with `LastEstimates`, `MethodCostEstimator`,
   `MethodCostEstimate`, `MethodCostEstimateKind` and `CostLookaheadOptions` (defaults: depth 3,
   256 expansions).
+- `PlannerOptions(maxDepth, optimalSearch)` with `OptimalSearchOptions(costModel, maxExpansions,
+  timeBudget)` (default 10 000 expansions); `PlanningResult.OptimalSearch` is an
+  `OptimalSearchReport` (`Cost`, `FoundCompletePlan`, `ProvedOptimal`, `BudgetExhausted`,
+  `PruningDisabled`, `Expansions`, `CompletePlansFound`, `Prunes`), null in first-found mode.
