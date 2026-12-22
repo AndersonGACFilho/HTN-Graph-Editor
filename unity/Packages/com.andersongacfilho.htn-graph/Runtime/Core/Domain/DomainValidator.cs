@@ -26,6 +26,7 @@ namespace HtnGraph.Domain
             rules.Add(new MethodWithoutSubtasksRule());
             rules.Add(new InvariantWrittenInSubtreeRule());
             rules.Add(new UnguardedRecursionRule());
+            rules.Add(new OpaqueLogicRule());
             foreach (var rule in additionalRules ?? Array.Empty<IDomainValidationRule>())
             {
                 rules.Add(rule ?? throw new ArgumentNullException(nameof(additionalRules), "A rule is null"));

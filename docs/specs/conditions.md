@@ -76,6 +76,55 @@ invariants to #11, and constraints declared inside the builder to #12.
 15. Evaluating a condition, a constraint and a list of constraints allocates no managed memory;
     the reports allocate their result lists.
 
+### Free logic (forms 5 and 6)
+
+Free logic covers what data cannot express ("has A or has B"). It is plugin-only (no spec counterpart).
+
+16. `Constraint.Custom(name, check)` wraps a lambda `Func<IReadOnlyWorldState, bool>` (form 5); the
+   compiler fills `[CallerFilePath]` and `[CallerLineNumber]`, recorded in
+   `FreeLogicOrigin.ForLambda(file, line)`. `Constraint.FromClass(logic)` wraps a `ConstraintBase`
+   subclass (form 6), reading `logic.Name` once (later changes do not rename it); its origin is
+   `FreeLogicOrigin.ForClass(type)`.
+17. A free-logic constraint has `IsOpaque = true`, a non-null `Origin` and no conditions; a data
+   constraint has `IsOpaque = false`, `Origin = null`, and every other rule here applies unchanged.
+18. `FreeLogicOrigin` keeps a null file as `""` and any other path verbatim; `HasSourceLocation` needs a
+   file and a positive line. Its text uses only the file name: `lambda at Domain.cs:42`, `lambda
+   (source unknown)`, `class Game.Npc.LowHealth`. A negative line is rejected.
+19. Evaluation reads `state.Version`, calls the logic with the same state, and reads it again; a change
+   means the logic wrote through a cast and throws `InvalidOperationException`. Otherwise the logic's
+   result is returned. The logic's own exceptions propagate unchanged.
+20. Missing keys are the logic's responsibility: use `TryGetValue` (the indexer throws on a missing
+   key), so a missing key fails as data conditions do.
+21. List evaluation calls free logic in order and stops at the first failure, adding no allocation of
+   its own. A failing free-logic constraint gives exactly one report entry with a null `Condition`,
+   `IsOpaque = true` and `IsKeyMissing = false`, printed
+   `"<name>: free logic not satisfied (<origin>)"`; it adds no key to `FindUnsatisfiedKeys`. Example:
+   `[A: {x = 1}, Has A or B: false]` with `{x: 1}` gives no key and one entry, so a violation caused
+   only by free logic has empty `FailedConditionKeys` and non-empty `FailedConditions`.
+22. The report entry accepts a null condition only for a free-logic constraint. Every consumer prints
+   an opaque entry with its text and never dereferences its condition (log formatting included).
+23. Equality: free logic never equals data. Two lambda constraints are equal with equal names, the same
+   delegate (same method and target) and equal origins; two class constraints with equal names and
+   equal instances (`ConstraintBase.Equals`: same type and name, overridable). So one class used in two
+   methods is one library entry, one non-capturing lambda reused is one entry, and two capturing
+   lambdas under one name conflict (`Two different constraints named 'Health Below'`): use two names
+   or one object. A subclass with configuration fields overrides `Equals` and `GetHashCode`.
+24. The builder takes classes directly (`.Condition(new LowHealth())`, `.Invariant(...)`); lambdas use
+   the existing `Condition(Constraint)` overload and capture the line of the `Custom` call. A free-logic
+   constraint registered with `AddConstraint` resolves by name. `Include` clones it under the qualified
+   name with the same logic and origin; keys inside the logic are never rewritten.
+25. Free logic has no symbolic form. The graph shows its name, a read-only code preview and an "Open in
+    IDE" shortcut (#47); HDDL export drops it and reports a `FreeLogic` loss; the learning features never
+    encode it (neither keys nor truth value); the serialized `DomainAsset` (#42) cannot store it.
+
+| Form | Graph | HDDL | Learning |
+|---|---|---|---|
+| 5 lambda, 6 class | name, code preview, IDE shortcut | no (reported lost) | no |
+
+26. A `Domain` is shared read-only by every agent, so the wrapped delegates and instances are shared:
+    they hold no mutable state and never reach the actor, its components or the scene; they see only
+    the state passed in. Rule 19 enforces the part that can be checked.
+
 ## Errors
 
 - A blank constraint name: `Constraint name must not be empty`.
@@ -85,6 +134,10 @@ invariants to #11, and constraints declared inside the builder to #12.
 - A value the operator cannot compare, at evaluation: the world value error (#7) prefixed with
   `Condition '<condition>': `.
 - An unknown name in a library: `No constraint named '<name>'`.
+- Free logic: a null check or class instance; a class with a blank name: `Constraint class '<full type
+  name>' has an empty Name`; a negative source line; a constraint that writes the state: `Free-logic
+  constraint '<name>' (<origin>) changed the world state; constraints must only read it.`; two
+  different free-logic constraints under one name: `Two different constraints named '<name>'`.
 - Missing keys, conditions, constraints, definitions or states, and undefined operators, are
   programming errors.
 
@@ -93,6 +146,8 @@ invariants to #11, and constraints declared inside the builder to #12.
 - [D-C3-1](divergences.md): several conditions may test the same key.
 - [D-C3-2](divergences.md): an ordering operator with a non-numeric expected value is rejected at
   creation.
+- [D-C24-1](divergences.md): constraints may be free logic.
+- [D-C24-2](divergences.md): a failing free-logic constraint is reported without a key.
 
 ## Engine notes
 

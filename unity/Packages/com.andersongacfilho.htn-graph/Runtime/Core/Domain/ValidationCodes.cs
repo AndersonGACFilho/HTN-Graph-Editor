@@ -23,5 +23,8 @@ namespace HtnGraph.Domain
 
         /// <summary>A method has no subtasks.</summary>
         public const string MethodWithoutSubtasks = "method-without-subtasks";
+
+        /// <summary>A constraint or effect set is free logic and opaque to data-based tools.</summary>
+        public const string OpaqueLogic = "opaque-logic";
     }
 }

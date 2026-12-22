@@ -75,6 +75,23 @@ the data forms are covered; free-logic effects belong to #59, choosing the sets 
     the spec's symbols and strings in double quotes.
 16. Applying an effect to an existing numeric or Bool key allocates no managed memory.
 
+### Free logic (forms 5 and 6)
+
+17. `EffectSet.Custom(name, type, apply)` wraps a lambda `Action<WorldState>` (form 5) with the caller's
+   file and line; `EffectSet.FromClass(logic)` wraps an `EffectBase` subclass (form 6), reading its
+   `Name` and `Type` once. An undefined type is rejected.
+18. A free-logic set has `IsOpaque = true`, a non-null `Origin` and no effects.
+19. Application reads `state.TrialDepth`, calls the logic with the same state and reads it again; a
+   change throws `InvalidOperationException` ("changed the trial depth from <before> to <after>").
+   Writes go through `WorldState.Set`, so they are logged in an open trial and roll back with it, as
+   data effects do. Application is not atomic: writes before an exception stay until the caller's
+   trial rolls back, and the exception propagates unchanged.
+20. Primitives apply free-logic sets with the data sets in declaration order when planning, and those
+   of type `PlanAndExecute` at execution, so the vector cost (#30) measures them with no extra work.
+21. Equality, builder (`.Effect(new Heal())`), `Include` cloning, sharing and the consumers that encode
+   data follow the constraint rules of [conditions.md](conditions.md) ("Free logic"), with `Type` also
+   compared.
+
 ## Errors
 
 - A missing key without a Default:
@@ -88,6 +105,10 @@ the data forms are covered; free-logic effects belong to #59, choosing the sets 
 - A blank set name: `Effect set name must not be empty`; a repeated name in a library:
   `Duplicate effect set name '<name>'`; an unknown name: `No effect set named '<name>'`.
 - Missing arguments and undefined operators or types are programming errors.
+- Free logic: a null apply or class instance; a class with a blank name: `Effect set class '<full type
+  name>' has an empty Name`; an undefined type (argument or `logic.Type`); a set that opens or closes a
+  trial: `Free-logic effect set '<name>' (<origin>) changed the trial depth from <before> to <after>;
+  effects must not open or close trials.` User exceptions propagate unchanged.
 
 ## Divergences
 
@@ -96,6 +117,7 @@ the data forms are covered; free-logic effects belong to #59, choosing the sets 
   rejected at creation.
 - [D-C4-3](divergences.md): several effects may target the same key.
 - [D-C4-4](divergences.md): effect sets have a type (plan-only or plan-and-execute).
+- [D-C24-1](divergences.md): effect sets may be free logic.
 
 ## Engine notes
 

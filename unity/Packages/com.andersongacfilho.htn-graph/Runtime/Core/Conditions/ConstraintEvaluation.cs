@@ -4,7 +4,10 @@ namespace HtnGraph.Conditions
     using System.Collections.Generic;
     using HtnGraph.World;
 
-    /// <summary>Evaluates ordered lists of constraints, as methods and primitives hold them.</summary>
+    /// <summary>
+    /// Evaluates ordered lists of constraints, as methods and primitives hold them; a free-logic constraint is
+    /// evaluated through its logic and reported without a key.
+    /// </summary>
     public static class ConstraintEvaluation
     {
         /// <summary>Whether every condition of every constraint holds; stops at the first failure.</summary>
@@ -58,7 +61,7 @@ namespace HtnGraph.Conditions
             var seen = new HashSet<string>(StringComparer.Ordinal);
             foreach (var entry in FindUnsatisfied(constraints, state))
             {
-                if (seen.Add(entry.Condition.Key))
+                if (!entry.IsOpaque && seen.Add(entry.Condition.Key))
                 {
                     keys.Add(entry.Condition.Key);
                 }

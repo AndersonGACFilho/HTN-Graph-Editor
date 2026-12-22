@@ -26,6 +26,24 @@ namespace HtnGraph.Domain
             return this;
         }
 
+        /// <summary>Adds a free-logic class as a precondition (form 6).</summary>
+        /// <param name="logic">The constraint class instance.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public MethodBuilder Condition(ConstraintBase logic)
+        {
+            return Condition(Constraint.FromClass(logic));
+        }
+
+        /// <summary>Adds a free-logic class as an invariant (form 6).</summary>
+        /// <param name="logic">The constraint class instance.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public MethodBuilder Invariant(ConstraintBase logic)
+        {
+            return Invariant(Constraint.FromClass(logic));
+        }
+
         /// <summary>Adds a precondition by constraint name, resolved at Build (form 4).</summary>
         /// <param name="constraintName">The constraint name.</param>
         /// <returns>This builder.</returns>
