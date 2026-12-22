@@ -4,6 +4,7 @@ namespace HtnGraph.Tests.Hddl
     using HtnGraph.Domain;
     using HtnGraph.Effects;
     using HtnGraph.Execution;
+    using HtnGraph.World;
 
     /// <summary>Domains for the HDDL tests.</summary>
     internal static class HddlTestDomains
@@ -36,6 +37,43 @@ namespace HtnGraph.Tests.Hddl
                 withSubtask ? new ITask[] { step } : new ITask[0],
                 invariant == null ? null : new[] { invariant }));
             return new Domain("work", "work", new[] { work });
+        }
+
+        /// <summary>A domain with every data form: Behavior tag, display names, numeric and string conditions, invariants, both effect types, arithmetic, Not and non-boolean effects with defaults, bound and unbound actions.</summary>
+        public static Domain Rich()
+        {
+            var shoot = new PrimitiveTask(
+                "shoot",
+                "Shoot",
+                "demo.shoot",
+                new[] { new Constraint("Has target", new Condition("Target", ConditionOperator.NotEqual, WorldValue.FromString("none"))) },
+                new[]
+                {
+                    new EffectSet("Spend", EffectType.PlanAndExecute, new Effect("Ammo", EffectOperator.Add, -1, 10)),
+                    new EffectSet(
+                        "Mark",
+                        EffectType.PlanOnly,
+                        new Effect("IsReady", EffectOperator.Set, false),
+                        new Effect("Lit", EffectOperator.Not),
+                        new Effect("Score", EffectOperator.Set, 1.5),
+                        new Effect("Label", EffectOperator.Set, "hit")),
+                });
+            var sleep = new PrimitiveTask("sleep", "Sleep", null, null, new[] { new EffectSet("Rested", EffectType.PlanOnly, new Effect("IsReady", EffectOperator.Set, true)) });
+            var rest = new CompoundTask("rest", "Rest");
+            rest.AddMethod(new Method("rest.sleep", "Sleep a while", new Constraint[0], new ITask[] { sleep }));
+            var patrol = new CompoundTask("patrol", "Patrol Area", true);
+            patrol.AddMethod(new Method(
+                "patrol.armed",
+                "Armed patrol",
+                new[]
+                {
+                    new Constraint("Armed", new Condition("Ammo", ConditionOperator.Greater, 0)),
+                    new Constraint("Ready", new Condition("IsReady", ConditionOperator.Equal, true)),
+                },
+                new ITask[] { shoot, rest },
+                new[] { new Constraint("Calm", new Condition("Alarm", ConditionOperator.Equal, false)) }));
+            patrol.AddMethod(new Method("patrol.idle", "Idle", new Constraint[0], new ITask[] { rest }));
+            return new Domain("rich", "Rich", new[] { patrol, rest });
         }
     }
 }

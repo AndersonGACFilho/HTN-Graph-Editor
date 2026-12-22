@@ -1,0 +1,19 @@
+(define (domain two)
+  (:requirements :htn :negative-preconditions)
+  (:predicates
+    (ready)
+    (lit))
+  (:task first :parameters ())
+  (:task second :parameters ())
+  (:method first-go
+    :parameters ()
+    :task (first)
+    :ordered-subtasks (and (step)))
+  (:method second-go
+    :parameters ()
+    :task (second)
+    :ordered-subtasks (and (step)))
+  (:action step
+    :parameters ()
+    :precondition (and (not (lit)))
+    :effect (and (ready))))

@@ -1,0 +1,12 @@
+(define (domain order)
+  (:requirements :htn)
+  (:predicates)
+  (:task work :parameters ())
+  (:method work-mixed
+    :parameters ()
+    :task (work)
+    :subtasks (and (t1 (a)) (t2 (b)) (t3 (c)))
+    :ordering (and (t3 < t1)))
+  (:action a :parameters ())
+  (:action b :parameters ())
+  (:action c :parameters ()))
