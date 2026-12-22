@@ -1,0 +1,12 @@
+{
+    "name": "HtnGraph.Tests.Support",
+    "rootNamespace": "HtnGraph.Tests.Support",
+    "references": [
+        "HtnGraph.Runtime",
+        "HtnGraph.Unity"
+    ],
+    "autoReferenced": false,
+    "defineConstraints": [
+        "UNITY_INCLUDE_TESTS"
+    ]
+}
