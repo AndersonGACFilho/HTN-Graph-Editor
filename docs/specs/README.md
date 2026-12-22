@@ -30,7 +30,7 @@ record.
 | `debugger.md` | Runtime debugger | [#48](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/48), [#49](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/49), [#50](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/50), [#51](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/51), [#52](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/52), [#53](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/53) | planned |
 | [`unreal.md`](unreal.md) | Unreal host project, plugin modules, naming and test conventions (engine-specific) | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | partial |
 | [`demo.md`](demo.md) | Demo level, mechanics and patrol pipeline (engine-specific) | [#28](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/28), [#29](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/29) | partial |
-| [`native.md`](native.md) | Native C++ core skeleton, C ABI, Unity adapter and platform build matrix (ADR 0002) | [#146](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/146) | partial |
+| [`native.md`](native.md) | Native C++ core skeleton, C ABI, Unity adapter and platform build matrix (ADR 0002) | [#146](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/146), [#152](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/152) | partial |
 | [`divergences.md`](divergences.md) | Divergences from the executable spec | every issue with a divergence | complete |
 
 Status is `planned` until the first owner issue merges, then `partial` or `complete` (or `complete for v0.1` when later owner issues extend the file).
