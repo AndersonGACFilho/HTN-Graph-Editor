@@ -2,7 +2,7 @@
 
 [![Project Status: Concept – Minimal or no implementation has been done yet, or the repository is only intended to be a limited example, demo, or proof-of-concept.](https://www.repostatus.org/badges/latest/concept.svg)](https://www.repostatus.org/#concept)
 [![License: Apache-2.0](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Unity 6](https://img.shields.io/badge/Unity-6000.6-000000.svg?logo=unity&logoColor=white)](https://unity.com/)
+[![Unity 6000.6.2f1](https://img.shields.io/badge/Unity-6000.6.2f1-000000.svg?logo=unity&logoColor=white)](https://unity.com/)
 [![Unreal Engine 5](https://img.shields.io/badge/Unreal%20Engine-5-0E1128.svg?logo=unrealengine&logoColor=white)](https://www.unrealengine.com/)
 [![Planned: Godot](https://img.shields.io/badge/planned-Godot%204%20.NET-478CBF.svg?logo=godotengine&logoColor=white)](https://godotengine.org/)
 [![Planned: Roblox](https://img.shields.io/badge/planned-Roblox-E2231A.svg?logo=roblox&logoColor=white)](https://create.roblox.com/)
@@ -52,7 +52,7 @@ learning/       Private submodule: reinforcement and deep learning (not added ye
 .github/        Issue and pull request templates, CI workflows for every engine
 ```
 
-Open `unity/` (not the repository root) in Unity Hub.
+Open `unity/` (not the repository root) in Unity Hub, with Unity `6000.6.2f1`.
 
 ### Unity package
 
