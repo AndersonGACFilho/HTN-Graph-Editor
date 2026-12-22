@@ -1,0 +1,8 @@
+{
+    "name": "HtnGraph.Unity",
+    "rootNamespace": "HtnGraph.Unity",
+    "references": [
+        "HtnGraph.Runtime"
+    ],
+    "autoReferenced": true
+}
