@@ -15,6 +15,9 @@ namespace HtnGraph.Tests.Execution
     {
         private readonly Dictionary<string, Queue<TaskStatus>> _scripts = new Dictionary<string, Queue<TaskStatus>>();
 
+        /// <summary>ID of the agents this kit builds.</summary>
+        public string AgentId { get; set; } = "guard";
+
         /// <summary>Registry of scripted actions; filled by <see cref="Agent"/> for every reachable primitive.</summary>
         public ActionRegistry Registry { get; } = new ActionRegistry();
 
@@ -150,7 +153,7 @@ namespace HtnGraph.Tests.Execution
             var agent = new HtnAgent(
                 new Planner(domain, strategy),
                 Registry,
-                new AgentContext("guard", Blackboard, new Random(1)),
+                new AgentContext(AgentId, Blackboard, new Random(1)),
                 roots,
                 options,
                 (plan, state) =>
