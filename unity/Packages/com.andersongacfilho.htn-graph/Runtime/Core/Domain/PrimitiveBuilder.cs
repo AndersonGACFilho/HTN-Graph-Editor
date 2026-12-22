@@ -1,8 +1,10 @@
 namespace HtnGraph.Domain
 {
     using System;
+    using System.Runtime.CompilerServices;
     using HtnGraph.Conditions;
     using HtnGraph.Effects;
+    using HtnGraph.Execution;
 
     /// <summary>Declares the action, preconditions and effects of one primitive task.</summary>
     public sealed class PrimitiveBuilder
@@ -26,12 +28,42 @@ namespace HtnGraph.Domain
         {
             _owner.EnsureNotBuilt();
             var id = DomainBuilder.RequireName(actionId, nameof(actionId));
-            if (_declaration.ActionId != null)
+            if (_declaration.ActionId != null || _declaration.InlineTick != null)
             {
                 throw new InvalidOperationException("Primitive '" + _declaration.Name + "' already has an action");
             }
 
             _declaration.ActionId = id;
+            return this;
+        }
+
+        /// <summary>
+        /// Binds a lambda action; at Build the primitive gets the generated ID "inline." followed by
+        /// its own ID with "/" replaced by ".", and the lambda is added to <see cref="DomainBuilder.InlineActions"/>.
+        /// </summary>
+        /// <param name="tick">The lambda.</param>
+        /// <param name="sourceFile">Filled by the compiler.</param>
+        /// <param name="sourceLine">Filled by the compiler.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">tick is null.</exception>
+        /// <exception cref="InvalidOperationException">An action is already bound.</exception>
+        public PrimitiveBuilder Do(
+            Func<AgentContext, TaskStatus> tick, [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
+        {
+            _owner.EnsureNotBuilt();
+            if (tick == null)
+            {
+                throw new ArgumentNullException(nameof(tick));
+            }
+
+            if (_declaration.ActionId != null || _declaration.InlineTick != null)
+            {
+                throw new InvalidOperationException("Primitive '" + _declaration.Name + "' already has an action");
+            }
+
+            _declaration.InlineTick = tick;
+            _declaration.SourceFile = sourceFile;
+            _declaration.SourceLine = sourceLine;
             return this;
         }
 
