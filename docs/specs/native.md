@@ -48,7 +48,9 @@ native/
    and core in one archive, defines `HTN_STATIC`; for platforms that link plugins statically and
    for the tests) and `htncore` (shared, only the `htn_*` symbols exported; on Linux with gcc it
    links libstdc++ and libgcc statically and hides their symbols, so the `.so` is one
-   self-contained file). Options: `HTN_BUILD_SHARED` (on), `HTN_BUILD_TESTS` (on).
+   self-contained file; on Android it hides the symbols of the static libc++ the same way and
+   links with 16 KB pages, `-Wl,-z,max-page-size=16384`). Options: `HTN_BUILD_SHARED` (on),
+   `HTN_BUILD_TESTS` (on).
 3. The core has no mutable static or global state; tests may (the case registry).
 4. `native/tests` builds one executable, `htn_tests` (registered with CTest), from a minimal runner
    with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
@@ -185,10 +187,12 @@ the function-pointer test). The binaries are package plugins, rebuilt with
 | File | Import settings |
 |---|---|
 | `Plugins/Linux/x86_64/libhtncore.so` | Editor (Linux, x86_64) and Standalone Linux64 (x86_64) only |
+| `Plugins/Android/arm64-v8a/libhtncore.so` | Android only, CPU ARM64 (Unity marks it `Is16KbAligned`) |
 | `Plugins/WebGL/libhtncore.a` | WebGL only |
 
 `HtnNative` imports `"htncore"`, or `"__Internal"` when `UNITY_WEBGL` or `UNITY_IOS` is defined
-outside the editor (statically linked plugins).
+outside the editor (statically linked plugins). Android loads `libhtncore.so` from the APK, so it
+uses `"htncore"`.
 
 **Callback attributes** (Unity 6000.6.2f1):
 
@@ -207,8 +211,8 @@ outside the editor (statically linked plugins).
   `[MonoPInvokeCallback]` method. Kept as an option for later (no delegate; needs unsafe code and
   the self-declared attribute), not used by the adapter.
 
-**Platform matrix** (Linux host, Arch, gcc 16, clang 23, Unity 6000.6.2f1 with Linux Mono and
-WebGL modules):
+**Platform matrix** (Linux host, Arch, gcc 16, clang 23, Unity 6000.6.2f1 with Linux Mono, WebGL
+and Android modules):
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
@@ -216,7 +220,7 @@ WebGL modules):
 | WebGL, IL2CPP | `libhtncore.a` (about 58 KB), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
 | Linux player, Mono | same `.so` | not built; the plugin is enabled for it |
-| Android arm64-v8a | `libhtncore.so` from the NDK | blocked: no Android Build Support module (decision below) |
+| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 255 KB), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
 
 The Linux `.so` built on this host needs glibc 2.38; release binaries should be built on the
@@ -238,14 +242,45 @@ oldest supported distribution (for example in CI on ubuntu-22.04).
   is excluded from every other build). Serve the folder (`python3 -m http.server`), open it, and
   look in the browser console for
   `HTN native proof OK: backend=IL2CPP plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True`.
-- Android (once the module is installed): NDK toolchain
-  `-DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a
-  -DANDROID_PLATFORM=android-23`, target `htncore`, file `Plugins/Android/arm64-v8a/libhtncore.so`
-  imported for Android ARM64, then an IL2CPP ARM64 player running the same proof runner.
+- Android `.so`: with `<ndk>` = `<editor>/Data/PlaybackEngines/AndroidPlayer/NDK`,
+  `cmake -S native -B native/build-android -DCMAKE_BUILD_TYPE=Release
+  -DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a
+  -DANDROID_PLATFORM=android-23 -DANDROID_STL=c++_static -DHTN_BUILD_TESTS=OFF` then
+  `cmake --build native/build-android --target htncore` and
+  `<ndk>/toolchains/llvm/prebuilt/linux-x86_64/bin/llvm-strip --strip-unneeded`. The CMake file
+  adds `-Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,--no-undefined -Wl,-z,max-page-size=16384`
+  for Android: NDK r27 still links with 4 KB pages by default, and Android 15+ devices with 16 KB
+  pages (and Google Play) require 16 KB-aligned `LOAD` segments; check with
+  `llvm-readelf -lW libhtncore.so` (alignment `0x4000`). `c++_static` links libc++ into the plugin
+  with its symbols hidden, so the only dependencies are `libc.so`, `libm.so` and `libdl.so`, and
+  the plugin neither ships nor depends on a `libc++_shared.so` whose version could differ from the
+  one Unity puts in the APK. The resulting file exports only the 24 `htn_*` functions.
+  On the build host the NDK installed by Unity Hub had 35 absolute symbolic links (among them
+  `clang`, `clang++`, `ld.lld`, `llvm-readelf`, `llvm-strip`) pointing into an `android-ndk-r27c`
+  folder that does not exist after installation, so the NDK could not compile anything until they
+  were rewritten as relative links to the same files.
+- Android proof player: `Unity -batchmode -nographics -projectPath unity -executeMethod
+  HtnGraph.NativeProof.Editor.NativeProofBuild.BuildAndroid -nativeProofOutput <file.apk>` builds a
+  development APK with IL2CPP, ARM64 only, the application identifier
+  `com.andersongacfilho.htngraph.nativeproof` (the project sets none for Android), the same scene
+  and the same define, and restores every setting it changed. The callback evidence in the matrix
+  came from one such build with the deprecated `EditorUserBuildSettings.androidCreateSymbols` set
+  to `Debugging` (not kept in the script: its replacement, `UnityEditor.Android.UserBuildSettings`,
+  only compiles where the Android module is installed). That build also writes a symbols zip and
+  `<name>_BackUpThisFolder_ButDontShipItWithYourGame/il2cppOutput` beside the APK: the unstripped
+  `libil2cpp.so` defines `ReversePInvokeWrapper_FreeLogicCallbacks_Check_…` and
+  `NativeProofRunner_RejectAll_…` (compiled as a native entry point with `ScopedThreadAttacher`, no
+  hidden `MethodInfo*`), both listed in `Il2CppReversePInvokeWrapperTable.cpp`, and every P/Invoke
+  resolves `htn_*` in `"htncore"`. To check it on a device:
+  `adb install -r <file.apk>`, start the app, then
+  `adb logcat -s Unity | grep "HTN native proof"` must show the same `HTN native proof OK` line as
+  WebGL.
 
-**Android decision.** The Android criterion stays open, not waived: the maintainer installs
-"Android Build Support" (with the NDK) through Unity Hub, then the steps above produce and run the
-arm64-v8a build. Per ADR 0002's condition, the C# core is not replaced before that run passes.
+**Android decision.** No Android device or emulator is available. The maintainer accepted a
+successful IL2CPP ARM64 APK build as the Android proof of #146: the APK contains the plugin and
+`libil2cpp.so`, the plugin is 16 KB-aligned, and the IL2CPP output contains the native entry points
+of both callback forms. The proof runner has not run on a device; the `adb` commands above check it
+when one is available.
 
 ### Unreal
 

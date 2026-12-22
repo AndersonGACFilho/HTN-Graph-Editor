@@ -64,6 +64,11 @@ if(HTN_BUILD_SHARED)
         # One self-contained file for Unity: no dependency on the host's libstdc++ version.
         target_link_options(htncore PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--gc-sections
                                            -Wl,--no-undefined)
+    elseif(ANDROID)
+        # Only the htn_* symbols exported (not those of a static libc++), and 16 KB pages, which
+        # Android 15+ devices require and NDK r27 does not default to.
+        target_link_options(htncore PRIVATE -Wl,--exclude-libs,ALL -Wl,--gc-sections -Wl,--no-undefined
+                                           -Wl,-z,max-page-size=16384)
     endif()
 endif()
 

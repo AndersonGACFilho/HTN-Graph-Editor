@@ -3,14 +3,17 @@ namespace HtnGraph.NativeProof.Editor
     using System;
     using System.IO;
     using UnityEditor;
+    using UnityEditor.Build;
     using UnityEditor.Build.Reporting;
     using UnityEditor.SceneManagement;
     using UnityEngine;
 
     /// <summary>
-    /// Builds the #146 player proof: a WebGL (IL2CPP + Emscripten) development player whose only
-    /// script plans conformance fixture 01 through the native core and logs the result. Run with
-    /// <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildWebGL -nativeProofOutput &lt;folder&gt;</c>.
+    /// Builds the #146 player proofs: IL2CPP development players whose only script plans
+    /// conformance fixture 01 through the native core and logs the result. Run with
+    /// <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildWebGL -nativeProofOutput &lt;folder&gt;</c>
+    /// or <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildAndroid -nativeProofOutput &lt;file.apk&gt;</c>.
+    /// Every player setting a build changes is restored afterwards, as is the active build target.
     /// </summary>
     public static class NativeProofBuild
     {
@@ -20,31 +23,73 @@ namespace HtnGraph.NativeProof.Editor
         /// <summary>Scripting define that compiles the proof runner into the player.</summary>
         public const string Define = "HTN_NATIVE_PROOF";
 
+        /// <summary>Application identifier of the Android proof APK (the project sets none for Android).</summary>
+        public const string AndroidIdentifier = "com.andersongacfilho.htngraph.nativeproof";
+
         /// <summary>Builds the WebGL proof into the folder given by <c>-nativeProofOutput</c> and exits.</summary>
         public static void BuildWebGL()
+        {
+            var previousCompression = PlayerSettings.WebGL.compressionFormat;
+            Build(
+                BuildTarget.WebGL,
+                BuildTargetGroup.WebGL,
+                () => PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled,
+                () => PlayerSettings.WebGL.compressionFormat = previousCompression);
+        }
+
+        /// <summary>
+        /// Builds the Android proof (IL2CPP, ARM64 only, APK) into the file given by
+        /// <c>-nativeProofOutput</c> and exits.
+        /// </summary>
+        public static void BuildAndroid()
+        {
+            var android = NamedBuildTarget.Android;
+            var previousBackend = PlayerSettings.GetScriptingBackend(android);
+            var previousArchitectures = PlayerSettings.Android.targetArchitectures;
+            var previousIdentifier = PlayerSettings.GetApplicationIdentifier(android);
+            var previousAppBundle = EditorUserBuildSettings.buildAppBundle;
+            Build(
+                BuildTarget.Android,
+                BuildTargetGroup.Android,
+                () =>
+                {
+                    PlayerSettings.SetScriptingBackend(android, ScriptingImplementation.IL2CPP);
+                    PlayerSettings.Android.targetArchitectures = AndroidArchitecture.ARM64;
+                    PlayerSettings.SetApplicationIdentifier(android, AndroidIdentifier);
+                    EditorUserBuildSettings.buildAppBundle = false;
+                },
+                () =>
+                {
+                    PlayerSettings.SetScriptingBackend(android, previousBackend);
+                    PlayerSettings.Android.targetArchitectures = previousArchitectures;
+                    PlayerSettings.SetApplicationIdentifier(android, previousIdentifier);
+                    EditorUserBuildSettings.buildAppBundle = previousAppBundle;
+                });
+        }
+
+        private static void Build(BuildTarget target, BuildTargetGroup group, Action apply, Action restore)
         {
             var output = Argument("-nativeProofOutput");
             if (string.IsNullOrEmpty(output))
             {
-                Debug.LogError("NativeProofBuild: pass -nativeProofOutput <folder>.");
+                Debug.LogError("NativeProofBuild: pass -nativeProofOutput <path>.");
                 EditorApplication.Exit(2);
                 return;
             }
 
             var previousTarget = EditorUserBuildSettings.activeBuildTarget;
             var previousGroup = BuildPipeline.GetBuildTargetGroup(previousTarget);
-            var previousCompression = PlayerSettings.WebGL.compressionFormat;
             var code = 1;
             try
             {
                 EnsureScene();
-                PlayerSettings.WebGL.compressionFormat = WebGLCompressionFormat.Disabled;
+                apply();
                 var options = new BuildPlayerOptions
                 {
                     scenes = new[] { ScenePath },
                     locationPathName = Path.GetFullPath(output),
-                    target = BuildTarget.WebGL,
-                    targetGroup = BuildTargetGroup.WebGL,
+                    target = target,
+                    targetGroup = group,
                     options = BuildOptions.Development,
                     extraScriptingDefines = new[] { Define },
                 };
@@ -59,7 +104,7 @@ namespace HtnGraph.NativeProof.Editor
             }
             finally
             {
-                PlayerSettings.WebGL.compressionFormat = previousCompression;
+                restore();
                 if (EditorUserBuildSettings.activeBuildTarget != previousTarget)
                 {
                     EditorUserBuildSettings.SwitchActiveBuildTarget(previousGroup, previousTarget);
