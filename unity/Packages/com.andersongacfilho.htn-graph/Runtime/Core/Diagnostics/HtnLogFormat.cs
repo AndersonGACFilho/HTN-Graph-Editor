@@ -8,7 +8,7 @@ namespace HtnGraph.Diagnostics
     /// <summary>Formats failed conditions and id lists the way log lines show them.</summary>
     public static class HtnLogFormat
     {
-        /// <summary>Comma-separated conditions inside brackets, each as Condition.ToString(), for example "[ammo > 0, has_key = true]".</summary>
+        /// <summary>Comma-separated conditions inside brackets, each as Condition.ToString() (a free-logic entry as its own text), for example "[ammo > 0, has_key = true]".</summary>
         /// <param name="failed">The failed conditions.</param>
         /// <returns>The text.</returns>
         /// <exception cref="ArgumentNullException">failed is null.</exception>
@@ -19,7 +19,7 @@ namespace HtnGraph.Diagnostics
                 throw new ArgumentNullException(nameof(failed));
             }
 
-            return "[" + string.Join(", ", failed.Select(f => f.Condition.ToString())) + "]";
+            return "[" + string.Join(", ", failed.Select(f => f.IsOpaque ? f.ToString() : f.Condition.ToString())) + "]";
         }
 
         /// <summary>Comma-separated ids inside brackets.</summary>

@@ -38,5 +38,8 @@ namespace HtnGraph.Hddl
 
         /// <summary>A non-boolean fact of the initial state (problem export).</summary>
         NonBooleanFact,
+
+        /// <summary>A free-logic constraint or effect set (#59), which has no symbolic form; never preserved.</summary>
+        FreeLogic,
     }
 }

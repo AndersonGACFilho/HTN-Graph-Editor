@@ -276,7 +276,7 @@ namespace HtnGraph.Hddl
                 var name = MapTask(method.Id, method.Id.Replace('.', '-'));
                 Named(method.Id, method.Id, method.Name);
                 var literals = Literals(method.Id, method.Preconditions).ToList();
-                foreach (var invariant in method.Invariants)
+                foreach (var invariant in method.Invariants.Where(i => !i.IsOpaque))
                 {
                     Losses.Add(new HddlLoss(HddlLossKind.InvariantAsPrecondition, method.Id, invariant.Name, _comments));
                 }
@@ -297,8 +297,8 @@ namespace HtnGraph.Hddl
                 return new Element(lines, literals.Count > 0, literals.Any(l => l.StartsWith("(not", StringComparison.Ordinal)), digest => HddlCommentJson.Object(
                     ("element", HddlCommentJson.String("method")), ("hddl", HddlCommentJson.String(name)), ("id", HddlCommentJson.String(method.Id)),
                     ("name", HddlCommentJson.String(method.Name)), ("digest", HddlCommentJson.String(digest)),
-                    ("preconditions", HddlCommentJson.Array(method.Preconditions.Select(HddlCommentJson.Constraint))),
-                    ("invariants", HddlCommentJson.Array(method.Invariants.Select(HddlCommentJson.Constraint)))));
+                    ("preconditions", HddlCommentJson.Array(method.Preconditions.Where(c => !c.IsOpaque).Select(HddlCommentJson.Constraint))),
+                    ("invariants", HddlCommentJson.Array(method.Invariants.Where(c => !c.IsOpaque).Select(HddlCommentJson.Constraint)))));
             }
 
             private Element ActionElement(PrimitiveTask primitive)
@@ -309,6 +309,12 @@ namespace HtnGraph.Hddl
                 var effects = new List<string>();
                 foreach (var set in primitive.Effects)
                 {
+                    if (set.IsOpaque)
+                    {
+                        Losses.Add(new HddlLoss(HddlLossKind.FreeLogic, primitive.Id, set.Name + " (" + set.Origin + ")", false));
+                        continue;
+                    }
+
                     Losses.Add(new HddlLoss(HddlLossKind.EffectType, primitive.Id, set.Name + " " + set.Type, _comments));
                     Group(primitive.Id, "effects:" + set.Name, set.Name);
                     effects.AddRange(set.Effects.Select(e => EffectLiteral(primitive.Id, e)).Where(l => l != null));
@@ -331,8 +337,8 @@ namespace HtnGraph.Hddl
                     ("element", HddlCommentJson.String("action")), ("hddl", HddlCommentJson.String(name)), ("id", HddlCommentJson.String(primitive.Id)),
                     ("name", HddlCommentJson.String(primitive.Name)), ("digest", HddlCommentJson.String(digest)),
                     ("actionId", HddlCommentJson.String(primitive.ActionId)),
-                    ("preconditions", HddlCommentJson.Array(primitive.Preconditions.Select(HddlCommentJson.Constraint))),
-                    ("effectSets", HddlCommentJson.Array(primitive.Effects.Select(HddlCommentJson.EffectSet)))));
+                    ("preconditions", HddlCommentJson.Array(primitive.Preconditions.Where(c => !c.IsOpaque).Select(HddlCommentJson.Constraint))),
+                    ("effectSets", HddlCommentJson.Array(primitive.Effects.Where(e => !e.IsOpaque).Select(HddlCommentJson.EffectSet)))));
             }
 
             private string MapTask(string id, string canonical)
@@ -347,6 +353,12 @@ namespace HtnGraph.Hddl
                 var literals = new List<string>();
                 foreach (var constraint in constraints)
                 {
+                    if (constraint.IsOpaque)
+                    {
+                        Losses.Add(new HddlLoss(HddlLossKind.FreeLogic, elementId, constraint.Name + " (" + constraint.Origin + ")", false));
+                        continue;
+                    }
+
                     Group(elementId, "conditions:" + constraint.Name, constraint.Name);
                     foreach (var condition in constraint.Conditions)
                     {

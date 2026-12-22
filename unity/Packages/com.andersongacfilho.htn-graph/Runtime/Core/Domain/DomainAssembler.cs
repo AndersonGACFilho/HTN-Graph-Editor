@@ -46,9 +46,9 @@ namespace HtnGraph.Domain
         {
             var qualifier = source.Id;
             var constraints = source.Constraints.Constraints
-                .ToDictionary(c => c.Name, c => new Constraint(source.Name + "/" + c.Name, c.Conditions), StringComparer.Ordinal);
+                .ToDictionary(c => c.Name, c => c.WithName(source.Name + "/" + c.Name), StringComparer.Ordinal);
             var effectSets = source.EffectSets.EffectSets
-                .ToDictionary(e => e.Name, e => new EffectSet(source.Name + "/" + e.Name, e.Type, e.Effects), StringComparer.Ordinal);
+                .ToDictionary(e => e.Name, e => e.WithName(source.Name + "/" + e.Name), StringComparer.Ordinal);
             var compounds = new Dictionary<CompoundTask, CompoundTask>();
             foreach (var compound in source.Compounds)
             {

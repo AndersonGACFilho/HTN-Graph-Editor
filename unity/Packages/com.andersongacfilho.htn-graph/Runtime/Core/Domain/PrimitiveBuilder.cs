@@ -78,6 +78,24 @@ namespace HtnGraph.Domain
             return this;
         }
 
+        /// <summary>Adds a free-logic class as a precondition (form 6).</summary>
+        /// <param name="logic">The constraint class instance.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public PrimitiveBuilder Condition(ConstraintBase logic)
+        {
+            return Condition(Constraint.FromClass(logic));
+        }
+
+        /// <summary>Adds a free-logic class as an effect set (form 6).</summary>
+        /// <param name="logic">The effect class instance.</param>
+        /// <returns>This builder.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public PrimitiveBuilder Effect(EffectBase logic)
+        {
+            return Effect(EffectSet.FromClass(logic));
+        }
+
         /// <summary>Adds a precondition by constraint name, resolved at Build.</summary>
         /// <param name="constraintName">The constraint name.</param>
         /// <returns>This builder.</returns>

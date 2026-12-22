@@ -14,7 +14,7 @@ namespace HtnGraph.Domain
             {
                 foreach (var method in compound.Methods)
                 {
-                    var guarded = method.Preconditions.Concat(method.Invariants).Any(c => c.Conditions.Count > 0);
+                    var guarded = method.Preconditions.Concat(method.Invariants).Any(c => c.Conditions.Count > 0 || c.IsOpaque);
                     for (var i = 0; i < method.Subtasks.Count && !guarded; i++)
                     {
                         if (method.Subtasks[i] is CompoundTask target)
@@ -25,7 +25,7 @@ namespace HtnGraph.Domain
                             }
                         }
                         else if (method.Subtasks[i] is PrimitiveTask primitive
-                            && primitive.Preconditions.Any(c => c.Conditions.Count > 0))
+                            && primitive.Preconditions.Any(c => c.Conditions.Count > 0 || c.IsOpaque))
                         {
                             guarded = true;
                         }
