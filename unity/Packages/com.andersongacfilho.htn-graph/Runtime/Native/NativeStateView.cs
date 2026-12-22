@@ -4,8 +4,9 @@ namespace HtnGraph.Native
     using HtnGraph.World;
 
     /// <summary>
-    /// Read-only view of the planner's simulated state, valid only during the free-logic call that
-    /// received it.
+    /// Read-only view of the state a free-logic constraint evaluates (the planner's simulated state,
+    /// or the state given to a <see cref="NativeWorldState"/> evaluation), valid only during the call
+    /// that received it.
     /// </summary>
     public readonly struct NativeStateView
     {
@@ -15,6 +16,9 @@ namespace HtnGraph.Native
         {
             _state = state;
         }
+
+        /// <summary>The native state handle.</summary>
+        internal IntPtr Handle => _state;
 
         /// <summary>
         /// Reads the value of an interned key; false when the key is missing. Reading a String

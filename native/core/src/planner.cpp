@@ -55,19 +55,18 @@ Planner::Outcome Planner::plan_task(TaskId task, int32_t depth) {
 
 Planner::Outcome Planner::plan_primitive(TaskId task) {
     const Primitive& primitive = domain_.primitive(task);
-    for (const Condition& condition : primitive.conditions) {
-        bool satisfied = false;
-        if (evaluate(condition, work_, satisfied, error_) != Status::Ok) {
-            error_.element = task;
-            error_.element_kind = ElementKind::Task;
-            return Outcome::Error;
-        }
-        if (!satisfied) {
-            return Outcome::Failed;
-        }
+    bool satisfied = false;
+    if (are_satisfied(domain_.constraints(), primitive.preconditions, work_, context_, satisfied, error_)
+        != Status::Ok) {
+        error_.element = task;
+        error_.element_kind = ElementKind::Task;
+        return Outcome::Error;
     }
-    for (const Effect& effect : primitive.effects) {
-        if (apply(effect, work_, error_) != Status::Ok) {
+    if (!satisfied) {
+        return Outcome::Failed;
+    }
+    for (const EffectSetId effect_set : primitive.effect_sets) {
+        if (domain_.effect_sets().apply(effect_set, work_, context_, error_) != Status::Ok) {
             error_.element = task;
             error_.element_kind = ElementKind::Task;
             return Outcome::Error;
@@ -78,25 +77,9 @@ Planner::Outcome Planner::plan_primitive(TaskId task) {
 }
 
 Planner::Outcome Planner::method_feasible(const Method& method, bool& feasible) {
-    feasible = true;
-    for (const Precondition& precondition : method.preconditions) {
-        if (precondition.free_logic != nullptr) {
-            const int32_t result = precondition.free_logic->check(work_, context_);
-            if (result < 0) {
-                error_ = ErrorInfo{};
-                error_.code = Status::Callback;
-                error_.a = result;
-                return Outcome::Error;
-            }
-            feasible = result != 0;
-        } else if (evaluate(precondition.condition, work_, feasible, error_) != Status::Ok) {
-            return Outcome::Error;
-        }
-        if (!feasible) {
-            return Outcome::Planned;
-        }
-    }
-    return Outcome::Planned;
+    return are_satisfied(domain_.constraints(), method.preconditions, work_, context_, feasible, error_) == Status::Ok
+               ? Outcome::Planned
+               : Outcome::Error;
 }
 
 Planner::Outcome Planner::plan_compound(TaskId task, int32_t depth) {

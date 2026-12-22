@@ -1,54 +1,116 @@
-// Data conditions and effects, and the free-logic precondition interface.
+// Data conditions and their list builder (C# Condition and ConditionListBuilder, #9).
 #pragma once
 
 #include <cstdint>
+#include <string>
+#include <vector>
 
 #include "htn/operators.hpp"
 #include "htn/status.hpp"
+#include "htn/string_pool.hpp"
 #include "htn/value.hpp"
 #include "htn/world_state.hpp"
 
 namespace htn {
 
-/** `key op expected`; a missing key fails the condition. */
+/** Immutable test `key op expected`; a missing key fails it. Create it with make_condition. */
 struct Condition {
     KeyId key = -1;
     ConditionOp op = ConditionOp::Equal;
     Value expected;
 };
 
-/** `key op= operand`; arithmetic on a missing key starts from `default_value` or fails. */
-struct Effect {
-    KeyId key = -1;
-    EffectOp op = EffectOp::Set;
-    Value operand;
-    bool has_default = false;
-    Value default_value;
-};
-
 /**
- * Free logic: a precondition written by the engine user. check() returns 1 when satisfied,
- * 0 when not, and a negative code to abort planning (reported as Status::Callback).
- * It must only read the state. `context` is the pointer the caller passed to the plan call.
+ * Creates `key op expected` as the C# Condition constructor does (#9 rule 2): Ok; Argument for an
+ * operator outside the enum (ArgumentKind::Operator, the value in ErrorInfo::op,
+ * `Invalid condition operator`), a key `symbols` do not know (ArgumentKind::Key) or a String that is
+ * not one of their literals (ArgumentKind::Value); Type for an ordering operator with a non-number
+ * expected value (`Operator '<sym>' requires a numeric expected value for key '<key>'. Got <Kind>.`).
  */
-class FreeLogic {
-public:
-    virtual ~FreeLogic() = default;
+Status make_condition(const Symbols& symbols, KeyId key, int32_t op, const Value& expected, Condition& out,
+                      ErrorInfo& error);
 
-    /** Evaluates the precondition against the simulated state. */
-    virtual int32_t check(const WorldState& state, void* context) const = 0;
-};
+/** Same key, operator and strictly equal expected value (C# Condition.Equals). */
+bool equals(const Condition& left, const Condition& right);
+
+/** Appends the text of a value as conditions and effects print it: C# text, a String literal of `symbols` in quotes. */
+void append_literal(std::string& out, const Value& value, const Symbols& symbols);
+
+/** Appends `Ammo > 0`, `HasA = true`, `Name = "Bob"`, `Speed <= 2.5` (C# Condition.ToString). */
+void append_text(std::string& out, const Condition& condition, const Symbols& symbols);
 
 /**
- * Evaluates `condition` on `state`: Ok with `satisfied` set, or Type for an ordering test on a
- * non-number (details and message in `error`).
+ * Evaluates a condition (C# Condition.IsSatisfied, #9 rule 1): Ok with `satisfied` false when the key
+ * is missing, otherwise `current op expected`; Type when the operator cannot compare the current
+ * value, with the world value message prefixed with `Condition '<condition>': ` and the key in
+ * ErrorInfo::key. Allocates nothing unless it fails.
  */
 Status evaluate(const Condition& condition, const WorldState& state, bool& satisfied, ErrorInfo& error);
 
 /**
- * Applies `effect` to `state`: Ok, or MissingKey, Type, DivideByZero or Overflow with details and
- * message in `error`; the state is unchanged on failure.
+ * Builds a condition list, one method per operator (C# ConditionListBuilder, #9 rule 9). Each call
+ * creates its condition at once; the first failure is kept (status(), error()) and every later call
+ * is ignored, so the builder reports the faulty call as C# does by throwing there.
  */
-Status apply(const Effect& effect, WorldState& state, ErrorInfo& error);
+class ConditionListBuilder {
+public:
+    /** An empty builder over the keys and literals of `symbols`, which must outlive it. */
+    explicit ConditionListBuilder(const Symbols& symbols) : symbols_(&symbols) {}
+
+    /** Adds `key = value`. */
+    ConditionListBuilder& is(KeyId key, const Value& value) { return append(key, ConditionOp::Equal, value); }
+
+    /** Adds `key != value`. */
+    ConditionListBuilder& is_not(KeyId key, const Value& value) { return append(key, ConditionOp::NotEqual, value); }
+
+    /** Adds `key > value`. */
+    ConditionListBuilder& greater(KeyId key, const Value& value) { return append(key, ConditionOp::Greater, value); }
+
+    /** Adds `key < value`. */
+    ConditionListBuilder& less(KeyId key, const Value& value) { return append(key, ConditionOp::Less, value); }
+
+    /** Adds `key >= value`. */
+    ConditionListBuilder& greater_or_equal(KeyId key, const Value& value) {
+        return append(key, ConditionOp::GreaterOrEqual, value);
+    }
+
+    /** Adds `key <= value`. */
+    ConditionListBuilder& less_or_equal(KeyId key, const Value& value) {
+        return append(key, ConditionOp::LessOrEqual, value);
+    }
+
+    /** Adds `key op expected` (make_condition). */
+    ConditionListBuilder& append(KeyId key, ConditionOp op, const Value& expected) {
+        return append(key, static_cast<int32_t>(op), expected);
+    }
+
+    /** Adds `key op expected` for an operator code, which may lie outside the enum (make_condition). */
+    ConditionListBuilder& append(KeyId key, int32_t op, const Value& expected);
+
+    /** Adds an existing condition (checked as make_condition does). */
+    ConditionListBuilder& add_condition(const Condition& condition) {
+        return append(condition.key, static_cast<int32_t>(condition.op), condition.expected);
+    }
+
+    /** Ok, or the status of the first failed call. */
+    Status status() const { return error_.code; }
+
+    /** Details of the first failed call. */
+    const ErrorInfo& error() const { return error_; }
+
+    /** The keys and literals the builder checks against. */
+    const Symbols& symbols() const { return *symbols_; }
+
+    /** The conditions added so far, in order. */
+    const std::vector<Condition>& conditions() const { return conditions_; }
+
+    /** Snapshot of the conditions added so far; later additions do not change it. */
+    std::vector<Condition> to_list() const { return conditions_; }
+
+private:
+    const Symbols* symbols_;
+    std::vector<Condition> conditions_;
+    ErrorInfo error_;
+};
 
 }  // namespace htn

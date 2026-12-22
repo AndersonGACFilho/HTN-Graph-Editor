@@ -134,3 +134,36 @@ the data forms are covered; free-logic effects belong to #59, choosing the sets 
   `ArgumentOutOfRangeException`.
 - The builder's Default parameter is named `@default`:
   `EffectSet.Named("Shoot", EffectType.PlanAndExecute, e => e.Add("Ammo", -1, @default: 10))`.
+
+### Native
+
+The native core (`native/core`, namespace `htn`, [native](native.md)) implements rules 1 to 19 with
+the same results and messages as the C# core (#61); `HtnGraph.Tests.Native.ConditionEffectParityTests`
+evaluates the worked examples (rules 2 to 4, 6, 7, 9 to 12 and 15, the libraries, free logic and the
+errors) in both cores through the Unity adapter. Of rules 20 and 21, planning applies every set of a
+primitive in declaration order and equality follows conditions.md; execution (#22), the builder and
+`Include` (#12) arrive with the native execution and domain builder.
+
+- **Types.** `htn::Effect` (an interned key id, `htn::EffectOp`, an operand and an optional default,
+  String values being literal ids of the domain), made by `htn::make_effect` with the checks of
+  rules 1 to 4 in the C# order; `htn::EffectListBuilder` (C# `Not` is `negate`, since `not` is a C++
+  keyword); `htn::EffectType`; `htn::EffectSet` (`make`, `make(name, type, builder)`,
+  `make_opaque`); `htn::EffectLibrary` (`apply` labels failures with the set). A domain owns one
+  effect set library; primitives reference its sets by id and planning applies every set in order.
+- **Builder.** As for conditions: each effect is created at once, the first failure is kept and
+  later calls are ignored, and `EffectSet::make(name, type, builder)` reports it before the name and
+  the type.
+- **Errors.** `MissingKey` with the missing-key message and the key and operator; `Type` for kind
+  errors (at creation, or at application with the world value message prefixed with
+  `Effect '<effect>': `); `DivideByZero` and `Overflow` keep the world value message; `Argument`
+  with `ArgumentKind::Default` (`=` with a Default), `Value` (division by a constant zero),
+  `Operator`, `Name`, `Type` (the type in `ErrorInfo::a`) or `Library`; `NotFound` for an unknown
+  name. A failing effect writes nothing; a set is not atomic (rule 9).
+- **Free logic.** An opaque effect set holds an `htn::EffectLogic` (through the C ABI, an
+  `htn_apply_fn` and its user pointer) that changes the state only through `WorldState::set` (C ABI:
+  `htn_state_set`, `htn_state_set_string`), so a trial undoes it, and returns 0 or a negative code
+  (`Callback`). Rule 19 is checked in the core: the trial depth is read before and after the call
+  (`InvalidOperation`, both depths in `ErrorInfo::a` and `b`). The C# adapter's write handle,
+  `NativeStateWriter`, refuses any use after its call returns.
+- **Allocation.** Applying an effect to an existing numeric or Bool key, and a data set of such
+  effects, allocates nothing after warm-up (rule 16), checked by counting `operator new`.

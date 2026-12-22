@@ -5,7 +5,6 @@ namespace HtnGraph.NativeProof
     using System.Linq;
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
-    using HtnGraph.Conditions;
     using HtnGraph.Effects;
     using HtnGraph.Native;
     using HtnGraph.World;
@@ -61,18 +60,28 @@ namespace HtnGraph.NativeProof
             }
 
             var tasks = new Dictionary<string, int>();
+            int Facts(string name, (string, bool)[] facts)
+            {
+                return domain.AddConstraint(name, c =>
+                {
+                    foreach (var (key, value) in facts)
+                    {
+                        c.Is(key, WorldValue.FromBool(value));
+                    }
+                });
+            }
+
             void Primitive(string id, (string, bool)[] pre, (string, bool)[] eff)
             {
                 var task = tasks[id] = domain.AddPrimitive(id);
-                foreach (var (key, value) in pre)
+                domain.AddPrimitiveConstraint(task, Facts(id + " pre", pre));
+                domain.AddPrimitiveEffectSet(task, domain.AddEffectSet(id + " eff", EffectType.PlanOnly, e =>
                 {
-                    domain.AddPrimitiveCondition(task, keys[key], ConditionOperator.Equal, WorldValue.FromBool(value));
-                }
-
-                foreach (var (key, value) in eff)
-                {
-                    domain.AddPrimitiveEffect(task, keys[key], EffectOperator.Set, WorldValue.FromBool(value));
-                }
+                    foreach (var (key, value) in eff)
+                    {
+                        e.Set(key, WorldValue.FromBool(value));
+                    }
+                }));
             }
 
             Primitive("go_to_key", new[] { ("has_key", false) }, new[] { ("at_key", true), ("at_door", false) });
@@ -89,21 +98,13 @@ namespace HtnGraph.NativeProof
             void Method(string id, (string, bool)[] pre, bool freeLogic, params string[] subtasks)
             {
                 var method = domain.AddMethod(tasks[id.Substring(0, id.IndexOf('.'))], id);
-                if (freeLogic)
-                {
-                    domain.AddMethodFreeLogic(method, view =>
+                domain.AddMethodConstraint(method, freeLogic
+                    ? domain.AddCustomConstraint(id + " pre", view =>
                     {
                         calls++;
                         return view.IsBool(keys["has_key"], false);
-                    });
-                }
-                else
-                {
-                    foreach (var (key, value) in pre)
-                    {
-                        domain.AddMethodCondition(method, keys[key], ConditionOperator.Equal, WorldValue.FromBool(value));
-                    }
-                }
+                    })
+                    : Facts(id + " pre", pre));
 
                 foreach (var subtask in subtasks)
                 {
@@ -143,7 +144,8 @@ namespace HtnGraph.NativeProof
                 HtnNative.DomainAddMethod(domain, root, Utf8("r.gated"), out var gated);
                 HtnNative.DomainAddMethod(domain, root, Utf8("r.fallback"), out var fallback);
                 delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int> check = &RejectAll;
-                HtnNative.MethodAddCallback(domain, gated, (IntPtr)check, IntPtr.Zero);
+                HtnNative.DomainAddConstraintCallback(domain, Utf8("Reject all"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out var gate);
+                HtnNative.MethodAddConstraint(domain, gated, gate);
                 var state = HtnNative.StateCreate(domain);
                 var planner = HtnNative.PlannerCreate(domain, HtnNative.DefaultMaxDepth);
                 HtnNative.Plan(planner, state, new[] { root }, 1, IntPtr.Zero);

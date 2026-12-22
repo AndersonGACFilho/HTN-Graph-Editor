@@ -1,5 +1,6 @@
 // The C ABI: conformance fixture 01-key-door-single-plan (the domain and the expected plan are
-// transcribed from conformance/fixtures/01-key-door-single-plan.json; a fixture loader belongs
+// transcribed from conformance/fixtures/01-key-door-single-plan.json, every precondition list a
+// constraint and every effect list an effect set referenced by its task; a fixture loader belongs
 // to the native conformance runner), then values, strings, trials and error messages.
 #include <cstring>
 #include <map>
@@ -38,7 +39,19 @@ htn_value bool_value(bool b) {
     return v;
 }
 
-// The key-door domain of fixture 01; `gate` names a method whose preconditions become one
+// Adds a constraint `name` of `facts` (each `key = value`) and returns its id.
+int32_t facts_constraint(htn_domain* domain, std::map<std::string, int32_t>& keys, const std::string& name,
+                         const std::vector<Fact>& facts) {
+    std::vector<htn_condition> conditions;
+    for (const Fact& f : facts) {
+        conditions.push_back(htn_condition{keys[f.key], HTN_COND_EQUAL, bool_value(f.value)});
+    }
+    int32_t id = -1;
+    htn_domain_add_constraint(domain, name.c_str(), conditions.data(), static_cast<int32_t>(conditions.size()), &id);
+    return id;
+}
+
+// The key-door domain of fixture 01; `gate` names a method whose precondition constraint is one
 // free-logic callback instead of data conditions (nullptr for none).
 struct KeyDoor {
     htn_domain* domain = htn_domain_create();
@@ -64,14 +77,20 @@ struct KeyDoor {
             int32_t task = -1;
             htn_domain_add_primitive(domain, p.id, &task);
             name_task(p.id, task);
-            for (const Fact& f : p.pre) {
-                const htn_value v = bool_value(f.value);
-                htn_primitive_add_condition(domain, task, keys[f.key], HTN_COND_EQUAL, &v);
-            }
+            htn_primitive_add_constraint(domain, task,
+                                         facts_constraint(domain, keys, std::string(p.id) + " pre", p.pre));
+            std::vector<htn_effect> effects;
             for (const Fact& f : p.eff) {
-                const htn_value v = bool_value(f.value);
-                htn_primitive_add_effect(domain, task, keys[f.key], HTN_EFFECT_SET, &v, nullptr);
+                htn_effect e{};
+                e.key = keys[f.key];
+                e.op = HTN_EFFECT_SET;
+                e.operand = bool_value(f.value);
+                effects.push_back(e);
             }
+            int32_t set = -1;
+            htn_domain_add_effect_set(domain, (std::string(p.id) + " eff").c_str(), HTN_EFFECT_TYPE_PLAN_ONLY,
+                                      effects.data(), static_cast<int32_t>(effects.size()), &set);
+            htn_primitive_add_effect_set(domain, task, set);
         }
         for (const char* id : {"escape", "ensure_has_key", "ensure_door_open"}) {
             int32_t task = -1;
@@ -99,14 +118,14 @@ struct KeyDoor {
             methods[m.id] = method;
             method_names.resize(static_cast<std::size_t>(method) + 1);
             method_names[static_cast<std::size_t>(method)] = m.id;
+            int32_t pre = -1;
             if (gate != nullptr && std::strcmp(gate, m.id) == 0) {
-                htn_method_add_callback(domain, method, check, user);
+                htn_domain_add_constraint_callback(domain, (std::string(m.id) + " pre").c_str(), HTN_LOGIC_LAMBDA,
+                                                   "capi_tests.cpp", 1, check, user, &pre);
             } else {
-                for (const Fact& f : m.pre) {
-                    const htn_value v = bool_value(f.value);
-                    htn_method_add_condition(domain, method, keys[f.key], HTN_COND_EQUAL, &v);
-                }
+                pre = facts_constraint(domain, keys, std::string(m.id) + " pre", m.pre);
             }
+            htn_method_add_constraint(domain, method, pre);
             for (const char* sub : m.subtasks) {
                 htn_method_add_subtask(domain, method, tasks[sub]);
             }
@@ -250,17 +269,21 @@ HTN_TEST(Capi_AddOnMissingKey_ReportsMissingKeyWithKeyAndOperator) {
     int32_t gold = -1, earn = -1;
     htn_domain_intern_key(domain, "gold", &gold);
     htn_domain_add_primitive(domain, "earn", &earn);
-    htn_value one{};
-    one.kind = HTN_KIND_INT;
-    one.u.i = 1;
-    htn_primitive_add_effect(domain, earn, gold, HTN_EFFECT_ADD, &one, nullptr);
+    htn_effect add{};
+    add.key = gold;
+    add.op = HTN_EFFECT_ADD;
+    add.operand.kind = HTN_KIND_INT;
+    add.operand.u.i = 1;
+    int32_t set = -1;
+    htn_domain_add_effect_set(domain, "Earn", HTN_EFFECT_TYPE_PLAN_ONLY, &add, 1, &set);
+    htn_primitive_add_effect_set(domain, earn, set);
     htn_state* state = htn_state_create(domain);
     htn_planner* planner = htn_planner_create(domain, 64);
     const int32_t status = htn_plan(planner, state, &earn, 1, nullptr);
     htn_error error{};
     htn_planner_last_error(planner, &error);
-    HTN_CHECK(status == HTN_ERR_MISSING_KEY && error.key == gold && error.op == HTN_EFFECT_ADD
-              && error.element == earn);
+    HTN_CHECK(status == HTN_ERR_MISSING_KEY && error.key == gold && error.op == HTN_EFFECT_ADD && error.element == earn
+              && error.group == set && error.group_kind == HTN_GROUP_EFFECT_SET);
     htn_planner_destroy(planner);
     htn_state_destroy(state);
     htn_domain_destroy(domain);
@@ -286,7 +309,9 @@ HTN_TEST(Capi_PlanFromInsideACallback_IsReentrant) {
     int32_t root = -1, method = -1;
     htn_domain_add_compound(domain, "r", &root);
     htn_domain_add_method(domain, root, "r.m", &method);
-    htn_method_add_callback(domain, method, &plans_again, nullptr);
+    int32_t again = -1;
+    htn_domain_add_constraint_callback(domain, "Again", HTN_LOGIC_LAMBDA, "", 0, &plans_again, nullptr, &again);
+    htn_method_add_constraint(domain, method, again);
     htn_state* state = htn_state_create(domain);
     htn_planner* planner = htn_planner_create(domain, 64);
     Reentry reentry{planner, state, root, HTN_OK};
@@ -490,35 +515,69 @@ HTN_TEST(Capi_StateText_ListsKeysInOrdinalOrder) {
     HTN_CHECK(std::strcmp(buffer, "WorldState(gold: 2.0, name: guard)") == 0);
 }
 
-HTN_TEST(Capi_MultiplyEffectInAPlan_WritesTheProduct) {
+namespace {
+
+htn_effect make_effect(int32_t key, int32_t op, const htn_value& operand) {
+    htn_effect e{};
+    e.key = key;
+    e.op = op;
+    e.operand = operand;
+    return e;
+}
+
+htn_effect with_default(htn_effect e, const htn_value& default_value) {
+    e.has_default = 1;
+    e.default_value = default_value;
+    return e;
+}
+
+// A domain with key "gold" and one primitive "earn" whose only effect set holds `effect`.
+struct EarnWorld {
     htn_domain* domain = htn_domain_create();
-    int32_t gold = -1, triple = -1;
-    htn_domain_intern_key(domain, "gold", &gold);
-    htn_domain_add_primitive(domain, "triple", &triple);
-    const htn_value three = int_value(3);
-    const htn_value two = int_value(2);
-    const int32_t added = htn_primitive_add_effect(domain, triple, gold, HTN_EFFECT_MULTIPLY, &three, &two);
-    htn_state* state = htn_state_create(domain);
-    htn_planner* planner = htn_planner_create(domain, 64);
-    const int32_t status = htn_plan(planner, state, &triple, 1, nullptr);
-    HTN_CHECK(added == HTN_OK && status == HTN_OK && htn_planner_planned_roots(planner) == 1);
+    int32_t gold = -1;
+    int32_t earn = -1;
+    int32_t added = HTN_OK;
+
+    explicit EarnWorld(htn_effect effect) {
+        htn_domain_intern_key(domain, "gold", &gold);
+        htn_domain_add_primitive(domain, "earn", &earn);
+        effect.key = gold;
+        int32_t set = -1;
+        added = htn_domain_add_effect_set(domain, "Earn", HTN_EFFECT_TYPE_PLAN_ONLY, &effect, 1, &set);
+        if (added == HTN_OK) {
+            htn_primitive_add_effect_set(domain, earn, set);
+        }
+    }
+
+    ~EarnWorld() { htn_domain_destroy(domain); }
+
+    std::string domain_message() const {
+        char buffer[256];
+        int32_t length = 0;
+        htn_domain_last_error_message(domain, buffer, 256, &length);
+        return std::string(buffer, static_cast<std::size_t>(length));
+    }
+};
+
+}  // namespace
+
+HTN_TEST(Capi_MultiplyEffectInAPlan_WritesTheProduct) {
+    EarnWorld w(with_default(make_effect(0, HTN_EFFECT_MULTIPLY, int_value(3)), int_value(2)));
+    htn_state* state = htn_state_create(w.domain);
+    htn_planner* planner = htn_planner_create(w.domain, 64);
+    const int32_t status = htn_plan(planner, state, &w.earn, 1, nullptr);
+    HTN_CHECK(w.added == HTN_OK && status == HTN_OK && htn_planner_planned_roots(planner) == 1);
     htn_planner_destroy(planner);
     htn_state_destroy(state);
-    htn_domain_destroy(domain);
 }
 
 HTN_TEST(Capi_PlannerOverflow_ReportsTheCoreMessage) {
-    htn_domain* domain = htn_domain_create();
-    int32_t gold = -1, earn = -1;
-    htn_domain_intern_key(domain, "gold", &gold);
-    htn_domain_add_primitive(domain, "earn", &earn);
-    const htn_value two = int_value(2);
-    htn_primitive_add_effect(domain, earn, gold, HTN_EFFECT_POWER, &two, nullptr);
-    htn_state* state = htn_state_create(domain);
+    EarnWorld w(make_effect(0, HTN_EFFECT_POWER, int_value(2)));
+    htn_state* state = htn_state_create(w.domain);
     const htn_value big = int_value(INT64_MAX);
-    htn_state_set(state, gold, &big);
-    htn_planner* planner = htn_planner_create(domain, 64);
-    const int32_t status = htn_plan(planner, state, &earn, 1, nullptr);
+    htn_state_set(state, w.gold, &big);
+    htn_planner* planner = htn_planner_create(w.domain, 64);
+    const int32_t status = htn_plan(planner, state, &w.earn, 1, nullptr);
     char buffer[128];
     int32_t length = 0;
     htn_planner_last_error_message(planner, buffer, 128, &length);
@@ -526,17 +585,352 @@ HTN_TEST(Capi_PlannerOverflow_ReportsTheCoreMessage) {
               && std::strcmp(buffer, "Operator '**' overflows a 64-bit integer: 9223372036854775807 ** 2.") == 0);
     htn_planner_destroy(planner);
     htn_state_destroy(state);
-    htn_domain_destroy(domain);
 }
 
 HTN_TEST(Capi_EffectOperatorOutsideTheEnum_IsArgument) {
+    EarnWorld w(make_effect(0, HTN_EFFECT_NOT + 1, int_value(1)));
+    htn_error error{};
+    htn_domain_last_error(w.domain, &error);
+    HTN_CHECK(w.added == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_OPERATOR && error.op == HTN_EFFECT_NOT + 1
+              && error.op_kind == HTN_OP_EFFECT && w.domain_message() == "Invalid effect operator");
+}
+
+HTN_TEST(Capi_DivideByZeroEffect_IsRejectedWithTheCoreMessage) {
+    EarnWorld w(make_effect(0, HTN_EFFECT_DIVIDE, int_value(0)));
+    htn_error error{};
+    htn_domain_last_error(w.domain, &error);
+    HTN_CHECK(w.added == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_VALUE
+              && w.domain_message() == "Operator '/' on key 'gold' would divide by zero."
+              && htn_domain_effect_set_count(w.domain) == 0);
+}
+
+HTN_TEST(Capi_EffectWithMalformedDefault_IsArgumentAboutTheDefault) {
+    htn_effect effect = with_default(make_effect(0, HTN_EFFECT_ADD, int_value(1)), int_value(0));
+    effect.default_value.kind = 7;
+    EarnWorld w(effect);
+    htn_error error{};
+    htn_domain_last_error(w.domain, &error);
+    HTN_CHECK(w.added == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_DEFAULT);
+}
+
+namespace {
+
+// A frozen domain: keys x (0), y (1), Name (2); literal "Bob" (0); constraints A {x = 1, y = 2},
+// B {x = 3}, Is Bob {Name = "Bob"}, and the callback constraint Gate (its answer in `answer`); effect
+// sets Shoot {x - 1 (default 10), y = true} and Gate Effect (a callback writing y = 5); one state.
+struct ReportWorld {
     htn_domain* domain = htn_domain_create();
-    int32_t gold = -1, earn = -1;
-    htn_domain_intern_key(domain, "gold", &gold);
-    htn_domain_add_primitive(domain, "earn", &earn);
-    const htn_value one = int_value(1);
-    HTN_CHECK(htn_primitive_add_effect(domain, earn, gold, HTN_EFFECT_NOT + 1, &one, nullptr) == HTN_ERR_ARGUMENT);
+    htn_state* state = nullptr;
+    int32_t x = -1, y = -1, name = -1, bob = -1;
+    int32_t a = -1, b = -1, is_bob = -1, gate = -1, shoot = -1, gate_effect = -1;
+    int32_t answer = 1;
+
+    static int32_t check(const htn_state*, void* user, void*) { return *static_cast<int32_t*>(user); }
+
+    static int32_t write(htn_state* target, void* user, void* context) {
+        const htn_value five = int_value(5);
+        htn_state_set(target, static_cast<ReportWorld*>(user)->y, &five);
+        if (context != nullptr) {
+            int64_t trial = 0;
+            htn_state_begin_trial(target, &trial);
+        }
+        return 0;
+    }
+
+    ReportWorld() {
+        htn_domain_intern_key(domain, "x", &x);
+        htn_domain_intern_key(domain, "y", &y);
+        htn_domain_intern_key(domain, "Name", &name);
+        htn_domain_intern_string(domain, "Bob", &bob);
+        const htn_condition a_conditions[] = {{x, HTN_COND_EQUAL, int_value(1)}, {y, HTN_COND_EQUAL, int_value(2)}};
+        htn_domain_add_constraint(domain, "A", a_conditions, 2, &a);
+        const htn_condition b_condition = {x, HTN_COND_EQUAL, int_value(3)};
+        htn_domain_add_constraint(domain, "B", &b_condition, 1, &b);
+        const htn_condition bob_condition = {name, HTN_COND_EQUAL, string_value(bob)};
+        htn_domain_add_constraint(domain, "Is Bob", &bob_condition, 1, &is_bob);
+        htn_domain_add_constraint_callback(domain, "Gate", HTN_LOGIC_LAMBDA, "/src/Domain.cs", 42, &check, &answer,
+                                           &gate);
+        const htn_effect effects[] = {with_default(make_effect(x, HTN_EFFECT_SUBTRACT, int_value(1)), int_value(10)),
+                                      make_effect(y, HTN_EFFECT_SET, bool_value(true))};
+        htn_domain_add_effect_set(domain, "Shoot", HTN_EFFECT_TYPE_PLAN_AND_EXECUTE, effects, 2, &shoot);
+        htn_domain_add_effect_set_callback(domain, "Gate Effect", HTN_EFFECT_TYPE_PLAN_ONLY, HTN_LOGIC_CLASS,
+                                           "Game.GateEffect", 0, &write, this, &gate_effect);
+        state = htn_state_create(domain);
+    }
+
+    ~ReportWorld() {
+        htn_state_destroy(state);
+        htn_domain_destroy(domain);
+    }
+
+    void set(int32_t key, int64_t value) {
+        const htn_value v = int_value(value);
+        htn_state_set(state, key, &v);
+    }
+
+    std::string state_message() const {
+        char buffer[256];
+        int32_t length = 0;
+        htn_state_last_error_message(state, buffer, 256, &length);
+        return std::string(buffer, static_cast<std::size_t>(length));
+    }
+
+    std::string entry_text(const htn_unsatisfied& entry) const {
+        char buffer[128];
+        int32_t length = 0;
+        htn_unsatisfied_text_utf8(domain, state, &entry, buffer, 128, &length);
+        return std::string(buffer, static_cast<std::size_t>(length));
+    }
+};
+
+}  // namespace
+
+HTN_TEST(Capi_FindUnsatisfiedKeys_RuleTwelve_ReturnsXThenY) {
+    ReportWorld w;
+    w.set(w.x, 5);
+    w.set(w.y, 0);
+    const int32_t ids[] = {w.a, w.b};
+    int32_t keys[4];
+    int32_t count = 0;
+    const int32_t status = htn_constraints_find_unsatisfied_keys(w.domain, w.state, ids, 2, nullptr, keys, 4, &count);
+    HTN_CHECK(status == HTN_OK && count == 2 && keys[0] == w.x && keys[1] == w.y);
+}
+
+HTN_TEST(Capi_FindUnsatisfied_ReportsEntriesWithTheirText) {
+    ReportWorld w;
+    w.set(w.y, 2);
+    const int32_t ids[] = {w.a, w.b};
+    htn_unsatisfied entries[4];
+    int32_t count = 0;
+    const int32_t status = htn_constraints_find_unsatisfied(w.domain, w.state, ids, 2, nullptr, entries, 4, &count);
+    HTN_CHECK(status == HTN_OK && count == 2 && entries[0].constraint == w.a && entries[0].key == w.x
+              && entries[0].has_actual == 0 && w.entry_text(entries[0]) == "A: x = 1 (missing)"
+              && w.entry_text(entries[1]) == "B: x = 3 (missing)");
+}
+
+HTN_TEST(Capi_FindUnsatisfied_SmallBuffer_ReturnsCapacityAndTheCount) {
+    ReportWorld w;
+    const int32_t ids[] = {w.a, w.b};
+    htn_unsatisfied entries[1];
+    int32_t count = 0;
+    const int32_t status = htn_constraints_find_unsatisfied(w.domain, w.state, ids, 2, nullptr, entries, 1, &count);
+    HTN_CHECK(status == HTN_ERR_CAPACITY && count == 3);
+}
+
+HTN_TEST(Capi_FindUnsatisfied_FailingCallback_IsOneOpaqueEntry) {
+    ReportWorld w;
+    w.answer = 0;
+    htn_unsatisfied entry{};
+    int32_t count = 0;
+    htn_constraints_find_unsatisfied(w.domain, w.state, &w.gate, 1, nullptr, &entry, 1, &count);
+    HTN_CHECK(count == 1 && entry.condition == -1 && entry.key == -1
+              && w.entry_text(entry) == "Gate: free logic not satisfied (lambda at Domain.cs:42)");
+}
+
+HTN_TEST(Capi_UnsatisfiedText_RuntimeStringActual_IsQuoted) {
+    ReportWorld w;
+    htn_state_set_string(w.state, w.name, "Al");
+    htn_unsatisfied entry{};
+    int32_t count = 0;
+    htn_constraints_find_unsatisfied(w.domain, w.state, &w.is_bob, 1, nullptr, &entry, 1, &count);
+    HTN_CHECK(w.entry_text(entry) == "Is Bob: Name = \"Bob\" (actual \"Al\")");
+}
+
+HTN_TEST(Capi_ConstraintsSatisfied_GreaterOnBool_HasThePrefixedMessage) {
+    htn_domain* domain = htn_domain_create();
+    int32_t flag = -1, positive = -1;
+    htn_domain_intern_key(domain, "Flag", &flag);
+    const htn_condition condition = {flag, HTN_COND_GREATER, int_value(0)};
+    htn_domain_add_constraint(domain, "Positive", &condition, 1, &positive);
+    htn_state* state = htn_state_create(domain);
+    const htn_value yes = bool_value(true);
+    htn_state_set(state, flag, &yes);
+    int32_t result = -1;
+    const int32_t status = htn_constraints_satisfied(domain, state, &positive, 1, nullptr, &result);
+    htn_error error{};
+    htn_state_last_error(state, &error);
+    char buffer[128];
+    int32_t length = 0;
+    htn_state_last_error_message(state, buffer, 128, &length);
+    HTN_CHECK(status == HTN_ERR_TYPE && error.group == positive && error.group_kind == HTN_GROUP_CONSTRAINT
+              && std::strcmp(buffer, "Condition 'Flag > 0': Operator '>' requires numeric values. Got Bool and Int.")
+                     == 0);
+    htn_state_destroy(state);
     htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_ConstraintsSatisfied_CallbackAnswer_IsTheResult) {
+    ReportWorld w;
+    w.answer = 0;
+    int32_t result = -1;
+    const int32_t status = htn_constraints_satisfied(w.domain, w.state, &w.gate, 1, nullptr, &result);
+    HTN_CHECK(status == HTN_OK && result == 0);
+}
+
+HTN_TEST(Capi_ConstraintsSatisfied_NegativeCallback_IsCallbackNamingTheConstraint) {
+    ReportWorld w;
+    w.answer = -9;
+    int32_t result = -1;
+    const int32_t status = htn_constraints_satisfied(w.domain, w.state, &w.gate, 1, nullptr, &result);
+    htn_error error{};
+    htn_state_last_error(w.state, &error);
+    HTN_CHECK(status == HTN_ERR_CALLBACK && error.a == -9 && error.group == w.gate);
+}
+
+HTN_TEST(Capi_EffectSetApply_DefaultForMissingKey_StartsFromIt) {
+    ReportWorld w;
+    const int32_t status = htn_effect_set_apply(w.domain, w.state, w.shoot, nullptr);
+    char buffer[64];
+    int32_t length = 0;
+    htn_state_text_utf8(w.state, buffer, 64, &length);
+    HTN_CHECK(status == HTN_OK && std::strcmp(buffer, "WorldState(x: 9, y: true)") == 0);
+}
+
+HTN_TEST(Capi_EffectSetApply_CallbackWrites_TrialUndoesThem) {
+    ReportWorld w;
+    int64_t trial = 0;
+    htn_state_begin_trial(w.state, &trial);
+    const int32_t status = htn_effect_set_apply(w.domain, w.state, w.gate_effect, nullptr);
+    htn_value seen{};
+    const int32_t found = htn_state_get(w.state, w.y, &seen);
+    htn_state_close_trial(w.state, trial);
+    HTN_CHECK(status == HTN_OK && found == 1 && seen.u.i == 5 && htn_state_count(w.state) == 0);
+}
+
+HTN_TEST(Capi_EffectSetApply_CallbackOpeningATrial_IsInvalidOperationWithTheCoreMessage) {
+    ReportWorld w;
+    int marker = 0;
+    const int32_t status = htn_effect_set_apply(w.domain, w.state, w.gate_effect, &marker);
+    HTN_CHECK(status == HTN_ERR_INVALID_OPERATION
+              && w.state_message()
+                     == "Free-logic effect set 'Gate Effect' (class Game.GateEffect) changed the trial depth from 0 to "
+                        "1; effects must not open or close trials.");
+}
+
+HTN_TEST(Capi_EffectSetApply_StateOfAnotherDomain_IsArgument) {
+    ReportWorld w;
+    ReportWorld other;
+    HTN_CHECK(htn_effect_set_apply(w.domain, other.state, w.shoot, nullptr) == HTN_ERR_ARGUMENT);
+}
+
+HTN_TEST(Capi_GetConstraint_UnknownName_IsNotFoundWithTheCoreMessage) {
+    ReportWorld w;
+    int32_t id = -1;
+    char message[64];
+    int32_t length = 0;
+    const int32_t status = htn_domain_get_constraint(w.domain, "Ready", &id, message, 64, &length);
+    HTN_CHECK(status == HTN_ERR_NOT_FOUND && std::strcmp(message, "No constraint named 'Ready'") == 0);
+}
+
+HTN_TEST(Capi_GetEffectSet_UnknownName_IsNotFoundWithTheCoreMessage) {
+    ReportWorld w;
+    int32_t id = -1;
+    char message[64];
+    int32_t length = 0;
+    const int32_t status = htn_domain_get_effect_set(w.domain, "Heal", &id, message, 64, &length);
+    HTN_CHECK(status == HTN_ERR_NOT_FOUND && std::strcmp(message, "No effect set named 'Heal'") == 0);
+}
+
+HTN_TEST(Capi_FindConstraint_NameDifferingInCase_ReturnsZero) {
+    ReportWorld w;
+    int32_t id = -1;
+    HTN_CHECK(htn_domain_find_constraint(w.domain, "b", &id) == 0 && htn_domain_find_constraint(w.domain, "B", &id) == 1
+              && id == w.b);
+}
+
+HTN_TEST(Capi_AddConstraint_DuplicateName_IsArgumentAboutTheLibrary) {
+    htn_domain* domain = htn_domain_create();
+    int32_t first = -1, second = -1;
+    htn_domain_add_constraint(domain, "Ready", nullptr, 0, &first);
+    const int32_t status = htn_domain_add_constraint(domain, " Ready ", nullptr, 0, &second);
+    htn_error error{};
+    htn_domain_last_error(domain, &error);
+    char buffer[64];
+    int32_t length = 0;
+    htn_domain_last_error_message(domain, buffer, 64, &length);
+    HTN_CHECK(status == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_LIBRARY
+              && std::strcmp(buffer, "Duplicate constraint name 'Ready'") == 0);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_AddConstraint_BuilderErrorBeforeBlankName_ReportsTheCondition) {
+    htn_domain* domain = htn_domain_create();
+    int32_t a = -1, id = -1;
+    htn_domain_intern_key(domain, "a", &a);
+    const htn_condition conditions[] = {{a, HTN_COND_GREATER, bool_value(true)}, {a, 77, int_value(1)}};
+    const int32_t status = htn_domain_add_constraint(domain, " ", conditions, 2, &id);
+    char buffer[128];
+    int32_t length = 0;
+    htn_domain_last_error_message(domain, buffer, 128, &length);
+    HTN_CHECK(status == HTN_ERR_TYPE
+              && std::strcmp(buffer, "Operator '>' requires a numeric expected value for key 'a'. Got Bool.") == 0);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_AddConstraintCallback_NegativeLine_IsArgumentWithTheLine) {
+    htn_domain* domain = htn_domain_create();
+    int32_t id = -1;
+    const int32_t status = htn_domain_add_constraint_callback(domain, "Gate", HTN_LOGIC_LAMBDA, "Domain.cs", -3,
+                                                              &always_false, nullptr, &id);
+    htn_error error{};
+    htn_domain_last_error(domain, &error);
+    HTN_CHECK(status == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_SOURCE_LINE && error.a == -3);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_AddEffectSet_UndefinedType_IsArgumentWithTheType) {
+    htn_domain* domain = htn_domain_create();
+    int32_t id = -1;
+    const int32_t status = htn_domain_add_effect_set(domain, "Shoot", 5, nullptr, 0, &id);
+    htn_error error{};
+    htn_domain_last_error(domain, &error);
+    HTN_CHECK(status == HTN_ERR_ARGUMENT && error.argument == HTN_ARG_TYPE && error.a == 5);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_ConstraintInfo_DescribesDataAndFreeLogic) {
+    ReportWorld w;
+    htn_group_info data{};
+    htn_group_info opaque{};
+    htn_constraint_info(w.domain, w.a, &data);
+    htn_constraint_info(w.domain, w.gate, &opaque);
+    HTN_CHECK(data.count == 2 && data.opaque == 0 && data.origin_kind == -1 && opaque.count == 0 && opaque.opaque == 1
+              && opaque.origin_kind == HTN_LOGIC_LAMBDA && opaque.source_line == 42);
+}
+
+HTN_TEST(Capi_EffectSetEffect_ReadsBackTheDefault) {
+    ReportWorld w;
+    htn_effect effect{};
+    htn_effect_set_effect(w.domain, w.shoot, 0, &effect);
+    char buffer[64];
+    int32_t length = 0;
+    htn_effect_set_effect_text_utf8(w.domain, w.shoot, 0, buffer, 64, &length);
+    HTN_CHECK(effect.op == HTN_EFFECT_SUBTRACT && effect.has_default == 1 && effect.default_value.u.i == 10
+              && std::strcmp(buffer, "x - 1 (default 10)") == 0);
+}
+
+HTN_TEST(Capi_ConstraintTexts_NameOriginAndCondition) {
+    ReportWorld w;
+    char name[16];
+    char origin[64];
+    char condition[32];
+    int32_t length = 0;
+    htn_constraint_name_utf8(w.domain, w.gate, name, 16, &length);
+    htn_constraint_origin_utf8(w.domain, w.gate, origin, 64, &length);
+    htn_constraint_condition_text_utf8(w.domain, w.is_bob, 0, condition, 32, &length);
+    HTN_CHECK(std::strcmp(name, "Gate") == 0 && std::strcmp(origin, "lambda at Domain.cs:42") == 0
+              && std::strcmp(condition, "Name = \"Bob\"") == 0);
+}
+
+HTN_TEST(Capi_EffectSetInfo_ClassCallback_HasItsTypeAndOrigin) {
+    ReportWorld w;
+    htn_group_info info{};
+    htn_effect_set_info(w.domain, w.gate_effect, &info);
+    char origin[64];
+    int32_t length = 0;
+    htn_effect_set_origin_utf8(w.domain, w.gate_effect, origin, 64, &length);
+    HTN_CHECK(info.opaque == 1 && info.type == HTN_EFFECT_TYPE_PLAN_ONLY && info.origin_kind == HTN_LOGIC_CLASS
+              && std::strcmp(origin, "class Game.GateEffect") == 0);
 }
 
 HTN_TEST(Capi_InternStringAfterFreezing_IsFrozen) {

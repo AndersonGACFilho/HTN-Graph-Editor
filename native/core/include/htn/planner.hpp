@@ -41,7 +41,7 @@ public:
      * Plans `roots` in order from a copy of `state` (a state of the planner's domain, else
      * Argument), which is never written. Returns Ok when
      * every root planned, NoPlan when a root failed (the result holds the prefix), or an error
-     * (details in last_error()). `context` is passed to every free-logic check.
+     * (details in last_error()). `context` is passed to every free-logic constraint and effect set.
      */
     Status plan(const WorldState& state, std::span<const TaskId> roots, void* context = nullptr);
 

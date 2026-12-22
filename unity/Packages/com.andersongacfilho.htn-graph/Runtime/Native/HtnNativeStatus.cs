@@ -48,7 +48,13 @@ namespace HtnGraph.Native
         /// <summary>Divide, modulo or floor-divide by zero, or zero raised to a negative power.</summary>
         DivideByZero = -13,
 
-        /// <summary>Trial misuse: committing a closed trial, or closing one while a later trial is open.</summary>
+        /// <summary>
+        /// Trial misuse (committing a closed trial, closing one while a later trial is open), or free
+        /// logic that wrote a state it must only read or opened or closed a trial.
+        /// </summary>
         InvalidOperation = -14,
+
+        /// <summary>No constraint or effect set has the name looked up.</summary>
+        NotFound = -15,
     }
 }

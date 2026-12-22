@@ -119,7 +119,10 @@ HTN_TEST(Plan_StateWithOverflowStrings_DoesNotAllocateAfterWarmUp) {
     domain.intern_key("role", role);
     domain.intern_string("guard", guard);
     domain.add_primitive("patrol", patrol);
-    domain.add_primitive_condition(patrol, htn::Condition{role, htn::ConditionOp::Equal, Value::from_string(guard)});
+    htn::ConstraintId is_guard = -1;
+    domain.add_constraint("Is guard", htn::ConditionListBuilder(domain.symbols()).is(role, Value::from_string(guard)),
+                          is_guard);
+    domain.add_primitive_constraint(patrol, is_guard);
     domain.freeze();
     WorldState state(domain.symbols());
     StringId sensed = -1;

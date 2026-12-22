@@ -64,20 +64,18 @@ namespace HtnGraph.Tests.Native
 
         /// <summary>Every effect operator of the C# core is accepted.</summary>
         [Test]
-        public void AddPrimitiveEffect_EveryOperator_IsAccepted()
+        public void AddEffectSet_EveryOperator_IsAccepted()
         {
             using var domain = new NativeDomain();
-            var key = domain.InternKey("gold");
-            var task = domain.AddPrimitive("change_gold");
 
             Assert.That(
-                () =>
+                () => domain.AddEffectSet("Change gold", EffectType.PlanOnly, e =>
                 {
                     foreach (EffectOperator op in Enum.GetValues(typeof(EffectOperator)))
                     {
-                        domain.AddPrimitiveEffect(task, key, op, WorldValue.FromInt(2));
+                        e.AddEffect("gold", op, WorldValue.FromInt(2));
                     }
-                },
+                }),
                 Throws.Nothing);
         }
 

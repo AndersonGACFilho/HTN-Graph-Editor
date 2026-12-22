@@ -86,5 +86,34 @@ namespace HtnGraph.Native
 
             return status == (int)HtnNativeStatus.Ok ? Encoding.UTF8.GetString(buffer, 0, length) : string.Empty;
         }
+
+        /// <summary>
+        /// Runs a lookup that copies a message only when it fails with
+        /// <see cref="HtnNativeStatus.NotFound"/>: null on success, otherwise the message.
+        /// </summary>
+        /// <param name="lookup">The native lookup.</param>
+        /// <returns>Null when found; the not-found message otherwise.</returns>
+        public static string ReadMessage(TextCopy lookup)
+        {
+            var buffer = new byte[InitialTextCapacity];
+            var status = lookup(buffer, buffer.Length, out var length);
+            if (status == (int)HtnNativeStatus.Ok)
+            {
+                return null;
+            }
+
+            if (status != (int)HtnNativeStatus.NotFound)
+            {
+                throw new ArgumentException("Native HTN call failed with status " + (HtnNativeStatus)status + ".");
+            }
+
+            if (length >= buffer.Length)
+            {
+                buffer = new byte[length + 1];
+                lookup(buffer, buffer.Length, out length);
+            }
+
+            return Encoding.UTF8.GetString(buffer, 0, length);
+        }
     }
 }

@@ -141,52 +141,128 @@ const std::string& Domain::task_id(TaskId task) const {
                                              : compounds_[static_cast<std::size_t>(entry.index)].id;
 }
 
-Status Domain::add_primitive_condition(TaskId primitive, const Condition& condition) {
+Status Domain::reject(Status code, ArgumentKind argument) {
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (!is_kind(primitive, TaskKind::Primitive) || !is_key(condition.key)
-        || !is_condition_op(static_cast<int32_t>(condition.op)) || !is_valid_value(condition.expected)) {
+    fail(code);
+    error_.argument = argument;
+    return code;
+}
+
+Status Domain::fail_with(const ErrorInfo& error) {
+    error_ = error;
+    return error_.code;
+}
+
+Status Domain::add_constraint(std::string_view name, const ConditionListBuilder& builder, ConstraintId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    if (&builder.symbols() != &symbols_) {
+        return fail(Status::Argument);
+    }
+    Constraint constraint;
+    ErrorInfo error;
+    if (Constraint::make(name, builder, constraint, error) != Status::Ok) {
+        return fail_with(error);
+    }
+    return add_constraint(std::move(constraint), out);
+}
+
+Status Domain::add_opaque_constraint(std::string_view name, std::shared_ptr<const ConstraintLogic> logic,
+                                     FreeLogicKind kind, std::string_view origin, int32_t source_line,
+                                     ConstraintId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    Constraint constraint;
+    ErrorInfo error;
+    if (Constraint::make_opaque(name, std::move(logic), kind, origin, source_line, constraint, error) != Status::Ok) {
+        return fail_with(error);
+    }
+    return add_constraint(std::move(constraint), out);
+}
+
+Status Domain::add_constraint(Constraint constraint, ConstraintId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    ErrorInfo error;
+    if (constraints_.add(std::move(constraint), out, error) != Status::Ok) {
+        return fail_with(error);
+    }
+    return Status::Ok;
+}
+
+Status Domain::add_effect_set(std::string_view name, int32_t type, const EffectListBuilder& builder, EffectSetId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    EffectSet effect_set;
+    ErrorInfo error;
+    if (EffectSet::make(name, type, builder, effect_set, error) != Status::Ok) {
+        return fail_with(error);
+    }
+    return add_effect_set(std::move(effect_set), out);
+}
+
+Status Domain::add_opaque_effect_set(std::string_view name, int32_t type, std::shared_ptr<const EffectLogic> logic,
+                                     FreeLogicKind kind, std::string_view origin, int32_t source_line,
+                                     EffectSetId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    EffectSet effect_set;
+    ErrorInfo error;
+    if (EffectSet::make_opaque(name, type, std::move(logic), kind, origin, source_line, effect_set, error)
+        != Status::Ok) {
+        return fail_with(error);
+    }
+    return add_effect_set(std::move(effect_set), out);
+}
+
+Status Domain::add_effect_set(EffectSet effect_set, EffectSetId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    ErrorInfo error;
+    if (effect_sets_.add(std::move(effect_set), out, error) != Status::Ok) {
+        return fail_with(error);
+    }
+    return Status::Ok;
+}
+
+Status Domain::add_primitive_constraint(TaskId primitive, ConstraintId constraint) {
+    if (frozen_) {
+        return fail(Status::Frozen);
+    }
+    if (!is_kind(primitive, TaskKind::Primitive) || !constraints_.contains(constraint)) {
         return fail(Status::Argument, primitive, ElementKind::Task);
     }
-    primitive_mut(primitive).conditions.push_back(condition);
+    primitive_mut(primitive).preconditions.push_back(constraint);
     return Status::Ok;
 }
 
-Status Domain::add_primitive_effect(TaskId primitive, const Effect& effect) {
+Status Domain::add_primitive_effect_set(TaskId primitive, EffectSetId effect_set) {
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (!is_kind(primitive, TaskKind::Primitive) || !is_key(effect.key)
-        || !is_effect_op(static_cast<int32_t>(effect.op)) || !is_valid_value(effect.operand)
-        || (effect.has_default && !is_valid_value(effect.default_value))) {
+    if (!is_kind(primitive, TaskKind::Primitive) || !effect_sets_.contains(effect_set)) {
         return fail(Status::Argument, primitive, ElementKind::Task);
     }
-    primitive_mut(primitive).effects.push_back(effect);
+    primitive_mut(primitive).effect_sets.push_back(effect_set);
     return Status::Ok;
 }
 
-Status Domain::add_method_condition(MethodId method, const Condition& condition) {
+Status Domain::add_method_constraint(MethodId method, ConstraintId constraint) {
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (!is_method(method) || !is_key(condition.key) || !is_condition_op(static_cast<int32_t>(condition.op))
-        || !is_valid_value(condition.expected)) {
+    if (!is_method(method) || !constraints_.contains(constraint)) {
         return fail(Status::Argument, method, ElementKind::Method);
     }
-    methods_[static_cast<std::size_t>(method)].preconditions.push_back(Precondition{condition, nullptr});
-    return Status::Ok;
-}
-
-Status Domain::add_method_free_logic(MethodId method, std::unique_ptr<FreeLogic> free_logic) {
-    if (frozen_) {
-        return fail(Status::Frozen);
-    }
-    if (!is_method(method) || !free_logic) {
-        return fail(Status::Argument, method, ElementKind::Method);
-    }
-    methods_[static_cast<std::size_t>(method)].preconditions.push_back(Precondition{Condition{}, free_logic.get()});
-    free_logic_.push_back(std::move(free_logic));
+    methods_[static_cast<std::size_t>(method)].preconditions.push_back(constraint);
     return Status::Ok;
 }
 

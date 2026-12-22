@@ -26,6 +26,7 @@ enum class Status : int32_t {
     Reentrant = -12,
     DivideByZero = -13,
     InvalidOperation = -14,
+    NotFound = -15,
 };
 
 /** What ErrorInfo::element refers to. Values equal the C ABI's HTN_ELEMENT_* codes. */
@@ -42,6 +43,39 @@ enum class OperatorKind : int32_t {
     Effect = 2,
 };
 
+/** What ErrorInfo::group refers to. Values equal the C ABI's HTN_GROUP_* codes. */
+enum class GroupKind : int32_t {
+    None = 0,
+    Constraint = 1,
+    EffectSet = 2,
+};
+
+/**
+ * Which argument an Argument failure is about, so adapters can name the parameter as the C# core
+ * does. Values equal the C ABI's HTN_ARG_* codes.
+ */
+enum class ArgumentKind : int32_t {
+    None = 0,
+    /** A constraint or effect set name (C# `name`). */
+    Name = 1,
+    /** A condition or effect operator outside the enum (C# `op`; the value is in ErrorInfo::op). */
+    Operator = 2,
+    /** An effect operand (C# `value`). */
+    Value = 3,
+    /** An effect default (C# `defaultValue`). */
+    Default = 4,
+    /** An effect set type outside the enum (C# `type`; the value is in ErrorInfo::a). */
+    Type = 5,
+    /** A negative source line (C# `sourceLine`; the value is in ErrorInfo::a). */
+    SourceLine = 6,
+    /** The name of a free-logic class (C# `logic`). */
+    Logic = 7,
+    /** A name already in a library (C# `constraints` or `effectSets`). */
+    Library = 8,
+    /** A key id that the symbols do not know. */
+    Key = 9,
+};
+
 /** Details of the last failure; fields that do not apply are -1 or 0. */
 struct ErrorInfo {
     Status code = Status::Ok;
@@ -53,15 +87,24 @@ struct ErrorInfo {
     /** Condition or effect operator involved, or -1. */
     int32_t op = -1;
     OperatorKind op_kind = OperatorKind::None;
+    /** Constraint or effect set involved, or -1. */
+    int32_t group = -1;
+    GroupKind group_kind = GroupKind::None;
+    /** Argument an Argument failure is about. */
+    ArgumentKind argument = ArgumentKind::None;
     /** Kinds of the left and right operands of a type error, or -1. */
     int32_t left_kind = -1;
     int32_t right_kind = -1;
-    /** Overflow operands, or the code a callback returned in `a`. */
+    /**
+     * Overflow operands; the code a callback returned, an effect set type or a source line in `a`;
+     * the trial depths before and after a free-logic effect set in `a` and `b`.
+     */
     int64_t a = 0;
     int64_t b = 0;
     /**
      * Text of the failure, exactly as the C# core words it (world values, world state, missing
-     * keys); empty for failures whose text the adapter builds (IDs, frozen domain, callbacks).
+     * keys, conditions, effects, constraints, effect sets, libraries, free logic); empty for
+     * failures whose text the adapter builds (IDs, frozen domain, callback codes).
      */
     std::string message;
 };

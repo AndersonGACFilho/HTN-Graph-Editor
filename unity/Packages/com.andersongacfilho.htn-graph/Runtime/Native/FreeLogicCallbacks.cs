@@ -5,8 +5,10 @@ namespace HtnGraph.Native
     using AOT;
 
     /// <summary>
-    /// The one static entry point native code calls for managed free logic. Static, with
-    /// <c>[MonoPInvokeCallback]</c>, so it works on Mono and IL2CPP alike; no exception escapes it.
+    /// The static entry points native code calls for managed free logic (constraints and effect
+    /// sets). Static, with <c>[MonoPInvokeCallback]</c>, so they work on Mono and IL2CPP alike; no
+    /// exception escapes them: a caught exception goes to the sink the call context names and is
+    /// rethrown after the native call returns.
     /// </summary>
     internal static class FreeLogicCallbacks
     {
@@ -15,8 +17,13 @@ namespace HtnGraph.Native
 
         private static readonly HtnNative.CheckFunction Callback = Check;
 
+        private static readonly HtnNative.ApplyFunction ApplyCallback = Apply;
+
         /// <summary>Native function pointer of <see cref="Check"/>, valid for the process lifetime.</summary>
         public static readonly IntPtr Pointer = Marshal.GetFunctionPointerForDelegate(Callback);
+
+        /// <summary>Native function pointer of <see cref="Apply"/>, valid for the process lifetime.</summary>
+        public static readonly IntPtr ApplyPointer = Marshal.GetFunctionPointerForDelegate(ApplyCallback);
 
         [MonoPInvokeCallback(typeof(HtnNative.CheckFunction))]
         private static int Check(IntPtr state, IntPtr user, IntPtr context)
@@ -25,6 +32,21 @@ namespace HtnGraph.Native
             {
                 var registration = (FreeLogicRegistration)GCHandle.FromIntPtr(user).Target;
                 return registration.Check(new NativeStateView(state)) ? 1 : 0;
+            }
+            catch (Exception exception)
+            {
+                Report(context, exception);
+                return Failed;
+            }
+        }
+
+        [MonoPInvokeCallback(typeof(HtnNative.ApplyFunction))]
+        private static int Apply(IntPtr state, IntPtr user, IntPtr context)
+        {
+            try
+            {
+                ((EffectLogicRegistration)GCHandle.FromIntPtr(user).Target).Apply(state);
+                return 0;
             }
             catch (Exception exception)
             {
@@ -44,8 +66,8 @@ namespace HtnGraph.Native
             }
             catch (InvalidOperationException)
             {
-                // A context that is not a live GCHandle cannot receive the exception; the planner
-                // still reports HTN_ERR_CALLBACK.
+                // A context that is not a live GCHandle cannot receive the exception; the native
+                // call still reports HTN_ERR_CALLBACK.
             }
         }
     }

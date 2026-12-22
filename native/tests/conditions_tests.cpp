@@ -1,8 +1,10 @@
-// Data conditions and effects over a world state.
+// Data conditions and effects over a world state, on raw structs (#60); the ports of the #9 and #10
+// test classes are condition_tests.cpp, effect_tests.cpp and the files beside them.
 #include <cstdint>
 #include <limits>
 
 #include "htn/conditions.hpp"
+#include "htn/effects.hpp"
 #include "htn/value.hpp"
 #include "htn/world_state.hpp"
 #include "test_framework.hpp"
@@ -111,5 +113,6 @@ HTN_TEST(Condition_OrderingOnBool_HasTheKeyAndMessage) {
     bool satisfied = false;
     const htn::Condition condition{0, htn::ConditionOp::Greater, Value::from_int(0)};
     htn::evaluate(condition, state, satisfied, error);
-    HTN_CHECK(error.key == 0 && error.message == "Operator '>' requires numeric values. Got Bool and Int.");
+    HTN_CHECK(error.key == 0
+              && error.message == "Condition 'gold > 0': Operator '>' requires numeric values. Got Bool and Int.");
 }

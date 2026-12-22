@@ -161,3 +161,49 @@ Free logic covers what data cannot express ("has A or has B"). It is plugin-only
   throws `ArgumentException`; an unknown library name throws `KeyNotFoundException`; null
   arguments throw `ArgumentNullException`; an undefined operator throws
   `ArgumentOutOfRangeException`.
+
+### Native
+
+The native core (`native/core`, namespace `htn`, [native](native.md)) implements rules 1 to 23 and
+26 with the same results, reports and messages as the C# core (#61);
+`HtnGraph.Tests.Native.ConditionEffectParityTests` evaluates the worked examples (rules 1 to 3, 6,
+7, 12 and 21, the builder, the libraries and the errors) in both cores through the Unity adapter.
+Not yet native: the domain's merge of equal definitions under one name (rule 23's
+`Two different constraints named '<name>'`, #11) and the builder overloads and `Include` of rule 24
+(#12) arrive with the native domain builder; until then a native domain's constraint library is a
+plain library (rule 14). Rule 25 concerns the editor, HDDL and learning layers.
+
+- **Types.** `htn::Condition` (an interned key id, `htn::ConditionOp`, an `htn::Value` whose String
+  is a literal id of the domain), made by `htn::make_condition`; `htn::ConditionListBuilder`;
+  `htn::Constraint` (`make` for data, `make(name, builder)` for `Named`, `make_opaque` for free
+  logic); `htn::ConstraintLibrary`; `htn::Unsatisfied` (constraint id, condition index or `-1` for
+  free logic, the actual value when present); `htn::are_satisfied`, `htn::find_unsatisfied`,
+  `htn::find_unsatisfied_keys` over a library and a list of constraint ids; `htn::FreeLogicOrigin`
+  (`free_logic.hpp`). A domain owns one constraint library; methods and primitives reference its
+  constraints by id.
+- **Builder.** Without exceptions, `htn::ConditionListBuilder` creates each condition at once (rule
+  9), keeps the first failure and ignores every later call; `Constraint::make(name, builder)`
+  reports that failure before checking the name, as `Named` propagates the faulty call's exception
+  before building the constraint.
+- **Errors.** Nothing throws: a failure is an `htn::Status` plus an `ErrorInfo` with the exact
+  message of Errors above (the world value message prefixed with `Condition '<condition>': `). An
+  undefined operator is `Argument` (`Invalid condition operator`, `ArgumentKind::Operator`), a blank
+  name `Argument` (`ArgumentKind::Name`), a repeated library name `Argument`
+  (`ArgumentKind::Library`), an unknown name `NotFound`. `ErrorInfo::argument` names the C#
+  parameter (`name`, `op`, `logic`, `sourceLine`, `constraints`), so adapters raise the same
+  exception with the same message; `ErrorInfo::group` names the constraint a failure came from. A
+  key or String literal the domain does not know is `Argument` (C# keys are strings and cannot be
+  unknown). Null arguments have no native counterpart.
+- **Names.** Trimmed as C#'s `string.Trim` does (`char.IsWhiteSpace`, on UTF-8 text) and compared
+  byte for byte, the ordinal comparison of the C# core.
+- **Free logic.** An opaque constraint holds an `htn::ConstraintLogic` (through the C ABI, an
+  `htn_check_fn` and its user pointer) that returns 1, 0, or a negative code that aborts the call
+  (`Callback`, the code in `ErrorInfo::a`; the C# adapter rethrows the exception its callback
+  caught). Rule 19 is checked in the core: the state's version is read before and after the call.
+  The origin is the source file and line of a lambda or the full type name of a class, given by the
+  adapter; its text uses the file name as `Path.GetFileName` finds it on the platform (`/`, and
+  also `\` and `:` on Windows). Equality (rule 23) compares names, origins and logic
+  (`ConstraintLogic::equals`; for C ABI callbacks, the same function and user pointer).
+- **Allocation.** Evaluating a satisfied constraint or list, with data or non-allocating free logic,
+  allocates nothing after warm-up (rules 10 and 15), checked by counting `operator new` in the
+  native tests. Reports allocate their entries; error paths allocate their message.
