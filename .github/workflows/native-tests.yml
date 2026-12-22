@@ -1,0 +1,66 @@
+name: Native tests
+
+on:
+  pull_request:
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'native/**'
+      - '.github/workflows/native-tests.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: native-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  linux:
+    name: Linux ${{ matrix.name }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - name: gcc Release
+            cc: gcc
+            cxx: g++
+            build_type: Release
+            flags: ''
+          - name: clang Release
+            cc: clang
+            cxx: clang++
+            build_type: Release
+            flags: ''
+          - name: clang Debug ASan UBSan
+            cc: clang
+            cxx: clang++
+            build_type: Debug
+            flags: '-fsanitize=address,undefined -fno-sanitize-recover=all'
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Configure
+        run: >
+          cmake -S native -B build
+          -DCMAKE_BUILD_TYPE=${{ matrix.build_type }}
+          -DCMAKE_C_COMPILER=${{ matrix.cc }}
+          -DCMAKE_CXX_COMPILER=${{ matrix.cxx }}
+          -DCMAKE_C_FLAGS="${{ matrix.flags }}"
+          -DCMAKE_CXX_FLAGS="${{ matrix.flags }}"
+          -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.flags }}"
+          -DCMAKE_SHARED_LINKER_FLAGS="${{ matrix.flags }}"
+          -DHTN_WARNINGS_AS_ERRORS=ON
+
+      - name: Build
+        run: cmake --build build -j
+
+      - name: Test
+        run: ctest --test-dir build --output-on-failure
