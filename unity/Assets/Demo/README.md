@@ -1,0 +1,40 @@
+# HTN Graph demo
+
+A small 3D level where robot NPCs are driven by the HTN planner through `HtnAgentBehaviour`.
+
+## Open and play
+
+1. Open `unity/` in Unity Hub (Unity 6000.6.2f1).
+2. Open a scene from `Assets/Demo/Scenes/` and press Play.
+
+| Scene | What it shows |
+|---|---|
+| `DemoPatrol` | Six robots looping over their patrol waypoints with the minimal patrol domain |
+| `DemoLevel` | The full level: coins, falling platforms, jumps, the enemy, the recharge station; the robot scenarios arrive with #29 |
+
+## Controls
+
+| Action | Keyboard | Gamepad |
+|---|---|---|
+| Move | WASD | Left stick |
+| Jump | Space | South button |
+| Follow the next robot | Tab | |
+| Follow the player again | Esc | |
+
+## Packages
+
+- `com.unity.cloud.gltfast` 6.14.1 imports the `.glb` models (animations as Mecanim clips).
+- `com.unity.ai.navigation` 2.0.14 provides `NavMeshSurface` and `NavMeshLink`.
+- `com.unity.inputsystem` drives the player.
+
+## Rebuilding the content
+
+Materials, the animator, the prefabs and both scenes are generated from the models by
+`Editor/DemoContentBuilder.cs`: menu **HTN Demo > Rebuild Content**. **HTN Demo > Capture
+Screenshots** renders review images to `docs/images/demo/`, and **HTN Demo > Run Smoke Check** plays
+`DemoPatrol`, checks that the robots walk and measures the frame rate with 24 robots.
+
+## Credits
+
+Models by [Kenney](https://kenney.nl), CC0: Starter Kit 3D Platformer, Starter Kit FPS and the Mini
+Arena pack of Starter Kit Basic Scene. See `Art/Kenney/*/SOURCE.md` for files, revisions and roles.
