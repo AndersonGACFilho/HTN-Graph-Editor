@@ -83,6 +83,12 @@ issue proves the Unity side end to end before the C# core is replaced):
    gets Python bindings, so the MO-Gymnasium environment trains against the binary the game ships.
    Whether inference uses ONNX Runtime inside the core or each engine's runtime (Sentis, NNE) is decided
    in the issue that implements the strategy.
+   Roblox runs the same trained policies, not a tabular substitute: inference of a small network is
+   matrix arithmetic, written in pure Luau. Training stays in Python; the policy is exported as plain
+   weights (not ONNX), and its architecture is limited to the operations the Luau runner implements.
+   The Luau feature encoder and policy runner mirror the core's and are verified by fixtures (state to
+   feature vector; features to method order, with a score tolerance, since Luau computes in double
+   precision, and a fixed tie-break). They belong to the learning module (v3.1).
 5. **Migration.** Until this ADR is accepted, no Unreal core issue (#60 onward) starts. If accepted:
    the Unreal core issues become the native core issues; the C# core is replaced behind the Unity
    adapter feature by feature, its behavior tests moving to the native core and its API tests staying
@@ -94,8 +100,8 @@ Positive:
 
 - One implementation of every core feature, test and fix for Unity, Unreal and Godot; the fixtures run
   against the same binary everywhere.
-- One path for the learning module, and training against the shipped planner removes the class of bugs
-  where a policy behaves differently in one engine.
+- One path for the learning module in Unity, Unreal and Godot, and training against the shipped
+  planner removes the class of bugs where a policy behaves differently in one engine.
 - Interop is cheap where it happens (tens of nanoseconds per plan), and nothing crosses for domains that
   use only data and built-in strategies.
 - The rewrite is the occasion to make planning allocation-free, which the spike shows is achievable.
@@ -111,6 +117,9 @@ Negative:
 - IL2CPP needs static callbacks (`[MonoPInvokeCallback]`); `[UnmanagedCallersOnly]` in Unity 6 Mono and
   IL2CPP is not verified.
 - Debugging and profiling through a native core is harder for Unity developers who do not use C++.
+- Roblox keeps a second implementation of the learning path: the feature encoder and a policy runner
+  in Luau, kept equal to the core by fixtures, and a policy architecture restricted to what that runner
+  supports.
 - The existing C# core (about 11.5k lines, 1415 tests) is rewritten; Godot loses source sharing with
   Unity and depends on a GDExtension build.
 
