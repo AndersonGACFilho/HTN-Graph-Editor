@@ -25,8 +25,9 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
 ### File format
 
 1. Fixtures live in `conformance/fixtures/<id>.json`, one scenario per file. The `id` field
-   equals the file name without extension and matches `^[0-9]{2}-[a-z0-9]+(-[a-z0-9]+)*$`;
-   the prefix `00-` is reserved for format examples.
+   equals the file name without extension and matches
+   `^([0-9]{2}|partial-[0-9]{2})-[a-z0-9]+(-[a-z0-9]+)*$`; the prefix `00-` is reserved for
+   format examples and `partial-NN-` names the partial-replanning cases (#39).
 2. `conformance/schema/scenario.schema.json` (JSON Schema draft 2020-12) documents the format
    for every engine and for editors. Fixtures start with
    `"$schema": "../schema/scenario.schema.json"`.
@@ -41,6 +42,9 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
 | `requires` | string[] | feature names (see Features) |
 | `expectedSource` | `"spec"` or `"handWritten"` | where `expected` came from |
 | `rationale` | string | required when `expectedSource` is `"handWritten"` |
+| `source` | `"spec"` or `"guideline"` | optional, default `"spec"`; `"guideline"` marks expectations derived by hand from the design guideline, which the generator never rewrites |
+| `notes` | string | required when `source` is `"guideline"`: the rule-by-rule derivation of `expected` |
+| `replanMode` | `"full"` or `"partial"` | optional, default `"full"` (the spec); the agent's `ReplanMode` |
 | `domain` | object | rule 4 |
 | `strategy` | object | optional, default `{"kind": "depthFirst"}`; rule 6 |
 | `planner` | object | optional; `{"maxDepth": int}` |
@@ -82,7 +86,14 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
    `status`, `replanned`, `planned`, `remaining`, `violation`), violations (`kind`,
    `planIndex`, `replanTarget`, `method`, `failedConditions`) and returns (`reason`, then per
    method `method`, `value`, `steps`, `duration`, `complete`). Durations in milliseconds are
-   never part of a fixture.
+   never part of a fixture. Two optional lists check partial replanning (#39): `replans`, one
+   entry per tick whose result carries a replan (`tick`, `trigger` among the `ReplanTrigger`
+   names `NoPlan`, `PlanCompleted`, `ActionFailed`, `InfeasibleTask`, `UnjustifiedMethod`,
+   `Requested`, `RootTasksChanged`, `scope` `Partial` or `Full`, `targetCompound` (null for
+   `Full`), `levelsClimbed`, `excludedMethods`, `spliceStart`, `discarded`, `inserted`), and
+   `aborts`, the `OnAbort` calls in order (`tick`, `task`). With `replanMode: "partial"`, `plans`
+   lists per "plan decided" event the records it announces: after a partial replan only the
+   inserted records, in absolute positions.
 10. Expected values match the spec's observable output: decompositions in the order the spec's
     planner emits them (inner methods before the method that contains them), tick records only
     for ticks that ran (a tick that ends the episode with no plan has no record), returns
@@ -166,7 +177,9 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
     result in the shape of `expected`. A runner finds the single harness of its engine; with
     none, every case is ignored; with a missing feature, the cases of that scenario are
     ignored; otherwise each aspect of the result (end, plans, plan counters, cost, tick log,
-    returns) is compared as canonical JSON, one test per aspect.
+    returns) is compared as canonical JSON, one test per aspect. The `partial-*` fixtures also
+    compare their `replans` and `aborts` together, one test case each (`P01_InnerInfeasible` …
+    `P12_EmptyMethodBoundary`); the harness sets the agent's `ReplanMode` from `replanMode`.
 
 ### Plugin harness
 
@@ -218,12 +231,36 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
 | `11-budget-truncation` | The tick budget truncates the episode without success. | 11 |
 | `12-cut-spans-incomplete` | Spans cut by a failure or a violation report incomplete returns; a finished plan reports complete ones. | 12 |
 
+### Partial-replanning cases (#39)
+
+Partial replanning has no counterpart in the spec, so these expectations are derived by hand from
+[replanning.md](replanning.md); every file is `source: "guideline"` with `notes` that walk through
+the rules. All use `replanMode: "partial"` except P11. Unless stated, the domain is the delivery
+example: `deliver.by_hand = [get_package, carry, drop]`, `get_package.from_shelf = [go_shelf,
+pick]` and `get_package.from_truck = [go_truck, pick]`.
+
+| Fixture | What it proves |
+|---|---|
+| `partial-01-inner-infeasible` | A blocked shelf redecomposes only `get_package` (target level 0, `from_shelf` excluded, splice at 0, `go_shelf` aborted). |
+| `partial-02-open-method-invariant` | An opened method whose invariant fails is redecomposed from the cursor; the executed task stays. |
+| `partial-03-climb-one-level` | With no other `get_package` method, the repair climbs to `deliver` and takes `by_drone`. |
+| `partial-04-root-exhausted` | Both partial levels and the full replan fail; the agent stops with `NoPlan`; the full record keeps the exclusions. |
+| `partial-05-action-failure` | A failed action keeps the plan one tick and is repaired at `get_package` from the cursor, with no abort. |
+| `partial-06-boundary-state` | The redecomposition plans from the boundary state, where `unlock` has applied, so `pass.kick` is chosen. |
+| `partial-07-revalidation-climb` | An inner repair that makes `carry` infeasible is discarded and the repair climbs to `deliver`. |
+| `partial-08-exclusion-is-per-attempt` | A later repair may choose the method an earlier repair excluded. |
+| `partial-09-running-action-kept` | A slice starting after the cursor leaves the running action alone. |
+| `partial-10-records-shift` | Three tasks replace two: the ancestor grows and the later root shifts; `plans` shows only the inserted record. |
+| `partial-11-full-mode-equivalence` | P1 with `replanMode: "full"` replans from the roots and announces every record, as the spec does. |
+| `partial-12-empty-method-boundary` | An empty method record of an earlier sibling at the boundary is kept unchanged. |
+
 ### Generator (optional)
 
 21. `conformance/generator/generate.py` (development only; needs a local checkout of the
     private spec on `PYTHONPATH`) reads the input part of each fixture, runs it through the spec
     with a scripted action, sensor and world following rules 7, 8 and 10, and rewrites
-    `expected`. Fixtures with `expectedSource: "handWritten"` are never rewritten. The generator
+    `expected`. Fixtures with `expectedSource: "handWritten"` or `source: "guideline"` are never
+    rewritten. The generator
     is documented here; writing it is not required yet.
 
 ## Errors
@@ -237,7 +274,8 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
   IDs; no ID shared by a primitive and a compound; scores naming defined methods with exactly
   one of `constant` and `stateKey`; non-negative integer change keys; `maxTicks` and
   `stallLimit` at least 1; a known `expected.end`; `expected.returns` present if and only if
-  `rewards` is.
+  `rewards` is; a known `source`, with `notes` when it is `"guideline"`; known replan `trigger` and
+  `scope` values.
 - A missing fixtures folder: `"Conformance fixtures not found at '<path>'"`.
 - More than one harness: `"Expected at most one IConformanceHarness, found: <type names>"`.
 
@@ -245,8 +283,10 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
 
 None in the format: it records the spec's observable behavior, and plugin-only behavior is a
 `handWritten` expectation with a rationale. Case 5 is the only hand-written fixture (the spec has
-no depth limit; see [D-C10-1](divergences.md)). Aborts are
-plugin-only and checked outside the fixtures (rule 28).
+no depth limit; see [D-C10-1](divergences.md)). Aborts of cases 1 to 12 are plugin-only and
+checked outside the fixtures (rule 28); the `partial-*` cases record theirs in `expected.aborts`.
+The partial-replanning divergence itself is [D-C30-1](divergences.md); its fixtures are
+`source: "guideline"`.
 
 ## Engine notes
 
