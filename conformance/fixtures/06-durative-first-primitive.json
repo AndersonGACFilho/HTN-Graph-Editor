@@ -1,0 +1,41 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "06-durative-first-primitive",
+  "title": "A running first primitive that falsifies its method's precondition does not unjustify it",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "run_to_cover": {"eff": {"in_cover": ["=", true]}},
+      "crouch": {"pre": {"in_cover": ["=", true]}, "eff": {"hidden": ["=", true]}}
+    },
+    "compounds": {
+      "take_cover": [
+        {"id": "take_cover.already_hidden", "pre": {"hidden": ["=", true]}, "subtasks": []},
+        {"id": "take_cover.run_and_hide", "pre": {"enemy_visible": ["=", true], "hidden": ["=", false]}, "subtasks": ["run_to_cover", "crouch"]}
+      ]
+    },
+    "roots": ["take_cover"]
+  },
+  "state": {"enemy_visible": true, "in_cover": false, "hidden": false},
+  "changes": {"1": {"enemy_visible": false}, "2": {"in_cover": true}, "3": {"hidden": true}},
+  "scripts": {"run_to_cover": ["running", "success"]},
+  "goal": {"hidden": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 3,
+    "succeeded": true,
+    "plans": [
+      [{"method": "take_cover.run_and_hide", "compound": "take_cover", "start": 0, "end": 2, "depth": 0, "candidates": ["take_cover.run_and_hide"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["take_cover.run_and_hide"], "tried": ["take_cover.run_and_hide"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 1, "tried": 1, "backtracks": 0, "maxDepth": 0, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "run_to_cover", "status": "running", "replanned": true, "planned": ["run_to_cover", "crouch"], "remaining": ["run_to_cover", "crouch"], "violation": null},
+      {"tick": 2, "task": "run_to_cover", "status": "success", "replanned": false, "planned": [], "remaining": ["crouch"], "violation": null},
+      {"tick": 3, "task": "crouch", "status": "success", "replanned": false, "planned": [], "remaining": [], "violation": null}
+    ]
+  }
+}

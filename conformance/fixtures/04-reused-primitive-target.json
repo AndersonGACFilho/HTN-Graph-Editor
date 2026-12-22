@@ -1,0 +1,50 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "04-reused-primitive-target",
+  "title": "Infeasible primitive reused in two methods targets the right compound",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "walk_to_a": {"eff": {"at_a": ["=", true], "at_b": ["=", false]}},
+      "walk_to_b": {"eff": {"at_b": ["=", true], "at_a": ["=", false]}},
+      "open_crate": {"pre": {"has_crowbar": ["=", true]}, "eff": {"crates_opened": ["+", 1]}},
+      "smash_crate": {"eff": {"crates_opened": ["+", 1]}}
+    },
+    "compounds": {
+      "loot_room_a": [
+        {"id": "loot_room_a.already_looted", "pre": {"crate_a_open": ["=", true]}, "subtasks": []},
+        {"id": "loot_room_a.pry", "pre": {"crate_a_open": ["=", false], "has_crowbar": ["=", true]}, "subtasks": ["walk_to_a", "open_crate"]}
+      ],
+      "loot_room_b": [
+        {"id": "loot_room_b.already_looted", "pre": {"crate_b_open": ["=", true]}, "subtasks": []},
+        {"id": "loot_room_b.pry", "pre": {"crate_b_open": ["=", false], "has_crowbar": ["=", true]}, "subtasks": ["walk_to_b", "open_crate"]},
+        {"id": "loot_room_b.smash", "pre": {"crate_b_open": ["=", false]}, "subtasks": ["smash_crate"]}
+      ]
+    },
+    "roots": ["loot_room_a", "loot_room_b"]
+  },
+  "state": {"has_crowbar": true, "at_a": false, "at_b": false, "crate_a_open": false, "crate_b_open": false, "crates_opened": 0},
+  "changes": {"1": {"at_a": true}, "2": {"crate_a_open": true, "crates_opened": 1}, "3": {"at_b": true, "at_a": false, "has_crowbar": false}, "4": {"crate_b_open": true, "crates_opened": 2}},
+  "goal": {"crate_a_open": ["=", true], "crate_b_open": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 4,
+    "succeeded": true,
+    "plans": [
+      [{"method": "loot_room_a.pry", "compound": "loot_room_a", "start": 0, "end": 2, "depth": 0, "candidates": ["loot_room_a.pry"], "failed": []}, {"method": "loot_room_b.pry", "compound": "loot_room_b", "start": 2, "end": 4, "depth": 0, "candidates": ["loot_room_b.pry", "loot_room_b.smash"], "failed": []}],
+      [{"method": "loot_room_a.already_looted", "compound": "loot_room_a", "start": 0, "end": 0, "depth": 0, "candidates": ["loot_room_a.already_looted"], "failed": []}, {"method": "loot_room_b.smash", "compound": "loot_room_b", "start": 0, "end": 1, "depth": 0, "candidates": ["loot_room_b.smash"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["loot_room_a.pry", "loot_room_b.pry", "loot_room_b.smash"], "tried": ["loot_room_a.pry", "loot_room_b.pry"], "backtracks": 0, "maxDepth": 0},
+      {"feasible": ["loot_room_a.already_looted", "loot_room_b.smash"], "tried": ["loot_room_a.already_looted", "loot_room_b.smash"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 5, "tried": 4, "backtracks": 0, "maxDepth": 0, "decisions": 1},
+    "ticksLog": [
+      {"tick": 1, "task": "walk_to_a", "status": "success", "replanned": true, "planned": ["walk_to_a", "open_crate", "walk_to_b", "open_crate"], "remaining": ["open_crate", "walk_to_b", "open_crate"], "violation": null},
+      {"tick": 2, "task": "open_crate", "status": "success", "replanned": false, "planned": [], "remaining": ["walk_to_b", "open_crate"], "violation": null},
+      {"tick": 3, "task": "walk_to_b", "status": "success", "replanned": false, "planned": [], "remaining": ["open_crate"], "violation": null},
+      {"tick": 4, "task": "smash_crate", "status": "success", "replanned": true, "planned": ["smash_crate"], "remaining": [], "violation": {"kind": "INFEASIBLE_TASK", "planIndex": 0, "replanTarget": "loot_room_b", "method": null, "failedConditions": ["has_crowbar"]}}
+    ]
+  }
+}

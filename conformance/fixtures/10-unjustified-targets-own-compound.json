@@ -1,0 +1,45 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "10-unjustified-targets-own-compound",
+  "title": "An unjustified method redecomposes its own compound even when an inner method contains the position",
+  "requires": ["planning", "execution", "planningCost"],
+  "expectedSource": "spec",
+  "domain": {
+    "primitives": {
+      "walk_north": {"eff": {"north_checked": ["=", true]}},
+      "walk_south": {"pre": {"north_checked": ["=", true]}, "eff": {"south_checked": ["=", true]}},
+      "rest": {"eff": {"rested": ["=", true]}}
+    },
+    "compounds": {
+      "patrol": [
+        {"id": "patrol.night_shift", "pre": {"rested": ["=", false]}, "inv": {"is_night": ["=", true]}, "subtasks": ["check_area"]},
+        {"id": "patrol.day_shift", "pre": {"is_night": ["=", false], "rested": ["=", false]}, "subtasks": ["rest"]}
+      ],
+      "check_area": [
+        {"id": "check_area.sweep", "subtasks": ["walk_north", "walk_south"]}
+      ]
+    },
+    "roots": ["patrol"]
+  },
+  "state": {"is_night": true, "rested": false, "north_checked": false, "south_checked": false},
+  "changes": {"1": {"north_checked": true, "is_night": false}, "2": {"rested": true}},
+  "goal": {"rested": ["=", true]},
+  "expected": {
+    "end": "goal",
+    "ticks": 2,
+    "succeeded": true,
+    "plans": [
+      [{"method": "check_area.sweep", "compound": "check_area", "start": 0, "end": 2, "depth": 1, "candidates": ["check_area.sweep"], "failed": []}, {"method": "patrol.night_shift", "compound": "patrol", "start": 0, "end": 2, "depth": 0, "candidates": ["patrol.night_shift"], "failed": []}],
+      [{"method": "patrol.day_shift", "compound": "patrol", "start": 0, "end": 1, "depth": 0, "candidates": ["patrol.day_shift"], "failed": []}]
+    ],
+    "planStats": [
+      {"feasible": ["patrol.night_shift", "check_area.sweep"], "tried": ["patrol.night_shift", "check_area.sweep"], "backtracks": 0, "maxDepth": 1},
+      {"feasible": ["patrol.day_shift"], "tried": ["patrol.day_shift"], "backtracks": 0, "maxDepth": 0}
+    ],
+    "cost": {"plansBuilt": 2, "replans": 1, "feasible": 3, "tried": 3, "backtracks": 0, "maxDepth": 1, "decisions": 0},
+    "ticksLog": [
+      {"tick": 1, "task": "walk_north", "status": "success", "replanned": true, "planned": ["walk_north", "walk_south"], "remaining": ["walk_south"], "violation": null},
+      {"tick": 2, "task": "rest", "status": "success", "replanned": true, "planned": ["rest"], "remaining": [], "violation": {"kind": "UNJUSTIFIED_METHOD", "planIndex": 0, "replanTarget": "patrol", "method": "patrol.night_shift", "failedConditions": ["is_night"]}}
+    ]
+  }
+}

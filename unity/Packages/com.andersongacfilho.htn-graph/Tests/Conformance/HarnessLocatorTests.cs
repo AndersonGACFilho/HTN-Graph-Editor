@@ -5,11 +5,11 @@ namespace HtnGraph.Tests.Conformance
     /// <summary>Tests of the harness lookup.</summary>
     public class HarnessLocatorTests
     {
-        /// <summary>Without an implementation, no harness is found.</summary>
+        /// <summary>The plugin's harness is the one found.</summary>
         [Test]
-        public void Find_NoImplementation_ReturnsNull()
+        public void Find_PluginHarness_ReturnsIt()
         {
-            Assert.That(HarnessLocator.Find(), Is.Null);
+            Assert.That(HarnessLocator.Find(), Is.InstanceOf<PluginConformanceHarness>());
         }
     }
 }

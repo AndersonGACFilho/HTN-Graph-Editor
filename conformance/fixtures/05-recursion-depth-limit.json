@@ -1,0 +1,35 @@
+{
+  "$schema": "../schema/scenario.schema.json",
+  "id": "05-recursion-depth-limit",
+  "title": "A recursive compound without a stop condition fails at the depth limit",
+  "requires": ["planning", "execution", "planningCost", "depthLimit"],
+  "expectedSource": "handWritten",
+  "rationale": "The spec has no depth limit and raises RecursionError on this domain; the expected values follow the plugin's depth-limit rule.",
+  "domain": {
+    "primitives": {
+      "step": {"eff": {"counter": ["+", 1]}}
+    },
+    "compounds": {
+      "loop": [
+        {"id": "loop.again", "subtasks": ["step", "loop"]}
+      ]
+    },
+    "roots": ["loop"]
+  },
+  "planner": {"maxDepth": 8},
+  "state": {"counter": 0},
+  "goal": {"counter": [">=", 100]},
+  "expected": {
+    "end": "no_plan",
+    "ticks": 1,
+    "succeeded": false,
+    "plans": [
+      []
+    ],
+    "planStats": [
+      {"feasible": ["loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again"], "tried": ["loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again", "loop.again"], "backtracks": 8, "maxDepth": 7}
+    ],
+    "cost": {"plansBuilt": 1, "replans": 0, "feasible": 8, "tried": 8, "backtracks": 8, "maxDepth": 7, "decisions": 0},
+    "ticksLog": []
+  }
+}
