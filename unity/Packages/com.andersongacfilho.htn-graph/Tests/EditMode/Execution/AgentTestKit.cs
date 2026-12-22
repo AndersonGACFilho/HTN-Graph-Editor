@@ -173,7 +173,7 @@ namespace HtnGraph.Tests.Execution
 
         private HtnAgentOptions WithMode(HtnAgentOptions options)
         {
-            return new HtnAgentOptions(options.Goal, options.StallLimit, options.ValidateOnlyWhenChanged, options.PlanningQueue, options.Authority, Mode);
+            return new HtnAgentOptions(options.Goal, options.StallLimit, options.ValidateOnlyWhenChanged, options.PlanningQueue, options.Authority, Mode, options.ReplanPolicy);
         }
 
         /// <summary>Builds an agent with default options.</summary>
