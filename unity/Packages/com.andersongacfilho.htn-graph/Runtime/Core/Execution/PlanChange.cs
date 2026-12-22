@@ -12,7 +12,8 @@ namespace HtnGraph.Execution
             ExecutablePlan newPlan,
             ReplanTrigger trigger,
             PlanViolation violation,
-            IReadOnlyList<ITask> unplannedRoots)
+            IReadOnlyList<ITask> unplannedRoots,
+            ReplanRecord replan = null)
         {
             TickIndex = tickIndex;
             PreviousPlan = previousPlan;
@@ -20,6 +21,7 @@ namespace HtnGraph.Execution
             Trigger = trigger;
             Violation = violation;
             UnplannedRoots = unplannedRoots;
+            Replan = replan;
         }
 
         /// <summary>Tick in which the plan was replaced.</summary>
@@ -39,5 +41,8 @@ namespace HtnGraph.Execution
 
         /// <summary>Roots the planner could not plan.</summary>
         public IReadOnlyList<ITask> UnplannedRoots { get; }
+
+        /// <summary>What the replan replaced.</summary>
+        public ReplanRecord Replan { get; }
     }
 }

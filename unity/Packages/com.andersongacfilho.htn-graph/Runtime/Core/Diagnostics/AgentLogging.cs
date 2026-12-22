@@ -156,6 +156,16 @@ namespace HtnGraph.Diagnostics
                 if (_logger.IsEnabled(HtnLogLevel.Info))
                 {
                     _logger.Log(HtnLogLevel.Info, _prefix + ReplanningLine(change));
+                    var replan = change.Replan;
+                    if (replan != null && replan.Scope == ReplanScope.Partial)
+                    {
+                        _logger.Log(HtnLogLevel.Info, _prefix + "Partial replan: " + replan.Trigger + " -> " + replan.TargetCompoundId
+                            + " (level " + Invariant(replan.LevelsClimbed) + "), excluded "
+                            + (replan.ExcludedMethodIds.Count > 0 ? replan.ExcludedMethodIds[replan.ExcludedMethodIds.Count - 1] : "none")
+                            + ", spliced " + Invariant(replan.DiscardedTasks.Count) + " -> " + Invariant(replan.InsertedCount)
+                            + " at " + Invariant(replan.SpliceStart));
+                    }
+
                     if (change.NewPlan.Tasks.Count > 0)
                     {
                         _logger.Log(HtnLogLevel.Info, _prefix + "Plan built in "

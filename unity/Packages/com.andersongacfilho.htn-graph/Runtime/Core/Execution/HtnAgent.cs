@@ -28,6 +28,10 @@ namespace HtnGraph.Execution
         private PlanViolation _queuedViolation;
         private PlanningResult _storedResult;
         private long _storedVersion;
+        private readonly PartialReplanner _partialReplanner;
+        private int _failedPosition;
+        private ReplanRecord _tickReplan;
+        private IReadOnlyList<string> _failedExclusions;
 
         /// <summary>Creates an agent; the planner becomes owned by this agent.</summary>
         /// <param name="planner">The planner, owned by this agent from now on.</param>
@@ -65,6 +69,7 @@ namespace HtnGraph.Execution
             planner.IsOwned = true;
             planner.OwnerAgentId = Id;
             _pool = new ActionInstancePool(actions);
+            _partialReplanner = new PartialReplanner(planner, new PlanValidator());
         }
 
         /// <summary>Identifier taken from the context.</summary>
@@ -136,6 +141,8 @@ namespace HtnGraph.Execution
 
             TickCount++;
             Context.TickIndex = TickCount;
+            _tickReplan = null;
+            _failedExclusions = null;
             if (!Authority.HasAuthority)
             {
                 HadAuthority = false;
@@ -188,12 +195,18 @@ namespace HtnGraph.Execution
             else
             {
                 trigger = DecideTrigger(changed || actionEnded || !_options.ValidateOnlyWhenChanged, out violation);
-                if (trigger.HasValue && Queue != null)
+                var repaired = false;
+                if (trigger.HasValue && _options.ReplanMode == ReplanMode.Partial)
+                {
+                    repaired = TryPartialReplan(trigger.Value, violation, out abortedTask);
+                }
+
+                if (trigger.HasValue && !repaired && Queue != null)
                 {
                     return Finish(Waiting(Enqueue(trigger.Value, violation)));
                 }
 
-                if (trigger.HasValue)
+                if (trigger.HasValue && !repaired)
                 {
                     abortedTask = Replan(trigger.Value, violation);
                 }
@@ -424,9 +437,10 @@ namespace HtnGraph.Execution
             var previous = _cutPlan ?? ExecutablePlan.Empty;
             _cutPlan = null;
             Plan = plan;
+            _tickReplan = FullRecord(trigger.Value, violation, previous, Plan);
             if (PlanChanged.HasSubscribers)
             {
-                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger.Value, violation, result.UnplannedRoots));
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger.Value, violation, result.UnplannedRoots, _tickReplan));
             }
 
             return true;
@@ -457,12 +471,52 @@ namespace HtnGraph.Execution
             Plan = result.HasPlan ? ExecutablePlan.FromResult(result) : ExecutablePlan.Empty;
             _pendingRequest = null;
             _failedPlan = null;
+            _tickReplan = FullRecord(trigger, violation, previous, Plan);
             if (PlanChanged.HasSubscribers)
             {
-                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, result.UnplannedRoots));
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, result.UnplannedRoots, _tickReplan));
             }
 
             return aborted;
+        }
+
+        private ReplanRecord FullRecord(ReplanTrigger trigger, PlanViolation violation, ExecutablePlan previous, ExecutablePlan current)
+        {
+            return new ReplanRecord(trigger, ReplanScope.Full, violation, null, 0, _failedExclusions, 0, previous.RemainingTasks, current.Tasks.Count);
+        }
+
+        private bool TryPartialReplan(ReplanTrigger trigger, PlanViolation violation, out PrimitiveTask abortedTask)
+        {
+            abortedTask = null;
+            if ((trigger != ReplanTrigger.ActionFailed && trigger != ReplanTrigger.InfeasibleTask && trigger != ReplanTrigger.UnjustifiedMethod)
+                || Plan.Tasks.Count == 0)
+            {
+                return false;
+            }
+
+            var position = trigger == ReplanTrigger.ActionFailed ? _failedPosition : Plan.ExecutedCount + violation.PlanIndex;
+            var outcome = _partialReplanner.TryReplan(Plan, new PartialReplanRequest(trigger, position, violation), Blackboard);
+            if (!outcome.Succeeded)
+            {
+                _failedExclusions = outcome.Record.ExcludedMethodIds;
+                return false;
+            }
+
+            if (outcome.ReplacesRunningAction)
+            {
+                abortedTask = AbortCurrent();
+            }
+
+            var previous = Plan;
+            Plan = outcome.Plan;
+            _pendingRequest = null;
+            _tickReplan = outcome.Record;
+            if (PlanChanged.HasSubscribers)
+            {
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger, violation, Array.Empty<ITask>(), _tickReplan));
+            }
+
+            return true;
         }
 
         private TaskStatus Execute(PrimitiveTask task)
@@ -490,9 +544,17 @@ namespace HtnGraph.Execution
                     CurrentExecution = null;
                     _pool.Return(task.ActionId, execution.Action);
                     _actionEnded = true;
-                    _failedPlan = Plan;
-                    Plan = ExecutablePlan.Empty;
                     _pendingRequest = ReplanTrigger.ActionFailed;
+                    if (_options.ReplanMode == ReplanMode.Partial)
+                    {
+                        _failedPosition = Plan.ExecutedCount;
+                    }
+                    else
+                    {
+                        _failedPlan = Plan;
+                        Plan = ExecutablePlan.Empty;
+                    }
+
                     break;
             }
 
@@ -534,6 +596,11 @@ namespace HtnGraph.Execution
 
         private AgentTickResult Finish(AgentTickResult result)
         {
+            if (result.Replanned)
+            {
+                result.Replan = _tickReplan;
+            }
+
             if (Ticked.HasSubscribers)
             {
                 Ticked.Invoke(result);

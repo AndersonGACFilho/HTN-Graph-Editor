@@ -73,5 +73,8 @@ namespace HtnGraph.Execution
 
         /// <summary>True when the tick did nothing because the instance lacks authority.</summary>
         public bool SkippedWithoutAuthority { get; }
+
+        /// <summary>The replan of this tick, or null when the tick did not replan.</summary>
+        public ReplanRecord Replan { get; internal set; }
     }
 }

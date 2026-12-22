@@ -22,6 +22,8 @@ namespace HtnGraph.Planning
         private List<string> _triedIds;
         private int _backtracks;
         private int _maxDepth;
+        private CompoundTask _excludeTask;
+        private IReadOnlyCollection<string> _excludedTop;
 
         /// <summary>Creates a planner over a shared, read-only domain.</summary>
         /// <param name="domain">The domain.</param>
@@ -82,6 +84,57 @@ namespace HtnGraph.Planning
                 throw new ArgumentNullException(nameof(rootTasks), "A root task is null");
             }
 
+            return Run(rootTasks, state, true);
+        }
+
+        /// <summary>Decomposes one Compound from a state, with some of its Methods excluded at the top level.</summary>
+        /// <param name="task">The compound to decompose.</param>
+        /// <param name="state">State the decomposition starts from; never written.</param>
+        /// <param name="excludedMethodIds">Method ids removed from the top-level feasible list (not from nested occurrences); null for none.</param>
+        /// <returns>The sub-plan with records relative to position 0 and depth 0; the compound is unplanned when no decomposition exists.</returns>
+        /// <exception cref="ArgumentNullException">task or state is null.</exception>
+        /// <exception cref="InvalidOperationException">Called while planning.</exception>
+        public PlanningResult Decompose(CompoundTask task, IReadOnlyWorldState state, IReadOnlyCollection<string> excludedMethodIds)
+        {
+            if (task == null)
+            {
+                throw new ArgumentNullException(nameof(task));
+            }
+
+            if (state == null)
+            {
+                throw new ArgumentNullException(nameof(state));
+            }
+
+            if (_isPlanning)
+            {
+                throw new InvalidOperationException("Planner.Plan is not reentrant.");
+            }
+
+            _excludeTask = task;
+            _excludedTop = excludedMethodIds ?? Array.Empty<string>();
+            try
+            {
+                return Run(new ITask[] { task }, state, false);
+            }
+            finally
+            {
+                _excludeTask = null;
+                _excludedTop = null;
+            }
+        }
+
+        /// <summary>Raises PlanDecided with records decided outside Plan (a partial replan's inserted records).</summary>
+        internal void AnnounceDecision(IReadOnlyList<MethodDecomposition> records)
+        {
+            if (PlanDecided.HasSubscribers)
+            {
+                PlanDecided.Invoke(records);
+            }
+        }
+
+        private PlanningResult Run(IReadOnlyList<ITask> rootTasks, IReadOnlyWorldState state, bool announce)
+        {
             if (_isPlanning)
             {
                 throw new InvalidOperationException("Planner.Plan is not reentrant.");
@@ -92,14 +145,14 @@ namespace HtnGraph.Planning
             {
                 var startTimestamp = Stopwatch.GetTimestamp();
                 var statsOn = PlanBuilt.HasSubscribers;
-                var decidedOn = PlanDecided.HasSubscribers;
+                var decidedOn = announce && PlanDecided.HasSubscribers;
                 _traceOn = TraceRecorded.HasSubscribers;
                 _feasibleIds = statsOn ? new List<string>() : null;
                 _triedIds = statsOn ? new List<string>() : null;
                 _backtracks = 0;
                 _maxDepth = 0;
                 _simulated = state.Copy();
-                var result = Options.OptimalSearch == null ? PlanFirstFound(rootTasks) : PlanOptimal(rootTasks, state);
+                var result = Options.OptimalSearch == null || !announce ? PlanFirstFound(rootTasks) : PlanOptimal(rootTasks, state);
                 if (statsOn)
                 {
                     var elapsed = Stopwatch.GetTimestamp() - startTimestamp;
@@ -243,6 +296,11 @@ namespace HtnGraph.Planning
             _maxDepth = Math.Max(_maxDepth, depth);
             var feasible = new List<Method>();
             task.CollectFeasibleMethods(_simulated, feasible);
+            if (depth == 0 && _excludedTop != null && ReferenceEquals(task, _excludeTask))
+            {
+                feasible.RemoveAll(method => _excludedTop.Contains(method.Id));
+            }
+
             _feasibleIds?.AddRange(feasible.Select(method => method.Id));
             var ordered = Strategy.OrderMethods(task, feasible, depth, _simulated);
             RequirePermutation(task, feasible, ordered);
