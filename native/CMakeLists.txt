@@ -16,7 +16,8 @@ if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
 endif()
 
-# Deterministic floating point: no fast-math anywhere; warnings on.
+# Deterministic floating point: no fast-math and no contraction into fused multiply-add anywhere;
+# warnings on.
 function(htn_configure_target target)
     if(MSVC)
         target_compile_options(${target} PRIVATE /W4 /fp:precise)
@@ -25,7 +26,7 @@ function(htn_configure_target target)
         endif()
     else()
         target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
-                                                 -fno-fast-math)
+                                                 -fno-fast-math -ffp-contract=off)
         if(HTN_WARNINGS_AS_ERRORS)
             target_compile_options(${target} PRIVATE -Werror)
         endif()
@@ -35,7 +36,10 @@ endfunction()
 set(HTN_CORE_SOURCES
     core/src/conditions.cpp
     core/src/domain.cpp
+    core/src/operators.cpp
     core/src/planner.cpp
+    core/src/string_pool.cpp
+    core/src/text.cpp
     core/src/value.cpp
     core/src/world_state.cpp)
 set(HTN_CAPI_SOURCES capi/src/htn_capi.cpp)
@@ -76,7 +80,16 @@ if(HTN_BUILD_TESTS)
     enable_testing()
     add_executable(htn_tests
         tests/test_main.cpp
-        tests/world_tests.cpp
+        tests/allocation_counter.cpp
+        tests/world_value_tests.cpp
+        tests/world_value_compare_tests.cpp
+        tests/world_value_apply_tests.cpp
+        tests/operator_symbols_tests.cpp
+        tests/world_state_tests.cpp
+        tests/trial_scope_tests.cpp
+        tests/string_pool_tests.cpp
+        tests/text_tests.cpp
+        tests/conditions_tests.cpp
         tests/planner_tests.cpp
         tests/capi_tests.cpp
         tests/c_header_check.c)

@@ -3,6 +3,7 @@
 
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
+#include "allocation_counter.hpp"
 #include "test_framework.hpp"
 
 using htn::Condition;
@@ -62,7 +63,7 @@ struct BacktrackDomain {
 HTN_TEST(Planner_FailedMethod_RollsBackItsWritesAndTriesTheNext) {
     BacktrackDomain d;
     Planner planner(d.domain, Planner::kDefaultDepth);
-    htn::WorldState state(d.domain.key_count());
+    htn::WorldState state(d.domain.symbols());
     state.set(d.x, Value::from_int(0));
     const htn::TaskId roots[] = {d.root};
     planner.plan(state, roots);
@@ -72,7 +73,7 @@ HTN_TEST(Planner_FailedMethod_RollsBackItsWritesAndTriesTheNext) {
 HTN_TEST(Planner_Plan_NeverWritesTheGivenState) {
     BacktrackDomain d;
     Planner planner(d.domain, Planner::kDefaultDepth);
-    htn::WorldState state(d.domain.key_count());
+    htn::WorldState state(d.domain.symbols());
     const htn::TaskId roots[] = {d.a};
     planner.plan(state, roots);
     HTN_CHECK(!state.has(d.x));
@@ -81,7 +82,7 @@ HTN_TEST(Planner_Plan_NeverWritesTheGivenState) {
 HTN_TEST(Planner_FailingSecondRoot_KeepsPrefixAndCountsPlannedRoots) {
     BacktrackDomain d;
     Planner planner(d.domain, Planner::kDefaultDepth);
-    htn::WorldState state(d.domain.key_count());
+    htn::WorldState state(d.domain.symbols());
     const htn::TaskId roots[] = {d.a, d.never, d.b};
     const Status status = planner.plan(state, roots);
     HTN_CHECK(status == Status::NoPlan && planner.planned_roots() == 1 && planner.tasks().size() == 1);
@@ -98,7 +99,7 @@ HTN_TEST(Planner_RecursiveCompound_FailsAtTheDepthLimit) {
     domain.add_method_subtask(again, loop);
     domain.freeze();
     Planner planner(domain, 8);
-    htn::WorldState state(domain.key_count());
+    htn::WorldState state(domain.symbols());
     const htn::TaskId roots[] = {loop};
     HTN_CHECK(planner.plan(state, roots) == Status::NoPlan);
 }
@@ -116,7 +117,7 @@ HTN_TEST(Planner_FreeLogicReturningZero_MakesTheMethodInfeasible) {
     other.add_method_subtask(fallback, b);
     other.freeze();
     Planner planner(other, Planner::kDefaultDepth);
-    htn::WorldState state(other.key_count());
+    htn::WorldState state(other.symbols());
     const htn::TaskId roots[] = {root};
     planner.plan(state, roots);
     HTN_CHECK(calls == 1 && planner.records().size() == 1 && planner.records()[0].method == fallback);
@@ -132,7 +133,7 @@ HTN_TEST(Planner_FreeLogicReturningNegative_FailsWithCallbackStatus) {
     domain.add_method_free_logic(gated, std::make_unique<FixedFreeLogic>(-7, &calls));
     domain.freeze();
     Planner planner(domain, Planner::kDefaultDepth);
-    htn::WorldState state(domain.key_count());
+    htn::WorldState state(domain.symbols());
     const htn::TaskId roots[] = {root};
     const Status status = planner.plan(state, roots);
     HTN_CHECK(status == Status::Callback && planner.last_error().a == -7 && planner.last_error().element == gated);
@@ -169,3 +170,40 @@ HTN_TEST(Domain_AddAfterFreeze_IsFrozen) {
 HTN_TEST(Domain_SlashSeparatedTaskId_IsValid) { HTN_CHECK(htn::is_valid_task_id("guard/patrol_2")); }
 
 HTN_TEST(Domain_MethodIdWithSlashInSegment_IsInvalid) { HTN_CHECK(!htn::is_valid_method_id("guard.patrol/x")); }
+
+HTN_TEST(Planner_StateOfAnotherDomain_IsArgument) {
+    BacktrackDomain d;
+    BacktrackDomain other;
+    Planner planner(d.domain, Planner::kDefaultDepth);
+    htn::WorldState state(other.domain.symbols());
+    const htn::TaskId roots[] = {d.root};
+    HTN_CHECK(planner.plan(state, roots) == Status::Argument);
+}
+
+HTN_TEST(Planner_TrialCycleOverThePlan_DoesNotAllocateAfterWarmUp) {
+    BacktrackDomain d;
+    Planner planner(d.domain, Planner::kDefaultDepth);
+    htn::WorldState state(d.domain.symbols());
+    state.set(d.x, Value::from_int(0));
+    const htn::TaskId roots[] = {d.root};
+    planner.plan(state, roots);
+    const int64_t before = htn_test::allocation_count();
+    planner.plan(state, roots);
+    HTN_CHECK(htn_test::allocation_count() == before);
+}
+
+HTN_TEST(Domain_EmptyKeyName_IsInterned) {
+    Domain domain;
+    htn::KeyId key = -1;
+    HTN_CHECK(domain.intern_key("", key) == Status::Ok && key == 0 && domain.key_name(key).empty());
+}
+
+HTN_TEST(Domain_EffectWithUnknownStringId_IsRejected) {
+    Domain domain;
+    htn::KeyId key = -1;
+    htn::TaskId task = -1;
+    domain.intern_key("name", key);
+    domain.add_primitive("rename", task);
+    const htn::Effect effect{key, htn::EffectOp::Set, Value::from_string(0), false, Value()};
+    HTN_CHECK(domain.add_primitive_effect(task, effect) == Status::Argument);
+}

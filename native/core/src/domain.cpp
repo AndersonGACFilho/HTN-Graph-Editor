@@ -59,20 +59,16 @@ Status Domain::intern_key(std::string_view name, KeyId& out) {
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (name.empty()) {
-        return fail(Status::Argument);
+    const Status status = symbols_.keys.intern(name, out);
+    return status == Status::Ok ? status : fail(status);
+}
+
+Status Domain::intern_string(std::string_view text, StringId& out) {
+    if (frozen_) {
+        return fail(Status::Frozen);
     }
-    std::string text(name);
-    const auto found = key_ids_.find(text);
-    if (found != key_ids_.end()) {
-        out = found->second;
-        return Status::Ok;
-    }
-    const auto id = static_cast<KeyId>(key_names_.size());
-    key_names_.push_back(text);
-    key_ids_.emplace(std::move(text), id);
-    out = id;
-    return Status::Ok;
+    const Status status = symbols_.strings.intern(text, out);
+    return status == Status::Ok ? status : fail(status);
 }
 
 Status Domain::add_task(std::string_view id, TaskKind kind, TaskId& out) {
@@ -150,7 +146,7 @@ Status Domain::add_primitive_condition(TaskId primitive, const Condition& condit
         return fail(Status::Frozen);
     }
     if (!is_kind(primitive, TaskKind::Primitive) || !is_key(condition.key)
-        || !is_condition_op(static_cast<int32_t>(condition.op))) {
+        || !is_condition_op(static_cast<int32_t>(condition.op)) || !is_valid_value(condition.expected)) {
         return fail(Status::Argument, primitive, ElementKind::Task);
     }
     primitive_mut(primitive).conditions.push_back(condition);
@@ -161,11 +157,10 @@ Status Domain::add_primitive_effect(TaskId primitive, const Effect& effect) {
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (!is_kind(primitive, TaskKind::Primitive) || !is_key(effect.key)) {
+    if (!is_kind(primitive, TaskKind::Primitive) || !is_key(effect.key)
+        || !is_effect_op(static_cast<int32_t>(effect.op)) || !is_valid_value(effect.operand)
+        || (effect.has_default && !is_valid_value(effect.default_value))) {
         return fail(Status::Argument, primitive, ElementKind::Task);
-    }
-    if (!is_effect_op(static_cast<int32_t>(effect.op))) {
-        return fail(Status::Unsupported, primitive, ElementKind::Task);
     }
     primitive_mut(primitive).effects.push_back(effect);
     return Status::Ok;
@@ -175,7 +170,8 @@ Status Domain::add_method_condition(MethodId method, const Condition& condition)
     if (frozen_) {
         return fail(Status::Frozen);
     }
-    if (!is_method(method) || !is_key(condition.key) || !is_condition_op(static_cast<int32_t>(condition.op))) {
+    if (!is_method(method) || !is_key(condition.key) || !is_condition_op(static_cast<int32_t>(condition.op))
+        || !is_valid_value(condition.expected)) {
         return fail(Status::Argument, method, ElementKind::Method);
     }
     methods_[static_cast<std::size_t>(method)].preconditions.push_back(Precondition{condition, nullptr});

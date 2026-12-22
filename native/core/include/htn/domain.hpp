@@ -12,6 +12,7 @@
 
 #include "htn/conditions.hpp"
 #include "htn/status.hpp"
+#include "htn/string_pool.hpp"
 
 namespace htn {
 
@@ -66,8 +67,15 @@ public:
     Domain(const Domain&) = delete;
     Domain& operator=(const Domain&) = delete;
 
-    /** Interns `name` (any non-empty text) and returns its id; interning twice returns the same id. */
+    /** Interns a key name (any text, the empty one included) and returns its id; interning twice returns the same id.
+     */
     Status intern_key(std::string_view name, KeyId& out);
+
+    /**
+     * Interns a String literal (any text) and returns its id, 0 to N-1 in interning order;
+     * interning twice returns the same id. States intern other texts above N.
+     */
+    Status intern_string(std::string_view text, StringId& out);
 
     /** Adds a primitive task. */
     Status add_primitive(std::string_view id, TaskId& out);
@@ -103,7 +111,10 @@ public:
     const ErrorInfo& last_error() const { return error_; }
 
     /** Number of interned keys. */
-    std::size_t key_count() const { return key_names_.size(); }
+    std::size_t key_count() const { return static_cast<std::size_t>(symbols_.keys.size()); }
+
+    /** Key names and String literals; states of this domain read them. */
+    const Symbols& symbols() const { return symbols_; }
 
     /** Number of tasks. */
     std::size_t task_count() const { return tasks_.size(); }
@@ -133,7 +144,7 @@ public:
     const std::string& task_id(TaskId task) const;
 
     /** Name of a valid key. */
-    const std::string& key_name(KeyId key) const { return key_names_[static_cast<std::size_t>(key)]; }
+    std::string_view key_name(KeyId key) const { return symbols_.keys.text(key); }
 
 private:
     struct TaskEntry {
@@ -143,14 +154,16 @@ private:
 
     Status fail(Status code, int32_t element = -1, ElementKind element_kind = ElementKind::None);
     Status add_task(std::string_view id, TaskKind kind, TaskId& out);
-    bool is_key(KeyId key) const { return key >= 0 && static_cast<std::size_t>(key) < key_names_.size(); }
+    bool is_key(KeyId key) const { return symbols_.keys.contains(key); }
+    bool is_valid_value(const Value& value) const {
+        return value.kind() != ValueKind::String || symbols_.strings.contains(value.as_string());
+    }
     bool is_kind(TaskId task, TaskKind kind) const {
         return is_task(task) && tasks_[static_cast<std::size_t>(task)].kind == kind;
     }
     Primitive& primitive_mut(TaskId task);
 
-    std::unordered_map<std::string, KeyId> key_ids_;
-    std::vector<std::string> key_names_;
+    Symbols symbols_;
     std::unordered_map<std::string, int32_t> element_ids_;
     std::vector<TaskEntry> tasks_;
     std::vector<Primitive> primitives_;

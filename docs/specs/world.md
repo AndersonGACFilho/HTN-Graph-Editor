@@ -215,3 +215,53 @@ The spec raises `ValueError` for kind errors and division by zero and `ZeroDivis
   `InvalidOperationException`; a null key throws `ArgumentNullException`.
 - `GetEntries` and `ToString` list keys in ordinal order where the spec prints insertion order,
   which affects text only.
+
+### Native
+
+The native core (`native/core`, namespace `htn`, [native](native.md)) implements rules 1 to 42 with
+the same results and messages as the C# core (#60); `HtnGraph.Tests.Native.WorldValueParityTests`
+evaluates every worked example of rules 8 and 12 to 17, and the Float texts of rule 22, in both
+cores through the Unity adapter.
+
+- **Types.** `htn::Value` (kind `htn::ValueKind`, one 64-bit payload: Bool 0/1, Int, the Float's
+  bits, a String's interned id), `htn::ConditionOp`, `htn::EffectOp`, `htn::to_symbol` /
+  `htn::try_parse_condition` / `htn::try_parse_effect` (rule 4; an operator outside the enum has an
+  empty symbol), `htn::compare_values` and `htn::apply_operator` (Compare and Apply),
+  `Value::strict_equals` and `Value::hash` (rules 19 and 20), `htn::WorldState` and the RAII
+  `htn::Trial`.
+- **Errors.** Nothing throws: a failure is an `htn::Status` (`Type` for the kind errors and the
+  complex power, `DivideByZero`, `Overflow`, `Argument` for a repeated entry key or an operator
+  outside the enum, `InvalidOperation` for trial misuse) plus an `ErrorInfo` whose `message` the
+  core formats with the exact text of Errors above. Adapters map the status to their error type and
+  keep the message. Trial misuse (rules 30 and 31) is reported, not a programming error: committing
+  a closed trial or trial id 0 returns `InvalidOperation` (`The trial is not open`), closing a trial
+  that is not the innermost returns `InvalidOperation` (`Trials must be disposed in reverse order of
+  creation`) and changes nothing. A `Trial` closed out of order by its destructor stays open.
+- **Keys.** A key is interned once in the domain and used as a dense id; a state has one slot per
+  domain key. Any UTF-8 text is a key, the empty one included, and keys compare byte for byte, so
+  keys differing in case are distinct (rule 25). Entries and text order keys as C#'s ordinal
+  comparison does (UTF-16 code units: characters above U+FFFF sort before U+E000 to U+FFFF).
+- **Strings.** A domain interns its String literals before it freezes (ids `0..N-1`). A state
+  interns any other text it receives into its own append-only overflow pool (ids `N` and up),
+  looking in the domain first, so equal text has equal id within a state and String `=` is id
+  equality; content equality and text compare overflow strings by text. Text is UTF-8, compared
+  byte for byte, which gives the same equality as C#'s ordinal comparison.
+- **Copies.** `WorldState::assign` copies values and the overflow pool into an existing state of
+  the same domain, reusing its capacity, so the planner's per-plan copy does not allocate after
+  warm-up (native tests count `operator new`); the copy has no open trial, an empty log and version
+  0 (rule 35).
+- **Float text (rule 22).** The C# core's `ToString("R", InvariantCulture)` on Unity's runtime
+  (Mono class libraries) writes 15 significant digits when they read back as the same double, else
+  17, rounding half away from zero, with an exponent form (`1E+15`, `1E-05`, at least two exponent
+  digits) when the decimal point falls after the precision or four or more places before the first
+  digit; both zeros print `0`. The native core reproduces that rule with exact arithmetic
+  (`std::to_chars`), independent of the process locale, so `1.0 / 3.0` prints
+  `0.33333333333333331` in both cores. Mono's own formatting and parsing are not correctly
+  rounded: for about 1 double in 2,800 (145 of 399,953 sampled across all magnitudes, among them
+  `822.20711`) Mono decides that the 15-digit text does not read back and prints 17 digits
+  (`822.20710999999994`) where the native core prints 15 (`822.20711`), or the reverse; both texts
+  read back as the same double. This affects text only (messages of `**` errors and state text),
+  never a value or a comparison.
+- **Allocation.** Compare and Apply on numbers, `begin_trial`, `set` on an existing key,
+  `commit_trial` and `close_trial` allocate nothing after warm-up (rules 23 and 40), checked by
+  counting `operator new` in the native test binary. Error paths allocate their message.

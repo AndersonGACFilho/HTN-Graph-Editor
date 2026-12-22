@@ -1,8 +1,10 @@
 // Status codes and error details returned by the core. The core never throws: every
-// failure is a Status plus an ErrorInfo that adapters turn into their engine's messages.
+// failure is a Status plus an ErrorInfo whose message the core formats, so every engine shows
+// the same text; adapters only map the status to their engine's error type.
 #pragma once
 
 #include <cstdint>
+#include <string>
 
 namespace htn {
 
@@ -22,6 +24,8 @@ enum class Status : int32_t {
     Frozen = -10,
     Unsupported = -11,
     Reentrant = -12,
+    DivideByZero = -13,
+    InvalidOperation = -14,
 };
 
 /** What ErrorInfo::element refers to. Values equal the C ABI's HTN_ELEMENT_* codes. */
@@ -55,6 +59,11 @@ struct ErrorInfo {
     /** Overflow operands, or the code a callback returned in `a`. */
     int64_t a = 0;
     int64_t b = 0;
+    /**
+     * Text of the failure, exactly as the C# core words it (world values, world state, missing
+     * keys); empty for failures whose text the adapter builds (IDs, frozen domain, callbacks).
+     */
+    std::string message;
 };
 
 }  // namespace htn

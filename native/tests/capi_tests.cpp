@@ -1,6 +1,6 @@
-// Conformance fixture 01-key-door-single-plan through the C ABI. The domain and the expected
-// plan are transcribed from conformance/fixtures/01-key-door-single-plan.json; a fixture
-// loader belongs to the native conformance runner, not to this skeleton.
+// The C ABI: conformance fixture 01-key-door-single-plan (the domain and the expected plan are
+// transcribed from conformance/fixtures/01-key-door-single-plan.json; a fixture loader belongs
+// to the native conformance runner), then values, strings, trials and error messages.
 #include <cstring>
 #include <map>
 #include <string>
@@ -309,3 +309,238 @@ HTN_TEST(Capi_StateGetOnMissingKey_ReturnsZero) {
 }
 
 HTN_TEST(Capi_HeaderCompiledAsC_ReportsTheAbiVersion) { HTN_CHECK(htn_c_header_abi_version() == htn_abi_version()); }
+
+namespace {
+
+htn_value int_value(int64_t i) {
+    htn_value v{};
+    v.kind = HTN_KIND_INT;
+    v.u.i = i;
+    return v;
+}
+
+htn_value float_value(double f) {
+    htn_value v{};
+    v.kind = HTN_KIND_FLOAT;
+    v.u.f = f;
+    return v;
+}
+
+htn_value string_value(int32_t id) {
+    htn_value v{};
+    v.kind = HTN_KIND_STRING;
+    v.u.i = id;
+    return v;
+}
+
+// A frozen domain with keys "name" (0) and "gold" (1), the literal "guard" (0), and one state.
+struct StringWorld {
+    htn_domain* domain = htn_domain_create();
+    htn_state* state = nullptr;
+    int32_t name = -1;
+    int32_t gold = -1;
+    int32_t guard = -1;
+
+    StringWorld() {
+        htn_domain_intern_key(domain, "name", &name);
+        htn_domain_intern_key(domain, "gold", &gold);
+        htn_domain_intern_string(domain, "guard", &guard);
+        state = htn_state_create(domain);
+    }
+
+    ~StringWorld() {
+        htn_state_destroy(state);
+        htn_domain_destroy(domain);
+    }
+
+    std::string message() const {
+        char buffer[256];
+        int32_t length = 0;
+        htn_state_last_error_message(state, buffer, 256, &length);
+        return std::string(buffer, static_cast<std::size_t>(length));
+    }
+};
+
+}  // namespace
+
+HTN_TEST(Capi_SetStringOfALiteral_ReadsBackTheLiteralId) {
+    StringWorld w;
+    htn_state_set_string(w.state, w.name, "guard");
+    htn_value v{};
+    htn_state_get(w.state, w.name, &v);
+    HTN_CHECK(v.kind == HTN_KIND_STRING && v.u.i == w.guard);
+}
+
+HTN_TEST(Capi_StringUtf8_RuntimeText_CopiesTheText) {
+    StringWorld w;
+    int32_t id = -1;
+    htn_state_intern_string(w.state,
+                            "th\xC3\xAD"
+                            "ef",
+                            &id);
+    char buffer[16];
+    int32_t length = 0;
+    const int32_t status = htn_state_string_utf8(w.state, id, buffer, 16, &length);
+    HTN_CHECK(status == HTN_OK && id == 1 && length == 6
+              && std::strcmp(buffer,
+                             "th\xC3\xAD"
+                             "ef")
+                     == 0);
+}
+
+HTN_TEST(Capi_StringUtf8_SmallBuffer_ReturnsCapacityAndTheLength) {
+    StringWorld w;
+    char buffer[5];
+    int32_t length = 0;
+    const int32_t status = htn_state_string_utf8(w.state, w.guard, buffer, 5, &length);
+    HTN_CHECK(status == HTN_ERR_CAPACITY && length == 5);
+}
+
+HTN_TEST(Capi_ApplyDivideByZero_ReportsTheCoreMessage) {
+    StringWorld w;
+    const htn_value one = int_value(1);
+    const htn_value zero = int_value(0);
+    htn_value out{};
+    const int32_t status = htn_state_apply(w.state, &one, HTN_EFFECT_DIVIDE, &zero, &out);
+    HTN_CHECK(status == HTN_ERR_DIVIDE_BY_ZERO && w.message() == "Cannot divide by zero");
+}
+
+HTN_TEST(Capi_ApplyFloorDivide_ReturnsTheFlooredInt) {
+    StringWorld w;
+    const htn_value a = int_value(-7);
+    const htn_value b = int_value(2);
+    htn_value out{};
+    htn_state_apply(w.state, &a, HTN_EFFECT_FLOOR_DIVIDE, &b, &out);
+    HTN_CHECK(out.kind == HTN_KIND_INT && out.u.i == -4);
+}
+
+HTN_TEST(Capi_CompareOrderingOnString_IsTypeErrorWithMessage) {
+    StringWorld w;
+    const htn_value text = string_value(w.guard);
+    const htn_value one = int_value(1);
+    int32_t result = -1;
+    const int32_t status = htn_state_compare(w.state, &text, HTN_COND_LESS, &one, &result);
+    HTN_CHECK(status == HTN_ERR_TYPE && w.message() == "Operator '<' requires numeric values. Got String and Int.");
+}
+
+HTN_TEST(Capi_CompareUnknownStringId_IsArgument) {
+    StringWorld w;
+    const htn_value text = string_value(7);
+    int32_t result = -1;
+    HTN_CHECK(htn_state_compare(w.state, &text, HTN_COND_EQUAL, &text, &result) == HTN_ERR_ARGUMENT);
+}
+
+HTN_TEST(Capi_CloseOuterTrialFirst_IsInvalidOperationWithMessage) {
+    StringWorld w;
+    int64_t outer = 0;
+    int64_t inner = 0;
+    htn_state_begin_trial(w.state, &outer);
+    htn_state_begin_trial(w.state, &inner);
+    const int32_t status = htn_state_close_trial(w.state, outer);
+    HTN_CHECK(status == HTN_ERR_INVALID_OPERATION && htn_state_trial_depth(w.state) == 2
+              && w.message() == "Trials must be disposed in reverse order of creation");
+}
+
+HTN_TEST(Capi_RolledBackTrial_RestoresTheStateAndBumpsTheVersionOnce) {
+    StringWorld w;
+    const htn_value one = int_value(1);
+    htn_state_set(w.state, w.gold, &one);
+    int64_t trial = 0;
+    htn_state_begin_trial(w.state, &trial);
+    htn_state_set_string(w.state, w.name, "bob");
+    htn_state_set(w.state, w.gold, &one);
+    htn_state_close_trial(w.state, trial);
+    int64_t version = 0;
+    htn_state_version(w.state, &version);
+    HTN_CHECK(htn_state_count(w.state) == 1 && version == 4 && htn_state_trial_open(w.state, trial) == 0);
+}
+
+HTN_TEST(Capi_StateCopy_KeepsOverflowStringsAndStartsAtVersionZero) {
+    StringWorld w;
+    htn_state_set_string(w.state, w.name, "bob");
+    htn_state* copy = htn_state_copy(w.state);
+    htn_value v{};
+    htn_state_get(copy, w.name, &v);
+    char buffer[8];
+    int32_t length = 0;
+    htn_state_string_utf8(copy, static_cast<int32_t>(v.u.i), buffer, 8, &length);
+    int64_t version = -1;
+    htn_state_version(copy, &version);
+    HTN_CHECK(std::strcmp(buffer, "bob") == 0 && version == 0);
+    htn_state_destroy(copy);
+}
+
+HTN_TEST(Capi_ValueText_Float_IsTheCSharpText) {
+    StringWorld w;
+    const htn_value third = float_value(1.0 / 3.0);
+    char buffer[32];
+    int32_t length = 0;
+    htn_state_value_text_utf8(w.state, &third, buffer, 32, &length);
+    HTN_CHECK(std::strcmp(buffer, "0.33333333333333331") == 0);
+}
+
+HTN_TEST(Capi_StateText_ListsKeysInOrdinalOrder) {
+    StringWorld w;
+    const htn_value two = float_value(2.0);
+    htn_state_set(w.state, w.gold, &two);
+    htn_state_set_string(w.state, w.name, "guard");
+    char buffer[64];
+    int32_t length = 0;
+    htn_state_text_utf8(w.state, buffer, 64, &length);
+    HTN_CHECK(std::strcmp(buffer, "WorldState(gold: 2.0, name: guard)") == 0);
+}
+
+HTN_TEST(Capi_MultiplyEffectInAPlan_WritesTheProduct) {
+    htn_domain* domain = htn_domain_create();
+    int32_t gold = -1, triple = -1;
+    htn_domain_intern_key(domain, "gold", &gold);
+    htn_domain_add_primitive(domain, "triple", &triple);
+    const htn_value three = int_value(3);
+    const htn_value two = int_value(2);
+    const int32_t added = htn_primitive_add_effect(domain, triple, gold, HTN_EFFECT_MULTIPLY, &three, &two);
+    htn_state* state = htn_state_create(domain);
+    htn_planner* planner = htn_planner_create(domain, 64);
+    const int32_t status = htn_plan(planner, state, &triple, 1, nullptr);
+    HTN_CHECK(added == HTN_OK && status == HTN_OK && htn_planner_planned_roots(planner) == 1);
+    htn_planner_destroy(planner);
+    htn_state_destroy(state);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_PlannerOverflow_ReportsTheCoreMessage) {
+    htn_domain* domain = htn_domain_create();
+    int32_t gold = -1, earn = -1;
+    htn_domain_intern_key(domain, "gold", &gold);
+    htn_domain_add_primitive(domain, "earn", &earn);
+    const htn_value two = int_value(2);
+    htn_primitive_add_effect(domain, earn, gold, HTN_EFFECT_POWER, &two, nullptr);
+    htn_state* state = htn_state_create(domain);
+    const htn_value big = int_value(INT64_MAX);
+    htn_state_set(state, gold, &big);
+    htn_planner* planner = htn_planner_create(domain, 64);
+    const int32_t status = htn_plan(planner, state, &earn, 1, nullptr);
+    char buffer[128];
+    int32_t length = 0;
+    htn_planner_last_error_message(planner, buffer, 128, &length);
+    HTN_CHECK(status == HTN_ERR_OVERFLOW
+              && std::strcmp(buffer, "Operator '**' overflows a 64-bit integer: 9223372036854775807 ** 2.") == 0);
+    htn_planner_destroy(planner);
+    htn_state_destroy(state);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_EffectOperatorOutsideTheEnum_IsArgument) {
+    htn_domain* domain = htn_domain_create();
+    int32_t gold = -1, earn = -1;
+    htn_domain_intern_key(domain, "gold", &gold);
+    htn_domain_add_primitive(domain, "earn", &earn);
+    const htn_value one = int_value(1);
+    HTN_CHECK(htn_primitive_add_effect(domain, earn, gold, HTN_EFFECT_NOT + 1, &one, nullptr) == HTN_ERR_ARGUMENT);
+    htn_domain_destroy(domain);
+}
+
+HTN_TEST(Capi_InternStringAfterFreezing_IsFrozen) {
+    StringWorld w;
+    int32_t id = -1;
+    HTN_CHECK(htn_domain_intern_string(w.domain, "late", &id) == HTN_ERR_FROZEN);
+}

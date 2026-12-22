@@ -94,7 +94,9 @@ namespace HtnGraph.Native
                 _records.Clear();
                 PlannedRoots = 0;
                 HtnNative.PlannerLastError(handle, out var error);
-                var exception = NativeErrors.ForStatus(status, error, _domain, captured);
+                var message = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                    => HtnNative.PlannerLastErrorMessage(handle, buffer, capacity, out length));
+                var exception = NativeErrors.ForStatus(status, error, message, _domain, captured);
                 if (exception == captured)
                 {
                     ExceptionDispatchInfo.Capture(captured).Throw();
