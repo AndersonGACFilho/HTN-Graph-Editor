@@ -43,6 +43,7 @@
     "terminal": { "$ref": "#/$defs/conditions" },
     "maxTicks": { "type": "integer", "minimum": 1, "default": 100 },
     "stallLimit": { "type": "integer", "minimum": 1, "default": 5 },
+    "replanMode": { "type": "string", "enum": ["full", "partial"], "default": "full" },
     "rewards": {
       "type": "object",
       "propertyNames": { "$ref": "#/$defs/taskId" },

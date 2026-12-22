@@ -15,6 +15,9 @@ namespace HtnGraph.Tests.Execution
     {
         private readonly Dictionary<string, Queue<TaskStatus>> _scripts = new Dictionary<string, Queue<TaskStatus>>();
 
+        /// <summary>Replan mode of the agents this kit builds; Full (the spec's behavior) unless a test asks for Partial.</summary>
+        public ReplanMode Mode { get; set; } = ReplanMode.Full;
+
         /// <summary>ID of the agents this kit builds.</summary>
         public string AgentId { get; set; } = "guard";
 
@@ -155,7 +158,7 @@ namespace HtnGraph.Tests.Execution
                 Registry,
                 new AgentContext(AgentId, Blackboard, new Random(1)),
                 roots,
-                options,
+                WithMode(options ?? new HtnAgentOptions()),
                 (plan, state) =>
                 {
                     Validations++;
@@ -166,6 +169,11 @@ namespace HtnGraph.Tests.Execution
             agent.Stopped.Subscribe(Stops.Add);
             agent.BlackboardChanged.Subscribe(Snapshots.Add);
             return agent;
+        }
+
+        private HtnAgentOptions WithMode(HtnAgentOptions options)
+        {
+            return new HtnAgentOptions(options.Goal, options.StallLimit, options.ValidateOnlyWhenChanged, options.PlanningQueue, options.Authority, Mode);
         }
 
         /// <summary>Builds an agent with default options.</summary>

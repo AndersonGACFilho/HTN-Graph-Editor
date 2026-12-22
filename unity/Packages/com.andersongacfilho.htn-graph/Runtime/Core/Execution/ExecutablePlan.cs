@@ -77,6 +77,14 @@ namespace HtnGraph.Execution
             }
         }
 
+        /// <summary>A plan with a given cursor; checks the spans like the public constructor.</summary>
+        internal static ExecutablePlan WithCursor(
+            IReadOnlyList<PrimitiveTask> tasks, IReadOnlyList<MethodDecomposition> decompositions, int executedCount, bool currentStarted)
+        {
+            var plan = new ExecutablePlan(tasks, decompositions);
+            return new ExecutablePlan(plan.Tasks, plan.Decompositions, executedCount, currentStarted);
+        }
+
         /// <summary>Creates a plan from a planning result.</summary>
         /// <param name="result">The planning result.</param>
         /// <returns>The plan.</returns>

@@ -240,6 +240,12 @@ namespace HtnGraph.Tests.Conformance
                 ConditionsShape(Optional(root, "terminal", JTokenType.Object));
                 IntegerField(root, "maxTicks", required: false);
                 IntegerField(root, "stallLimit", required: false);
+                var replanMode = Optional(root, "replanMode", JTokenType.String);
+                if (replanMode != null && (string)replanMode != "full" && (string)replanMode != "partial")
+                {
+                    throw Error(PathOf(replanMode), "unknown replan mode '" + (string)replanMode + "'; expected full or partial");
+                }
+
                 foreach (var reward in Properties(Optional(root, "rewards", JTokenType.Object)))
                 {
                     Number(reward.Value);
@@ -599,7 +605,8 @@ namespace HtnGraph.Tests.Conformance
                     root["maxTicks"] == null ? DefaultMaxTicks : (int)root["maxTicks"],
                     root["stallLimit"] == null ? DefaultStallLimit : (int)root["stallLimit"],
                     rewards,
-                    expected);
+                    expected,
+                    (string)root["replanMode"] ?? "full");
             }
 
             private static ScenarioStrategy Strategy(JToken strategy)

@@ -15,13 +15,15 @@ namespace HtnGraph.Execution
         /// <param name="validateOnlyWhenChanged">Validate only when the blackboard changed or an action ended (true), or on every tick.</param>
         /// <param name="planningQueue">Queue the agent plans through; null plans immediately.</param>
         /// <param name="authority">Authority consulted every tick; null means LocalAuthority.Instance.</param>
+        /// <param name="replanMode">How a plan that stopped being valid is repaired; Full reproduces the spec.</param>
         /// <exception cref="ArgumentOutOfRangeException">stallLimit is below 1.</exception>
         public HtnAgentOptions(
             Constraint goal = null,
             int stallLimit = DefaultStallLimit,
             bool validateOnlyWhenChanged = true,
             PlanningQueue planningQueue = null,
-            IAuthority authority = null)
+            IAuthority authority = null,
+            ReplanMode replanMode = ReplanMode.Partial)
         {
             if (stallLimit < 1)
             {
@@ -33,6 +35,7 @@ namespace HtnGraph.Execution
             ValidateOnlyWhenChanged = validateOnlyWhenChanged;
             PlanningQueue = planningQueue;
             Authority = authority ?? LocalAuthority.Instance;
+            ReplanMode = replanMode;
         }
 
         /// <summary>Goal condition group, or null.</summary>
@@ -49,5 +52,8 @@ namespace HtnGraph.Execution
 
         /// <summary>Authority consulted every tick.</summary>
         public IAuthority Authority { get; }
+
+        /// <summary>How a plan that stopped being valid is repaired.</summary>
+        public ReplanMode ReplanMode { get; }
     }
 }
