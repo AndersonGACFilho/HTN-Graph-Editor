@@ -4,8 +4,8 @@ Date: 2026-12-22
 
 ## Status
 
-Proposed (revisits the "native C++ core" alternative that [0001](0001-core-is-engine-agnostic-csharp.md)
-rejected without measurements)
+Accepted (2026-12-22). Supersedes the "native C++ core" rejection in the alternatives of
+[0001](0001-core-is-engine-agnostic-csharp.md), which was made without measurements.
 
 ## Context
 
@@ -54,7 +54,8 @@ logic (a C# `Constraint.Custom` or a C# `[UnmanagedCallersOnly]` callback called
 
 ## Decision
 
-Proposed, for the maintainer to accept or reject:
+Accepted by the maintainer, with the condition of the Recommendation below (the first native-core
+issue proves the Unity side end to end before the C# core is replaced):
 
 1. **Core.** The planner, world state, conditions, effects, domain, validation, execution, events,
    partial replanning, cost, preferences, HDDL and the learning feature encoding move to one library in
