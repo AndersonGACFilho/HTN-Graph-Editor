@@ -69,6 +69,20 @@ Tests/EditMode/     HtnGraph.Tests.EditMode     EditMode tests of the three asse
 Tests/Conformance/  HtnGraph.Tests.Conformance  conformance runner; sees only HtnGraph.Runtime
 ```
 
+### Unreal plugin
+
+The plugin is `unreal/Plugins/HtnGraph/`, split into four modules (Unreal Engine 5.9):
+
+```text
+Source/HtnGraphCore/    Runtime  C++ mirror of HtnGraph.Runtime; depends only on Core (no UObject, no Engine)
+Source/HtnGraph/        Runtime  UObjects, components, assets, Blueprint exposure; never an editor module
+Source/HtnGraphEditor/  Editor   EdGraph editor and debugger; never loaded in a game build
+Source/HtnGraphTests/   Editor   automation specs only; exports nothing
+```
+
+Open `unreal/HtnGraphHost.uproject` with Unreal Engine 5.9 (in Rider, or by building
+`HtnGraphHostEditor` and starting the editor).
+
 The public repository builds and runs without `learning/`. The learning module
 plugs in only through public extension points: the method selection strategy,
 preference sources, the debugger data interface and the experience log.
