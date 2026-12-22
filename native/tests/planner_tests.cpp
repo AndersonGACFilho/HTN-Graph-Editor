@@ -1,39 +1,46 @@
+// The planner over constraints and effect sets referenced by primitives and methods.
 #include <memory>
 #include <vector>
 
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
 #include "allocation_counter.hpp"
+#include "logic_support.hpp"
 #include "test_framework.hpp"
 
-using htn::Condition;
-using htn::ConditionOp;
 using htn::Domain;
-using htn::Effect;
-using htn::EffectOp;
 using htn::Planner;
 using htn::Status;
 using htn::Value;
 
 namespace {
 
-// Free logic that returns a fixed result and counts its calls.
-class FixedFreeLogic final : public htn::FreeLogic {
-public:
-    FixedFreeLogic(int32_t result, int* calls) : result_(result), calls_(calls) {}
+// A constraint `name` of the domain holding `key op value`.
+htn::ConstraintId constraint(Domain& domain, const char* name, htn::KeyId key, htn::ConditionOp op,
+                             const Value& value) {
+    htn::ConstraintId id = -1;
+    domain.add_constraint(name, htn::ConditionListBuilder(domain.symbols()).append(key, op, value), id);
+    return id;
+}
 
-    int32_t check(const htn::WorldState&, void*) const override {
-        ++*calls_;
-        return result_;
-    }
+// An effect set `name` of the domain holding `key op operand`.
+htn::EffectSetId effect_set(Domain& domain, const char* name, htn::KeyId key, htn::EffectOp op, const Value& operand) {
+    htn::EffectSetId id = -1;
+    domain.add_effect_set(name, static_cast<int32_t>(htn::EffectType::PlanOnly),
+                          htn::EffectListBuilder(domain.symbols()).append(key, op, operand), id);
+    return id;
+}
 
-private:
-    int32_t result_;
-    int* calls_;
-};
+// A free-logic constraint `name` of the domain answering `result`, counting its calls.
+htn::ConstraintId fixed(Domain& domain, const char* name, int32_t result, int* calls) {
+    htn::ConstraintId id = -1;
+    domain.add_opaque_constraint(name, std::make_shared<htn_test::FixedCheck>(result, calls),
+                                 htn::FreeLogicKind::Lambda, "planner_tests.cpp", 1, id);
+    return id;
+}
 
 // Domain: root `r` with methods r.first [deep, fails at its second step] and r.second [b].
-// `a` writes x = 1 and always plans; `never` requires x = 2; `b` requires x missing.
+// `a` writes x = 1 and always plans; `never` requires x = 2; `b` requires x != 1.
 struct BacktrackDomain {
     Domain domain;
     htn::KeyId x = -1;
@@ -45,9 +52,11 @@ struct BacktrackDomain {
         domain.add_primitive("a", a);
         domain.add_primitive("never", never);
         domain.add_primitive("b", b);
-        domain.add_primitive_effect(a, Effect{x, EffectOp::Set, Value::from_int(1), false, Value()});
-        domain.add_primitive_condition(never, Condition{x, ConditionOp::Equal, Value::from_int(2)});
-        domain.add_primitive_condition(b, Condition{x, ConditionOp::NotEqual, Value::from_int(1)});
+        domain.add_primitive_effect_set(a, effect_set(domain, "Set x", x, htn::EffectOp::Set, Value::from_int(1)));
+        domain.add_primitive_constraint(never,
+                                        constraint(domain, "x is 2", x, htn::ConditionOp::Equal, Value::from_int(2)));
+        domain.add_primitive_constraint(
+            b, constraint(domain, "x is not 1", x, htn::ConditionOp::NotEqual, Value::from_int(1)));
         domain.add_compound("r", root);
         domain.add_method(root, "r.first", first);
         domain.add_method_subtask(first, a);
@@ -112,7 +121,7 @@ HTN_TEST(Planner_FreeLogicReturningZero_MakesTheMethodInfeasible) {
     other.add_primitive("b", b);
     other.add_compound("r", root);
     other.add_method(root, "r.gated", gated);
-    other.add_method_free_logic(gated, std::make_unique<FixedFreeLogic>(0, &calls));
+    other.add_method_constraint(gated, fixed(other, "Gate", 0, &calls));
     other.add_method(root, "r.fallback", fallback);
     other.add_method_subtask(fallback, b);
     other.freeze();
@@ -130,13 +139,14 @@ HTN_TEST(Planner_FreeLogicReturningNegative_FailsWithCallbackStatus) {
     int calls = 0;
     domain.add_compound("r", root);
     domain.add_method(root, "r.gated", gated);
-    domain.add_method_free_logic(gated, std::make_unique<FixedFreeLogic>(-7, &calls));
+    domain.add_method_constraint(gated, fixed(domain, "Gate", -7, &calls));
     domain.freeze();
     Planner planner(domain, Planner::kDefaultDepth);
     htn::WorldState state(domain.symbols());
     const htn::TaskId roots[] = {root};
     const Status status = planner.plan(state, roots);
-    HTN_CHECK(status == Status::Callback && planner.last_error().a == -7 && planner.last_error().element == gated);
+    HTN_CHECK(status == Status::Callback && planner.last_error().a == -7 && planner.last_error().element == gated
+              && planner.last_error().group == 0 && planner.last_error().group_kind == htn::GroupKind::Constraint);
 }
 
 HTN_TEST(Domain_InvalidTaskId_IsRejected) {
@@ -201,9 +211,117 @@ HTN_TEST(Domain_EmptyKeyName_IsInterned) {
 HTN_TEST(Domain_EffectWithUnknownStringId_IsRejected) {
     Domain domain;
     htn::KeyId key = -1;
-    htn::TaskId task = -1;
     domain.intern_key("name", key);
-    domain.add_primitive("rename", task);
-    const htn::Effect effect{key, htn::EffectOp::Set, Value::from_string(0), false, Value()};
-    HTN_CHECK(domain.add_primitive_effect(task, effect) == Status::Argument);
+    htn::EffectSetId id = -1;
+    const Status status = domain.add_effect_set(
+        "Rename", 0, htn::EffectListBuilder(domain.symbols()).set(key, Value::from_string(0)), id);
+    HTN_CHECK(status == Status::Argument && domain.last_error().argument == htn::ArgumentKind::Value);
+}
+
+HTN_TEST(Domain_DuplicateConstraintName_IsRejectedWithTheLibraryMessage) {
+    Domain domain;
+    htn::KeyId key = -1;
+    domain.intern_key("x", key);
+    constraint(domain, "Ready", key, htn::ConditionOp::Equal, Value::from_int(1));
+    htn::ConstraintId id = -1;
+    const Status status = domain.add_constraint("Ready", htn::ConditionListBuilder(domain.symbols()), id);
+    HTN_CHECK(status == Status::Argument && domain.last_error().message == "Duplicate constraint name 'Ready'");
+}
+
+HTN_TEST(Domain_ConstraintAfterFreeze_IsFrozen) {
+    Domain domain;
+    domain.freeze();
+    htn::ConstraintId id = -1;
+    HTN_CHECK(domain.add_constraint("Late", htn::ConditionListBuilder(domain.symbols()), id) == Status::Frozen);
+}
+
+HTN_TEST(Domain_MethodConstraintOutsideTheLibrary_IsArgument) {
+    Domain domain;
+    htn::TaskId root = -1;
+    htn::MethodId method = -1;
+    domain.add_compound("r", root);
+    domain.add_method(root, "r.m", method);
+    HTN_CHECK(domain.add_method_constraint(method, 3) == Status::Argument);
+}
+
+namespace {
+
+// Effect logic that writes x = 7 through set (so the method's trial undoes it), counting its calls.
+class WritesSeven final : public htn::EffectLogic {
+public:
+    explicit WritesSeven(htn::KeyId key) : key_(key) {}
+
+    int32_t apply(htn::WorldState& state, void*) const override {
+        state.set(key_, Value::from_int(7));
+        return 0;
+    }
+
+    bool equals(const htn::EffectLogic& other) const override { return &other == this; }
+
+private:
+    htn::KeyId key_;
+};
+
+// Constraint logic that writes through a cast.
+class Writes final : public htn::ConstraintLogic {
+public:
+    explicit Writes(htn::KeyId key) : key_(key) {}
+
+    int32_t check(const htn::WorldState& state, void*) const override {
+        const_cast<htn::WorldState&>(state).set(key_, Value::from_int(1));
+        return 1;
+    }
+
+    bool equals(const htn::ConstraintLogic& other) const override { return &other == this; }
+
+private:
+    htn::KeyId key_;
+};
+
+}  // namespace
+
+HTN_TEST(Planner_FreeLogicEffectSet_IsSeenByLaterPreconditions) {
+    Domain domain;
+    htn::KeyId x = -1;
+    htn::TaskId write = -1, check = -1, root = -1;
+    htn::MethodId method = -1;
+    domain.intern_key("x", x);
+    domain.add_primitive("write", write);
+    domain.add_primitive("check", check);
+    htn::EffectSetId sevens = -1;
+    domain.add_opaque_effect_set("Sevens", 0, std::make_shared<WritesSeven>(x), htn::FreeLogicKind::Lambda, "", 0,
+                                 sevens);
+    domain.add_primitive_effect_set(write, sevens);
+    domain.add_primitive_constraint(check,
+                                    constraint(domain, "x is 7", x, htn::ConditionOp::Equal, Value::from_int(7)));
+    domain.add_compound("r", root);
+    domain.add_method(root, "r.m", method);
+    domain.add_method_subtask(method, write);
+    domain.add_method_subtask(method, check);
+    domain.freeze();
+    Planner planner(domain, Planner::kDefaultDepth);
+    htn::WorldState state(domain.symbols());
+    const htn::TaskId roots[] = {root};
+    HTN_CHECK(planner.plan(state, roots) == Status::Ok && planner.tasks().size() == 2 && !state.has(x));
+}
+
+HTN_TEST(Planner_ConstraintWritingTheState_FailsWithTheCoreMessage) {
+    Domain domain;
+    htn::KeyId x = -1;
+    htn::TaskId task = -1;
+    domain.intern_key("x", x);
+    domain.add_primitive("t", task);
+    htn::ConstraintId sneaky = -1;
+    domain.add_opaque_constraint("Sneaky", std::make_shared<Writes>(x), htn::FreeLogicKind::Class, "Game.Sneaky", 0,
+                                 sneaky);
+    domain.add_primitive_constraint(task, sneaky);
+    domain.freeze();
+    Planner planner(domain, Planner::kDefaultDepth);
+    htn::WorldState state(domain.symbols());
+    const htn::TaskId roots[] = {task};
+    const Status status = planner.plan(state, roots);
+    HTN_CHECK(status == Status::InvalidOperation && planner.last_error().element == task
+              && planner.last_error().message
+                     == "Free-logic constraint 'Sneaky' (class Game.Sneaky) changed the world state; constraints must "
+                        "only read it.");
 }

@@ -35,4 +35,14 @@ void append_int(std::string& out, int64_t value);
  */
 bool ordinal_less(std::string_view left, std::string_view right);
 
+/**
+ * `text` without leading and trailing white space, as C#'s string.Trim removes it (char.IsWhiteSpace:
+ * U+0009 to U+000D, U+0020, U+0085, U+00A0, U+1680, U+2000 to U+200A, U+2028, U+2029, U+202F,
+ * U+205F, U+3000). Invalid UTF-8 counts as text. Empty when `text` is blank.
+ */
+std::string_view trim_whitespace(std::string_view text);
+
+/** The file name of a path, as C#'s Path.GetFileName finds it on this platform ('/' and, on Windows, '\\' and ':'). */
+std::string_view file_name(std::string_view path);
+
 }  // namespace htn

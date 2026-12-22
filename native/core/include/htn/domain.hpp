@@ -1,5 +1,5 @@
-// Domain: interned keys, primitive and compound tasks, methods. Built once, then frozen
-// and shared read-only.
+// Domain: interned keys and literals, its constraint and effect set libraries, primitive and
+// compound tasks, methods. Built once, then frozen and shared read-only.
 #pragma once
 
 #include <cstddef>
@@ -11,6 +11,9 @@
 #include <vector>
 
 #include "htn/conditions.hpp"
+#include "htn/constraints.hpp"
+#include "htn/effects.hpp"
+#include "htn/free_logic.hpp"
 #include "htn/status.hpp"
 #include "htn/string_pool.hpp"
 
@@ -28,24 +31,18 @@ enum class TaskKind : int32_t {
     Compound = 1,
 };
 
-/** One method precondition: a data condition or free logic, evaluated in declaration order. */
-struct Precondition {
-    Condition condition;
-    const FreeLogic* free_logic = nullptr;
-};
-
-/** A primitive task: preconditions, then effects in order. */
+/** A primitive task: precondition constraints, then effect sets applied in order. */
 struct Primitive {
     std::string id;
-    std::vector<Condition> conditions;
-    std::vector<Effect> effects;
+    std::vector<ConstraintId> preconditions;
+    std::vector<EffectSetId> effect_sets;
 };
 
-/** A method of a compound: preconditions and ordered subtasks (references to tasks). */
+/** A method of a compound: precondition constraints and ordered subtasks (references to tasks). */
 struct Method {
     std::string id;
     TaskId compound = -1;
-    std::vector<Precondition> preconditions;
+    std::vector<ConstraintId> preconditions;
     std::vector<TaskId> subtasks;
 };
 
@@ -86,17 +83,44 @@ public:
     /** Adds a method to `compound`; `id` must be `<compound id>.<segment>`. */
     Status add_method(TaskId compound, std::string_view id, MethodId& out);
 
-    /** Appends a precondition to a primitive. */
-    Status add_primitive_condition(TaskId primitive, const Condition& condition);
+    /**
+     * Adds a data constraint built from `builder` (over this domain's symbols) to the constraint
+     * library: the builder's first failure, then the checks of Constraint::make and
+     * ConstraintLibrary::add; nothing is added on failure.
+     */
+    Status add_constraint(std::string_view name, const ConditionListBuilder& builder, ConstraintId& out);
 
-    /** Appends an effect to a primitive. */
-    Status add_primitive_effect(TaskId primitive, const Effect& effect);
+    /**
+     * Adds a free-logic constraint (Constraint::make_opaque, then ConstraintLibrary::add); the domain
+     * shares the logic.
+     */
+    Status add_opaque_constraint(std::string_view name, std::shared_ptr<const ConstraintLogic> logic,
+                                 FreeLogicKind kind, std::string_view origin, int32_t source_line, ConstraintId& out);
 
-    /** Appends a data precondition to a method. */
-    Status add_method_condition(MethodId method, const Condition& condition);
+    /** Adds a constraint made over this domain's symbols (ConstraintLibrary::add). */
+    Status add_constraint(Constraint constraint, ConstraintId& out);
 
-    /** Appends a free-logic precondition to a method; the domain takes ownership. */
-    Status add_method_free_logic(MethodId method, std::unique_ptr<FreeLogic> free_logic);
+    /**
+     * Adds a data effect set built from `builder` to the effect set library: the builder's first
+     * failure, then the checks of EffectSet::make and EffectLibrary::add.
+     */
+    Status add_effect_set(std::string_view name, int32_t type, const EffectListBuilder& builder, EffectSetId& out);
+
+    /** Adds a free-logic effect set (EffectSet::make_opaque, then EffectLibrary::add). */
+    Status add_opaque_effect_set(std::string_view name, int32_t type, std::shared_ptr<const EffectLogic> logic,
+                                 FreeLogicKind kind, std::string_view origin, int32_t source_line, EffectSetId& out);
+
+    /** Adds an effect set made over this domain's symbols (EffectLibrary::add). */
+    Status add_effect_set(EffectSet effect_set, EffectSetId& out);
+
+    /** Appends a precondition constraint, by reference, to a primitive. */
+    Status add_primitive_constraint(TaskId primitive, ConstraintId constraint);
+
+    /** Appends an effect set, by reference, to a primitive. */
+    Status add_primitive_effect_set(TaskId primitive, EffectSetId effect_set);
+
+    /** Appends a precondition constraint, by reference, to a method. */
+    Status add_method_constraint(MethodId method, ConstraintId constraint);
 
     /** Appends a subtask reference to a method. */
     Status add_method_subtask(MethodId method, TaskId task);
@@ -107,6 +131,12 @@ public:
     /** True once frozen. */
     bool frozen() const { return frozen_; }
 
+    /**
+     * Records a failure found before a construction call reached the domain (the C ABI's malformed
+     * values): Frozen when the domain is frozen, otherwise `code` with `argument`. Returns the status.
+     */
+    Status reject(Status code, ArgumentKind argument);
+
     /** Details of the last failed add_*. */
     const ErrorInfo& last_error() const { return error_; }
 
@@ -115,6 +145,12 @@ public:
 
     /** Key names and String literals; states of this domain read them. */
     const Symbols& symbols() const { return symbols_; }
+
+    /** The constraint library: every constraint of the domain, by id and by name. */
+    const ConstraintLibrary& constraints() const { return constraints_; }
+
+    /** The effect set library: every effect set of the domain, by id and by name. */
+    const EffectLibrary& effect_sets() const { return effect_sets_; }
 
     /** Number of tasks. */
     std::size_t task_count() const { return tasks_.size(); }
@@ -154,10 +190,7 @@ private:
 
     Status fail(Status code, int32_t element = -1, ElementKind element_kind = ElementKind::None);
     Status add_task(std::string_view id, TaskKind kind, TaskId& out);
-    bool is_key(KeyId key) const { return symbols_.keys.contains(key); }
-    bool is_valid_value(const Value& value) const {
-        return value.kind() != ValueKind::String || symbols_.strings.contains(value.as_string());
-    }
+    Status fail_with(const ErrorInfo& error);
     bool is_kind(TaskId task, TaskKind kind) const {
         return is_task(task) && tasks_[static_cast<std::size_t>(task)].kind == kind;
     }
@@ -169,7 +202,8 @@ private:
     std::vector<Primitive> primitives_;
     std::vector<Compound> compounds_;
     std::vector<Method> methods_;
-    std::vector<std::unique_ptr<FreeLogic>> free_logic_;
+    ConstraintLibrary constraints_;
+    EffectLibrary effect_sets_;
     ErrorInfo error_;
     bool frozen_ = false;
 };

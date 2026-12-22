@@ -35,7 +35,10 @@ endfunction()
 
 set(HTN_CORE_SOURCES
     core/src/conditions.cpp
+    core/src/constraints.cpp
     core/src/domain.cpp
+    core/src/effects.cpp
+    core/src/free_logic.cpp
     core/src/operators.cpp
     core/src/planner.cpp
     core/src/string_pool.cpp
@@ -90,6 +93,20 @@ if(HTN_BUILD_TESTS)
         tests/string_pool_tests.cpp
         tests/text_tests.cpp
         tests/conditions_tests.cpp
+        tests/condition_tests.cpp
+        tests/constraint_tests.cpp
+        tests/condition_list_builder_tests.cpp
+        tests/constraint_evaluation_tests.cpp
+        tests/constraint_library_tests.cpp
+        tests/free_logic_origin_tests.cpp
+        tests/free_logic_constraint_tests.cpp
+        tests/unsatisfied_condition_free_logic_tests.cpp
+        tests/constraint_evaluation_free_logic_tests.cpp
+        tests/effect_tests.cpp
+        tests/effect_set_tests.cpp
+        tests/effect_list_builder_tests.cpp
+        tests/effect_library_tests.cpp
+        tests/free_logic_effect_set_tests.cpp
         tests/planner_tests.cpp
         tests/capi_tests.cpp
         tests/c_header_check.c)

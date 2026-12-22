@@ -98,6 +98,27 @@ bool decode(std::string_view text, std::size_t at, char32_t& out) {
     return true;
 }
 
+// Length of the UTF-8 sequence led by `lead`; 1 for a byte that cannot lead one.
+std::size_t sequence_length(unsigned char lead) {
+    if ((lead & 0xE0U) == 0xC0U) {
+        return 2;
+    }
+    if ((lead & 0xF0U) == 0xE0U) {
+        return 3;
+    }
+    if ((lead & 0xF8U) == 0xF0U) {
+        return 4;
+    }
+    return 1;
+}
+
+// C#'s char.IsWhiteSpace.
+bool is_white_space(char32_t cp) {
+    return (cp >= 0x09 && cp <= 0x0D) || cp == 0x20 || cp == 0x85 || cp == 0xA0 || cp == 0x1680
+           || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F
+           || cp == 0x3000;
+}
+
 char32_t utf16_order_key(char32_t cp) {
     if (cp < kSurrogateStart || cp >= kSupplementaryStart) {
         return cp;
@@ -230,6 +251,35 @@ bool ordinal_less(std::string_view left, std::string_view right) {
         return utf16_order_key(a) < utf16_order_key(b);
     }
     return static_cast<unsigned char>(left[i]) < static_cast<unsigned char>(right[i]);
+}
+
+std::string_view trim_whitespace(std::string_view text) {
+    std::size_t first = text.size();
+    std::size_t last = 0;
+    std::size_t i = 0;
+    while (i < text.size()) {
+        std::size_t length = sequence_length(static_cast<unsigned char>(text[i]));
+        char32_t cp = 0;
+        const bool valid = decode(text, i, cp);
+        if (!valid) {
+            length = 1;
+        }
+        if (!valid || !is_white_space(cp)) {
+            first = std::min(first, i);
+            last = i + length;
+        }
+        i += length;
+    }
+    return first < last ? text.substr(first, last - first) : std::string_view();
+}
+
+std::string_view file_name(std::string_view path) {
+#if defined(_WIN32)
+    const std::size_t separator = path.find_last_of("/\\:");
+#else
+    const std::size_t separator = path.rfind('/');
+#endif
+    return separator == std::string_view::npos ? path : path.substr(separator + 1);
 }
 
 }  // namespace htn
