@@ -10,6 +10,8 @@ namespace HtnGraph.Execution
     /// <summary>Planned primitive tasks with their decomposition records and an execution cursor; immutable.</summary>
     public sealed class ExecutablePlan
     {
+        private IReadOnlyList<PrimitiveTask> _remainingTasks;
+
         private ExecutablePlan(
             IReadOnlyList<PrimitiveTask> tasks, IReadOnlyList<MethodDecomposition> decompositions, int executedCount, bool currentStarted)
         {
@@ -59,7 +61,8 @@ namespace HtnGraph.Execution
         public PrimitiveTask Current => IsComplete ? null : Tasks[ExecutedCount];
 
         /// <summary>Tasks not yet executed, starting with the current one.</summary>
-        public IReadOnlyList<PrimitiveTask> RemainingTasks => Tasks.Skip(ExecutedCount).ToList();
+        public IReadOnlyList<PrimitiveTask> RemainingTasks =>
+            _remainingTasks ?? (_remainingTasks = new ReadOnlyCollection<PrimitiveTask>(Tasks.Skip(ExecutedCount).ToList()));
 
         /// <summary>Records still relevant to the remaining tasks, rebased on them and flagged as opened or not.</summary>
         public IReadOnlyList<MethodDecomposition> RemainingDecompositions
@@ -103,7 +106,7 @@ namespace HtnGraph.Execution
         public ExecutablePlan StartCurrent()
         {
             RequireCurrent();
-            return new ExecutablePlan(Tasks, Decompositions, ExecutedCount, true);
+            return CurrentStarted ? this : new ExecutablePlan(Tasks, Decompositions, ExecutedCount, true);
         }
 
         /// <summary>Whether execution has entered the span of a record of this plan (absolute indices).</summary>

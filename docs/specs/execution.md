@@ -3,8 +3,8 @@
 ## Scope
 
 How an agent holds and runs a plan: the executable plan with its cursor and opened methods (#19),
-the two-level validation of the remaining plan (#20), and the actions that run primitive tasks
-(#21). The agent tick loop (#22), shared facts and the planning queue (#23), authority (#24),
+the two-level validation of the remaining plan (#20), the actions that run primitive tasks (#21)
+and the agent tick loop (#22). Shared facts and the planning queue (#23), authority (#24),
 partial replanning (#35) and the replan policy (#36) extend this file.
 
 ## Concepts
@@ -19,6 +19,12 @@ partial replanning (#35) and the replan policy (#36) extend this file.
   through a registry and reuses instances from its own pool.
 - **Agent context**: what an action sees of its agent: the blackboard, a seeded generator, the tick
   index and delta time, and runtime services (explicit registrations, then an engine fallback).
+- **Agent**: owns one planner, one blackboard, one action pool and the plan it executes. The
+  ordered root tasks come from game code or a layer above (for example a Behavior Tree), which may
+  replace them at any time; the planner never chooses what the agent pursues.
+- **Replan trigger**: why the agent builds a new plan: `NoPlan`, `PlanCompleted`, `ActionFailed`,
+  `InfeasibleTask`, `UnjustifiedMethod`, `Requested` or `RootTasksChanged`.
+- **Stop reason**: why the agent stopped: `GoalReached`, `NoPlan` or `Stalled`.
 
 ## Behavior
 
@@ -141,6 +147,63 @@ The lifecycle of one execution (`ActionExecution`):
 35. Actions may write the blackboard; the agent treats those writes like any other change (#22).
     Action parameters are passed by the factory in code until the asset format (#42).
 
+### Agent tick
+
+Each tick of a running agent goes through these steps in order:
+
+| Step | What happens |
+|------|--------------|
+| Observe | A blackboard version different from the last one seen is a change (the first tick always is). |
+| Goal | A satisfied goal aborts the running action, empties the plan and stops with `GoalReached`. |
+| Decide | First match: a pending request; a complete plan; a violation found by validation, when due. |
+| Replan | Abort the running action, plan from the roots, raise `PlanChanged`; an empty plan stops with `NoPlan`. |
+| Execute | Tick the current primitive's action once. |
+| Stall | Count consecutive `Failure` statuses; reaching the limit stops with `Stalled`. |
+| Report | Build the tick result and raise `Ticked`. |
+
+36. A stopped agent's tick changes nothing, raises nothing and returns its stop reason with no task.
+    Otherwise the tick count increases and becomes the context's tick index.
+37. A blackboard change raises `BlackboardChanged` with a snapshot. Every write counts, even of an
+    equal value.
+38. Pending requests come from `SetRootTasks` (`RootTasksChanged`), `RequestReplan` and `Resume`
+    (`Requested`) and a `Failure` in the previous tick (`ActionFailed`); the most recent wins. A
+    complete plan triggers `NoPlan` when it has no task and `PlanCompleted` otherwise.
+39. Validation is due when the blackboard changed, when an action ended in the previous tick, or on
+    every tick when `ValidateOnlyWhenChanged` is false. An `InfeasibleTask` or `UnjustifiedMethod`
+    violation replans in the same tick. Skipping validation on the other ticks finds the same
+    violations, since opening a method only removes checks.
+40. Replanning aborts the running action, plans the roots from the blackboard and adopts the
+    result, or the empty plan when it has no task. `PlanChanged` carries the discarded plan with its
+    cursor as it was cut (after a failure, the failed plan with the cursor at the failed task), the
+    new plan, the trigger, the violation and the roots left unplanned. An empty plan is no plan,
+    even when every root planned to a method without subtasks.
+41. Executing rents an instance by the primitive's action ID when none runs. `Running` marks the
+    current task started. `Success` applies only the primitive's `PlanAndExecute` effect sets to the
+    blackboard, returns the instance and advances the plan. `Failure` returns the instance, empties
+    the plan and replans on the next tick.
+42. `Failure` increments the consecutive-failure counter; `Running` and `Success` reset it; ticks
+    that execute nothing leave it. Reaching `StallLimit` (5 by default) stops with `Stalled` after
+    the tick's result is built.
+43. Aborting calls `OnAbort` on a running execution and reports its primitive as `AbortedTask`; an
+    execution not started or already ended is dropped without calling the action.
+44. Stopping raises `Stopped` once and leaves the plan empty. `SetRootTasks`, `RequestReplan` and
+    `Resume` clear a stop; none aborts immediately, the next tick does.
+45. Results: `RemainingPlan` is the pending tasks after the tick, `PlannedTasks` the new plan's tasks
+    when it replanned, and `Message` is `No valid plan.`, `Goal reached.` or
+    `Stalled after <n> failing ticks.` on a stop.
+46. Exceptions from actions, effects, conditions or the planner leave `Tick` unchanged; the agent
+    keeps the state it had at the throw point.
+47. Disposing aborts the running action, empties the plan and makes later calls fail; disposing twice
+    does nothing.
+48. Construction copies the roots and checks that every primitive reachable from them has a
+    registered action; `SetRootTasks` checks the same. A planner belongs to one agent.
+49. Same domain, roots, options, seeds, blackboard writes and action statuses give the same results.
+    A tick that neither replans nor sees a change allocates only its result.
+50. Worked example (conformance case 3): tick 1 plans `[take_detour, cross_detour]` (`NoPlan`) and
+    `take_detour` runs. The harness sets `route_is_dangerous` false. Tick 2 sees the change,
+    validation reports `UnjustifiedMethod` on `reach_exit.safe_route`, the agent aborts
+    `take_detour`, replans `[walk_direct]` (`UnjustifiedMethod`) and executes `walk_direct`.
+
 ## Errors
 
 - Advancing or starting a complete plan: `The plan has no current task.`
@@ -157,6 +220,10 @@ The lifecycle of one execution (`ActionExecution`):
 - Undefined status: `Action '<actionId>' returned undefined status <value>.`
 - Missing service: `Service <name> is not available to agent '<agentId>'.`
 - A negative pool capacity and null arguments are programming errors.
+- Reachable primitives without a registered action: `Primitive tasks [<taskIds>] have no action or
+  use action ids that are not registered: [<actionIds>].` (a missing ID prints as `none`).
+- A planner already owned: `Planner is already owned by agent '<agentId>'.`
+- `stallLimit` below 1 is a programming error; calls after `Dispose` throw `ObjectDisposedException`.
 
 ## Divergences
 
@@ -168,6 +235,13 @@ The lifecycle of one execution (`ActionExecution`):
 - [D-C15-1](divergences.md): actions have start, end and abort hooks around the tick.
 - [D-C15-2](divergences.md): a primitive names its action by ID, resolved per agent.
 - [D-C15-3](divergences.md): actions receive an agent context instead of the world.
+- [D-C16-1](divergences.md): the agent stops itself on a goal, no plan or a stall.
+- [D-C16-2](divergences.md): validation runs when something changed, not every tick.
+- [D-C16-3](divergences.md): `PlanAndExecute` effects write the blackboard on success.
+- [D-C16-4](divergences.md): the running action is aborted before every replan.
+- [D-C16-5](divergences.md): requested replans and root changes.
+- [D-C16-6](divergences.md): the tick that finds no plan raises `Ticked`.
+- [D-C16-7](divergences.md): the blackboard is passed to each planning call.
 - [D-C5-4](divergences.md): a precondition and an invariant on the same key are both checked.
 
 ## Engine notes
@@ -191,3 +265,9 @@ The lifecycle of one execution (`ActionExecution`):
   `Tick`, `Abort`) and `AgentContext` (`AgentId`, `Blackboard`, `Random`, `TickIndex`,
   `DeltaTime`, `SetService`, `TryGet`, `Get`). The Unity layer passes `GetComponent` as the service
   fallback and discovers action classes with `TypeCache` (#26).
+- `HtnAgent(planner, actions, context, rootTasks, options)` with `Tick()`, `SetRootTasks`,
+  `RequestReplan`, `Resume`, `Dispose`, the events `Ticked`, `PlanChanged`, `Stopped` and
+  `BlackboardChanged`, and `Plan`, `CurrentExecution`, `TickCount`, `IsStopped`, `StopReason`.
+  `HtnAgentOptions` (`Goal`, `StallLimit`, `ValidateOnlyWhenChanged`), `AgentTickResult`,
+  `PlanChange`, `ReplanTrigger` and `AgentStopReason`. An internal constructor takes the validation
+  function so tests can count validations. The MonoBehaviour that drives ticks comes with #26.
