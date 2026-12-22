@@ -1,0 +1,77 @@
+name: Unity tests
+
+on:
+  pull_request:
+    paths:
+      - 'unity/**'
+      - 'conformance/**'
+      - '.github/workflows/unity-tests.yml'
+  push:
+    branches:
+      - main
+    paths:
+      - 'unity/**'
+      - 'conformance/**'
+      - '.github/workflows/unity-tests.yml'
+  workflow_dispatch:
+
+concurrency:
+  group: unity-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  editmode:
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Check for a Unity license
+        id: license-check
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+        run: |
+          if [ -n "$UNITY_LICENSE" ]; then
+            echo "available=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "available=false" >> "$GITHUB_OUTPUT"
+            echo "::notice::Unity tests skipped: no Unity license is available (the UNITY_LICENSE secret is empty)."
+          fi
+
+      - name: Restore the Unity Library cache
+        if: steps.license-check.outputs.available == 'true'
+        uses: actions/cache@v4
+        with:
+          path: unity/Library
+          key: Library-${{ runner.os }}-${{ hashFiles('unity/Packages/**', 'unity/ProjectSettings/**') }}
+          restore-keys: |
+            Library-${{ runner.os }}-
+
+      - name: Run EditMode tests
+        if: steps.license-check.outputs.available == 'true'
+        uses: game-ci/unity-test-runner@v4
+        env:
+          UNITY_LICENSE: ${{ secrets.UNITY_LICENSE }}
+          UNITY_EMAIL: ${{ secrets.UNITY_EMAIL }}
+          UNITY_PASSWORD: ${{ secrets.UNITY_PASSWORD }}
+        with:
+          projectPath: unity
+          unityVersion: 6000.6.2f1
+          testMode: editmode
+          githubToken: ${{ secrets.GITHUB_TOKEN }}
+          checkName: EditMode test results
+          artifactsPath: artifacts
+
+      - name: Upload test results
+        if: always() && steps.license-check.outputs.available == 'true'
+        uses: actions/upload-artifact@v4
+        with:
+          name: editmode-test-results
+          path: artifacts
+          retention-days: 14

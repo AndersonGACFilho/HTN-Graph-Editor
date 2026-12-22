@@ -88,3 +88,22 @@ feat(world): Adds the WorldValue struct with comparison and arithmetic semantics
   public members, no `TODO` or commented-out code, test names and one assertion per test, no
   static mutable state in `HtnGraph.Runtime`, seeded randomness, and the commit and branch
   formats.
+
+## Continuous integration
+
+The `Unity tests` workflow (`.github/workflows/unity-tests.yml`) runs every EditMode test of
+`unity/` on pull requests and on pushes to `main` that touch `unity/**`, `conformance/**` or the
+workflow itself, and publishes the "EditMode test results" check and the
+`editmode-test-results` artifact.
+
+- **Secrets.** Add them under the repository's Settings → Secrets and variables → Actions:
+  - `UNITY_LICENSE`: the contents of the Unity license file (`.ulf`).
+  - `UNITY_EMAIL`: the email of the Unity account that owns the license.
+  - `UNITY_PASSWORD`: the password of that account.
+
+  Get the license file by following the
+  [game-ci activation guide](https://game.ci/docs/github/activation) for Unity Personal or Pro.
+- **Forks.** Pull requests from forks get no secrets, so the job skips the Unity tests with a
+  notice and succeeds; this is by design.
+- **Locally.** Run the same tests in the editor: Window → General → Test Runner, EditMode tab,
+  Run All.
