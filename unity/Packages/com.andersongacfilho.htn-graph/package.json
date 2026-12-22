@@ -1,0 +1,19 @@
+{
+  "name": "com.andersongacfilho.htn-graph",
+  "version": "0.0.1",
+  "displayName": "HTN Graph Editor",
+  "description": "Hierarchical Task Network planner for NPCs, with a graph editor and a runtime debugger. The core is engine-agnostic C#.",
+  "unity": "6000.6",
+  "license": "Apache-2.0",
+  "author": {
+    "name": "Anderson G. A. C. Filho",
+    "url": "https://github.com/AndersonGACFilho"
+  },
+  "keywords": [
+    "htn",
+    "planning",
+    "ai",
+    "npc"
+  ],
+  "dependencies": {}
+}

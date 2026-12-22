@@ -1,0 +1,11 @@
+{
+    "name": "HtnGraph.Editor",
+    "rootNamespace": "HtnGraph.Editor",
+    "references": [
+        "HtnGraph.Runtime",
+        "HtnGraph.Unity"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ]
+}
