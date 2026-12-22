@@ -73,6 +73,14 @@ engine APIs verified against the pinned version.
    failed`. Rider opens `HtnGraphHost.uproject` directly (the engine is registered as `5.9` in
    `~/.config/Epic/UnrealEngine/Install.ini`).
 
+9. Rider is the project's C++ editor: `Config/DefaultEditorSettings.ini` sets
+   `PreferredAccessor=Rider Uproject` (on Linux the accessor names are `Rider Uproject` or
+   `Rider <version> Uproject`, not the class name), so "Open in IDE" and double-clicking C++ in the
+   editor open Rider. The engine's `RiderSourceCodeAccess` plugin finds Rider under `~`, `/opt`,
+   `/usr/local/bin`, `/snap` or the Toolbox default; a Rider installed elsewhere needs a link whose name
+   contains "Rider" in one of those places (for example `ln -s <rider install> ~/JetBrainsRider`).
+   Verified in 5.9.0: the active accessor reports `Rider Uproject` with `CanAccessSourceCode` true.
+
 ## Errors
 
 None (no behavior). The error model is defined by #60.
