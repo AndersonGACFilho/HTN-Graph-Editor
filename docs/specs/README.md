@@ -11,7 +11,7 @@ record.
 
 | File | Area | Owner issues | Status |
 |---|---|---|---|
-| [`world.md`](world.md) | World values and world state | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7), [#8](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/8) | partial |
+| [`world.md`](world.md) | World values and world state | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7), [#8](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/8) | complete |
 | `conditions.md` | Conditions and constraints | [#9](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/9) | planned |
 | `effects.md` | Effects and effect sets | [#10](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/10) | planned |
 | `domain.md` | Task model, builder, validator | [#11](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/11), [#12](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/12), [#13](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/13) | planned |
