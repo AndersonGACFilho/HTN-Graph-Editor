@@ -1,0 +1,124 @@
+# Specifications
+
+## Purpose
+
+These documents describe implemented behavior, engine-neutral, so that every engine port
+(Unity C#, Unreal C++, Godot, Roblox Luau) implements the same rules. Each area file is created
+or updated by the pull request that implements it: the issue is the plan, the spec file is the
+record.
+
+## Areas
+
+| File | Area | Owner issues | Status |
+|---|---|---|---|
+| `world.md` | World values and world state | [#7](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/7), [#8](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/8) | planned |
+| `conditions.md` | Conditions and constraints | [#9](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/9) | planned |
+| `effects.md` | Effects and effect sets | [#10](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/10) | planned |
+| `domain.md` | Task model, builder, validator | [#11](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/11), [#12](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/12), [#13](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/13) | planned |
+| `events.md` | Typed events | [#14](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/14) | planned |
+| `planning.md` | Strategies, planner, planning events and cost | [#15](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/15), [#16](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/16), [#17](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/17), [#18](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/18), [#33](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/33), [#34](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/34) | planned |
+| `execution.md` | Executable plan, validation, actions, agent, shared facts, authority, replanning | [#19](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/19), [#20](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/20), [#21](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/21), [#22](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/22), [#23](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/23), [#24](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/24), [#35](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/35), [#36](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/36) | planned |
+| `diagnostics.md` | Logging | [#25](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/25) | planned |
+| `unity.md` | Unity integration and Domain asset (engine-specific) | [#26](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/26), [#42](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/42) | planned |
+| `conformance.md` | Fixture format and runner | [#6](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/6), [#27](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/27), [#39](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/39) | planned |
+| `cost.md` | Objectives, vector cost, scalarization | [#30](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/30), [#31](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/31) | planned |
+| `preferences.md` | Preference sources | [#32](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/32) | planned |
+| `hddl.md` | HDDL export and import | [#37](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/37), [#38](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/38) | planned |
+| `editor.md` | Graph editor (engine-specific notes per engine) | [#41](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/41), [#43](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/43), [#44](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/44), [#45](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/45), [#46](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/46), [#47](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/47), [#54](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/54) | planned |
+| `debugger.md` | Runtime debugger | [#48](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/48), [#49](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/49), [#50](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/50), [#51](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/51), [#52](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/52), [#53](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/53) | planned |
+| [`divergences.md`](divergences.md) | Divergences from the executable spec | every issue with a divergence | complete |
+
+Status is `planned` until the first owner issue merges, then `partial` or `complete`.
+
+## Structure of an area file
+
+Every area file uses these headings, in order:
+
+1. `# <Area>`
+2. `## Scope`
+3. `## Concepts`
+4. `## Behavior`: numbered rules, in the same numbering style as the issues.
+5. `## Errors`
+6. `## Divergences`: links to rows of [`divergences.md`](divergences.md).
+7. `## Engine notes`, with `### Unity` and `### Unreal` subsections, only when there is
+   something engine-specific.
+
+Engine-neutral text never names a Unity or Unreal API outside "Engine notes".
+
+## Architecture contract
+
+Every issue follows these rules. An issue that changes one of them updates this section.
+
+### Repository layout
+
+A monorepo: `unity/` (Unity host project), `unreal/` (Unreal host project and plugin),
+`godot/` and `roblox/` (later engines), `conformance/` (fixtures shared by every engine),
+`docs/` (`specs/` and `adr/`) and `.github/`. The Unity plugin is the embedded package
+`unity/Packages/com.andersongacfilho.htn-graph/`:
+
+```text
+Runtime/Core/        HtnGraph.Runtime
+Runtime/Unity/       HtnGraph.Unity
+Editor/              HtnGraph.Editor
+Tests/EditMode/      HtnGraph.Tests.EditMode
+Tests/Conformance/   HtnGraph.Tests.Conformance
+```
+
+### Assemblies
+
+| Assembly | May reference |
+|---|---|
+| `HtnGraph.Runtime` | nothing; `noEngineReferences: true`, never `UnityEngine` or `UnityEditor` |
+| `HtnGraph.Unity` | `HtnGraph.Runtime` and `UnityEngine`, never `UnityEditor` |
+| `HtnGraph.Editor` | everything; editor only, excluded from player builds |
+| `HtnGraph.Tests.EditMode` | the three assemblies above and the test runner |
+| `HtnGraph.Tests.Conformance` | `HtnGraph.Runtime` and the test runner only |
+
+### Namespaces
+
+`HtnGraph`, `HtnGraph.World`, `HtnGraph.Conditions`, `HtnGraph.Effects`, `HtnGraph.Domain`,
+`HtnGraph.Planning`, `HtnGraph.Execution`, `HtnGraph.Events`, `HtnGraph.Diagnostics`,
+`HtnGraph.Unity`, `HtnGraph.Editor`. Namespaces follow folders below the assembly folder.
+
+### Core type names
+
+| Area | Types |
+|---|---|
+| World (`HtnGraph.World`) | `WorldValue`, `WorldValueKind`, `OperatorSymbols`, `IReadOnlyWorldState`, `WorldState`, `TrialScope` |
+| Conditions (`HtnGraph.Conditions`) | `ConditionOperator`, `Condition`, `Constraint`, `ConditionListBuilder`, `ConstraintLibrary`, `ConstraintEvaluation`, `UnsatisfiedCondition` |
+| Effects (`HtnGraph.Effects`) | `EffectOperator`, `Effect`, `EffectType`, `EffectSet`, `EffectListBuilder`, `EffectLibrary` |
+| Domain (`HtnGraph.Domain`) | `ITask`, `PrimitiveTask`, `CompoundTask`, `Method`, `Domain`, `StableId`, `DomainBuilder`, `CompoundBuilder`, `MethodBuilder`, `PrimitiveBuilder`, `DomainValidator`, `IDomainValidationRule`, `IActionIdCatalog`, `ValidationReport`, `ValidationIssue`, `ValidationSeverity`, `ValidationElementKind`, `ValidationCodes` |
+| Planning (`HtnGraph.Planning`) | `IMethodSelectionStrategy`, `DepthFirstStrategy`, `RandomStrategy`, `DeclaredHeuristicStrategy`, `MethodScore`, `MethodScores`, `Planner`, `PlannerOptions`, `PlanningResult`, `MethodDecomposition`, `MethodOrderingException`, `PlanningStats`, `PlanningCost`, `PlanningCostRecorder`, `PlanningTraceEntry`, `PlanningTraceKind`, `InfeasibleMethod` |
+| Execution (`HtnGraph.Execution`) | `ExecutablePlan`, `PlanValidator`, `PlanValidation`, `PlanViolation`, `PlanViolationKind`, `HtnAction`, `HtnActionAttribute`, `TaskStatus`, `ActionRegistry`, `ActionExecution`, `ActionInstancePool`, `AgentContext`, `HtnAgent`, `HtnAgentOptions`, `AgentTickResult`, `AgentStopReason`, `ReplanTrigger`, `PlanChange`, `SharedFact`, `SharedFactChannel`, `PlanningQueue`, `IAuthority`, `LocalAuthority` |
+| Events (`HtnGraph.Events`) | `HtnEvent` |
+| Diagnostics (`HtnGraph.Diagnostics`) | `IHtnLogger`, `NullHtnLogger`, `HtnLogLevel`, `HtnLogFormat`, `AgentLogging` |
+| Unity (`HtnGraph.Unity`) | `DomainSource`, `HtnWorldBehaviour`, `HtnAgentBehaviour`, `HtnSensor`, `MethodSelectionOption`, `DepthFirstOption`, `RandomOption`, `DeclaredHeuristicOption`, `UnityHtnLogger` |
+
+Exceptions live in the namespace `HtnGraph`: `WorldValueException`,
+`MissingWorldKeyException`, `DomainDefinitionException` and `UnknownTaskTypeException`.
+Division by zero throws `System.DivideByZeroException`.
+
+### Conventions
+
+Code conventions, test conventions and the process rules are in
+[CONTRIBUTING.md](../../CONTRIBUTING.md).
+
+### Executable spec
+
+The Python planner of the research project htn-morl-agent is the executable specification
+("the spec"); it is private. Its output wins; every deliberate difference is logged in
+[`divergences.md`](divergences.md). Reference paths:
+
+- `src/htn/utils.py`
+- `src/htn/world/state.py`
+- `src/htn/tasks/types/`
+- `src/htn/planner/`
+- `src/htn/strategy/`
+- `src/htn/agent/`
+- `src/htn/delegates/multicast_delegate.py`
+
+## Conformance
+
+The same scenarios run against the spec, the Unity plugin and the Unreal port, from the JSON
+fixtures in [`conformance/`](../../conformance/). The fixture format and the runner are
+described in `docs/specs/conformance.md` (#6).
