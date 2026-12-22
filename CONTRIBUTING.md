@@ -216,9 +216,11 @@ available on GitHub-hosted runners, so the build runs on a self-hosted runner an
   with the labels `self-hosted` and `unreal`, on a machine with the pinned engine (Unreal Engine 5.9,
   installed or built from source). Set the environment variable `UE_ROOT` on the runner to the engine
   root (the folder that contains `Engine/`).
-- **Forks.** GitHub never runs self-hosted jobs for fork pull requests without approval; keep the
-  repository setting "Require approval for all outside collaborators" so no outside code reaches the
-  runner.
+- **Forks.** The repository is public, so the gate never enables the automation job for a pull
+  request from a fork (it logs "pull requests from forks never run on the self-hosted runner"); only
+  pushes to `main`, manual runs and pull requests from branches of this repository reach the runner.
+  Also keep the repository setting "Require approval for all outside collaborators" (Settings →
+  Actions → General) as a second barrier.
 - **Steps.** The mutable-static check, the editor build, the automation run and a report check that
   fails when `automation-report/index.json` is missing or lists a failed test (or none passed); the
   report is uploaded as the `unreal-automation-report` artifact (14 days).
