@@ -4,7 +4,8 @@
 
 World values: the tagged value stored under each world state key, and the two operations every
 condition and effect reduces to, comparing a value with an expected one and combining a value
-with an operand (#7). World state storage, missing keys and trials are added by #8.
+with an operand (#7). The world state: each agent's map from keys to values, with an undo log
+for the nested trials the planner simulates in (#8).
 
 ## Concepts
 
@@ -14,6 +15,10 @@ with an operand (#7). World state storage, missing keys and trials are added by 
 - **Effect operators**: `=` (set), `+`, `-`, `*`, `/`, `%`, `**`, `//`, `not`.
 - **Compare**: evaluates `current op expected` (spec `check_condition`).
 - **Apply**: returns the result of `current op operand` (spec `apply_effect`).
+- **World state**: a map from string keys to world values, written only through `Set`.
+- **Trial**: a nested scope over a world state whose writes are rolled back when it closes
+  uncommitted (spec `WorldState.trial`).
+- **Version**: a counter of changes, the cheap dirty flag an agent checks before revalidating.
 
 ## Behavior
 
@@ -98,6 +103,62 @@ with an operand (#7). World state storage, missing keys and trials are added by 
     any value; only error paths allocate.
 24. Results do not depend on the thread culture or the platform.
 
+### World state and trials
+
+25. Keys are compared ordinally (case-sensitive, culture-independent). Any non-null string is a
+    valid key, the empty string included, as in the spec.
+26. Values are world values; absent always means the key is not in the map. "Contains" is the
+    spec's `has_state`; "try get" replaces `get_state` returning `None`.
+27. There is no remove operation, as in the spec: a key disappears only when a trial rolls back
+    the write that created it.
+28. Beginning a trial pushes a frame (id, checkpoint at the current log length, not committed)
+    and returns a handle bound to the state and the frame id. Ids are never reused, so a stale
+    handle is recognized.
+29. While a trial is open, every write first logs (key, previous value, whether the key
+    existed), even when the value is unchanged. With no open trial, writes are not logged.
+30. Commit marks a frame committed; it works on any open trial, not only the innermost, and may
+    be repeated. Committing a closed trial or an empty handle fails.
+31. Closing a trial: on a closed trial or an empty handle, nothing happens; on an open trial
+    that is not the innermost, it fails and changes nothing; on the innermost trial, the frame is
+    popped and, unless committed, the log entries above its checkpoint are undone newest first
+    (restoring the previous value, or removing a key that did not exist). When no trial remains
+    open, the log is cleared.
+32. A committed trial keeps its log entries, so an enclosing trial that rolls back undoes them
+    too:
+
+```text
+state {a: 1}
+outer = begin trial
+  set a = 2
+  inner = begin trial
+    set b = true
+    commit inner; close inner        -> {a: 2, b: true}
+  close outer (not committed)        -> {a: 1}   (b removed, a restored)
+```
+
+    Writing the same key twice inside a trial and rolling back restores the value from before
+    the trial.
+33. An error raised inside a trial scope rolls the trial back when the scope unwinds (spec:
+    rollback "including when an exception is raised").
+34. Version starts at 0. Every write increments it by 1, logged or not, even with an unchanged
+    value. A rollback that undoes at least one entry increments it by 1 (once per rollback).
+    Commit, begin and a rollback with nothing to undo leave it unchanged.
+35. A copy has the same entries, no open trial, an empty log and Version 0. A copy taken during a
+    trial holds the current, uncommitted contents. Later writes to either never affect the other.
+36. Listing the entries returns a new list ordered by key (ordinal); it is meant for logs, tools
+    and tests, not hot paths.
+37. Content equality: the same count, and every key present in the other state with a strictly
+    equal value (rule 19). Comparing with nothing is false.
+38. Text is `WorldState(a: 1, b: true)` with keys in ordinal order and values as in rule 22; an
+    empty state is `WorldState()`.
+39. Creating a state from entries writes them in order with no trial open, so nothing is logged
+    and Version equals the number of entries; a repeated key fails.
+40. After warm-up, beginning a trial, writing an existing key, committing and closing allocate no
+    managed memory; the open and committed flags live in the state's frame stack, so copies of a
+    handle behave identically.
+41. A world state is not thread-safe; each instance belongs to one agent or one planning call.
+42. No static mutable state.
+
 ## Errors
 
 - Kind errors, modeled on the spec's messages:
@@ -113,6 +174,13 @@ with an operand (#7). World state storage, missing keys and trials are added by 
 
 The spec raises `ValueError` for kind errors and division by zero and `ZeroDivisionError` for
 `0 ** -1`; the plugin fails in the same cases with the errors above.
+
+- Reading an absent key directly: `World state has no key '<key>'`.
+- A repeated key when creating a state from entries: `Duplicate world state key '<key>'`.
+- Committing a closed trial: `The trial is not open`.
+- Closing a trial that is not the innermost: `Trials must be disposed in reverse order of
+  creation`.
+- A null key is a programming error.
 
 ## Divergences
 
@@ -139,3 +207,11 @@ The spec raises `ValueError` for kind errors and division by zero and `ZeroDivis
   (`Compare`) are never confused.
 - The no-allocation rule is checked with `Is.Not.AllocatingGCMemory()` from
   `UnityEngine.TestTools.Constraints`.
+- `IReadOnlyWorldState` is the read interface; `WorldState` is the mutable state. A trial is a
+  `TrialScope` struct from `WorldState.BeginTrial()`, used with `using`; `Commit()` keeps its
+  writes and `Dispose()` closes it. `WorldState.TrialDepth` counts the open trials.
+- An absent key read through the indexer throws `KeyNotFoundException`; a duplicate key in the
+  entries constructor throws `ArgumentException`; trial misuse throws
+  `InvalidOperationException`; a null key throws `ArgumentNullException`.
+- `GetEntries` and `ToString` list keys in ordinal order where the spec prints insertion order,
+  which affects text only.
