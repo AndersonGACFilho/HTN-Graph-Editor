@@ -1,0 +1,15 @@
+# Approximates the Unreal Engine coding standard. Epic publishes no official clang-format
+# configuration; code review is authoritative where this file and the standard disagree.
+BasedOnStyle: Microsoft
+UseTab: ForIndentation
+IndentWidth: 4
+TabWidth: 4
+BreakBeforeBraces: Allman
+ColumnLimit: 0
+PointerAlignment: Left
+AccessModifierOffset: -4
+NamespaceIndentation: All
+SortIncludes: Never
+AllowShortFunctionsOnASingleLine: Inline
+AllowShortLambdasOnASingleLine: None
+LambdaBodyIndentation: OuterScope
