@@ -5,7 +5,8 @@
 The scenario format shared by every engine, the replay rules a harness follows, and the Unity
 runner that loads the fixtures and compares a harness's result with the expectation (#6); the
 harness that runs a scenario against the plugin and the fixtures of the guideline's cases 1 to
-12 (#27). Partial replanning cases come with #39.
+12 (#27). Partial replanning cases come with #39. The Unreal loader, serializer and runner over
+the same files are #58.
 
 ## Concepts
 
@@ -27,7 +28,9 @@ harness that runs a scenario against the plugin and the fixtures of the guidelin
 1. Fixtures live in `conformance/fixtures/<id>.json`, one scenario per file. The `id` field
    equals the file name without extension and matches
    `^([0-9]{2}|partial-[0-9]{2})-[a-z0-9]+(-[a-z0-9]+)*$`; the prefix `00-` is reserved for
-   format examples and `partial-NN-` names the partial-replanning cases (#39).
+   format examples and `partial-NN-` names the partial-replanning cases (#39). Every engine
+   finds the folder one level above its engine project folder (`unity/`, `unreal/`):
+   `<engine project folder>/../conformance/fixtures`.
 2. `conformance/schema/scenario.schema.json` (JSON Schema draft 2020-12) documents the format
    for every engine and for editors. Fixtures start with
    `"$schema": "../schema/scenario.schema.json"`.
@@ -318,3 +321,68 @@ The partial-replanning divergence itself is [D-C30-1](divergences.md); its fixtu
 - The plugin harness is `PluginConformanceHarness` (with `HarnessObservations`), built on
   `ScenarioDomainFactory`, `ScriptedAction` and `SpanReturnCalculator`; plugin-only checks are in
   `ConformancePluginOnlyTests`. Every case of the fourteen fixtures runs; none is ignored.
+
+### Unreal
+
+The runner (#58) lives in the module `HtnGraphTests`, folder
+`unreal/Plugins/HtnGraph/Source/HtnGraphTests/Private/Conformance/`. No type references
+`HtnGraphCore`: the harness converts the scenario into core objects. The C# types map one to one
+(`Scenario...` → `FHtnScenario...`, `IConformanceHarness` → `IHtnConformanceHarness`,
+`ScenarioLoader` → `FHtnScenarioLoader`, `ScenarioResultSerializer` →
+`FHtnScenarioResultSerializer`, `ScenarioFormatException` → `FHtnScenarioFormatError` returned in
+`TValueOrError`); the result is a `FJsonObject` in the fixture shape, with no typed carriers.
+
+1. **Fixtures path.** `FHtnScenarioLoader::GetFixturesDirectory()` is
+   `FPaths::ConvertRelativePathToFull(FPaths::Combine(FPaths::ProjectDir(), TEXT("../conformance/fixtures")))`.
+   `FPaths::ProjectDir()` is `<repository>/unreal/`, so one `..` reaches the repository root.
+   `LoadAll()` reads every `*.json` of that folder (not recursive), ordered ordinally by file name;
+   a test-only overload `LoadAll(Directory)` takes another folder. A missing folder returns an
+   error with an empty `FileName` and the problem `Conformance fixtures not found at '<path>'`,
+   the path resolved to absolute.
+2. **Reading numbers.** The JSON is read with the engine pull reader `TJsonReader<TCHAR>`
+   (`ReadNext`, `GetIdentifier`, `GetValueAsString`, `GetValueAsNumberString`,
+   `GetValueAsBoolean`) into an ordered tree (object members in file order) on which the checks
+   run in the C# order and with the C# messages and JSON paths. A number written without fraction
+   or exponent is Int, parsed with `FCString::Strtoi64` and required to fit in `int64` (else
+   `integer out of range` at its path); any other number is Float (`FCString::Atod`). A duplicate
+   member name is a malformed-JSON error, as Newtonsoft's `DuplicatePropertyNameHandling.Error`.
+   The typed deserialization of `expected` that the C# loader does (`MissingMemberHandling.Error`)
+   is reproduced as a member table per result class: unknown members, containers where a
+   primitive is expected and `null` in a non-nullable member fail with
+   `invalid expected result: ...` at `$.expected`. Messages that C# copies from Newtonsoft (after
+   `malformed JSON: ` and `invalid expected result: `) carry the Unreal reader's or the loader's
+   own wording instead.
+3. **Expected values.** `FHtnScenario::Expected` is a `FJsonObject` built from the same tree;
+   numbers are `FJsonValueNumberString` and keep their literal text. It holds the members of the
+   C# `ScenarioResult`: `returns`, `replans` and `aborts` are `null` when the fixture omits them,
+   as the typed C# object has them. `ReplanMode`, `Source` and `Notes` are carried as in C#.
+4. **Serializer.** `FHtnScenarioResultSerializer::Serialize` writes the canonical text by hand
+   (not with `TJsonWriter`): keys ordered by one priority list that matches the declaration
+   order of every C# result class (unknown keys after, ordinal), `null` written, two-space
+   indent, LF, Newtonsoft's indented layout (`"key": value`, empty arrays `[]`), strings escaped
+   as Newtonsoft does by default. Members typed `double` in C# (`value`, `duration`) are floats:
+   rounded with half-to-even to 6 decimals (scale by 10^6, round, unscale, as
+   `Math.Round(x, 6, MidpointRounding.ToEven)`) and printed in the shortest round-trip form
+   with `.0` when integral (`1.0`); every other number is printed as an integer. The output for
+   the expected part of every fixture is byte-identical to the Unity serializer's; the committed
+   `Data/format-example-expected.unity.txt` is the Unity text for `00-format-example`.
+5. **Runner spec.** `FHtnConformanceSpec` (`HtnGraph.Conformance.Fixtures`) loads every
+   scenario in `Define()`; a load error defines one failing `It` `Fixtures_Load_Succeeds` with
+   the error text. It calls `CreateConformanceHarness()` once and defines, per scenario and
+   aspect present in `expected`, the `It` `<AspectTestName>(<scenario id>)` with the aspect test
+   names of #27 (`ScenarioEnd_RunByHarness_MatchesExpected`,
+   `ScenarioPlans_RunByHarness_MatchExpected`, `ScenarioPlanStats_RunByHarness_MatchExpected`,
+   `ScenarioCost_RunByHarness_MatchesExpected`, `ScenarioTickLog_RunByHarness_MatchesExpected`,
+   `ScenarioReturns_RunByHarness_MatchExpected`; Returns only when `expected.returns` is not
+   null). With no harness, or a required feature missing from `GetFeatures()`, the case is
+   defined with `xIt`; the single enabled `It` `Fixtures_Disabled_ReportsReasons` logs one
+   `AddInfo` line per disabled scenario with the reason and the disabled case names, because the
+   pinned engine's `xIt` registers nothing (see [unreal.md](unreal.md), Verified engine APIs).
+   Each scenario runs once per session; results are cached by scenario id in the spec instance.
+6. **Comparison.** Each enabled case selects the aspect from the harness result and from
+   `Expected` (`End` is the object `{end, ticks, succeeded}`; a missing field is `null`),
+   serializes both and calls `TestEqual(TEXT("<aspect> of <id>"), Actual, Expected)` once, so a
+   failure logs both texts.
+7. **Factory.** `HtnConformanceHarnessFactory.cpp` defines `CreateConformanceHarness()`
+   returning `nullptr`; the conformance cases issue (#70) replaces its body. No registration and
+   no static state.
