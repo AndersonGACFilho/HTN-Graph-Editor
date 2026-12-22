@@ -3,8 +3,8 @@
 ## Scope
 
 How an agent holds and runs a plan: the executable plan with its cursor and opened methods (#19),
-the two-level validation of the remaining plan (#20), the actions that run primitive tasks (#21)
-and the agent tick loop (#22). Shared facts and the planning queue (#23), authority (#24),
+the two-level validation of the remaining plan (#20), the actions that run primitive tasks (#21),
+the agent tick loop (#22), and shared facts with the planning queue (#23). Authority (#24),
 partial replanning (#35) and the replan policy (#36) extend this file.
 
 ## Concepts
@@ -25,6 +25,10 @@ partial replanning (#35) and the replan policy (#36) extend this file.
 - **Replan trigger**: why the agent builds a new plan: `NoPlan`, `PlanCompleted`, `ActionFailed`,
   `InfeasibleTask`, `UnjustifiedMethod`, `Requested` or `RootTasksChanged`.
 - **Stop reason**: why the agent stopped: `GoalReached`, `NoPlan` or `Stalled`.
+- **Shared fact**: a key and value published on a channel to every agent listening to it; each agent
+  writes it into its own blackboard. There is no global blackboard.
+- **Planning queue**: defers replans beyond a per-frame budget (plans or milliseconds) to later
+  frames. Channels and queues belong to one world, never to the process.
 
 ## Behavior
 
@@ -204,6 +208,47 @@ Each tick of a running agent goes through these steps in order:
     validation reports `UnjustifiedMethod` on `reach_exit.safe_route`, the agent aborts
     `take_detour`, replans `[walk_direct]` (`UnjustifiedMethod`) and executes `walk_direct`.
 
+### Shared facts
+
+51. Raising a fact invokes the channel's event synchronously, in subscription order, over the
+    handlers subscribed at the call.
+52. A listening agent writes the fact into its blackboard unless its accepted keys exclude the key
+    (ordinal), or the blackboard already holds an equal value; an unchanged value is not rewritten
+    and triggers no validation.
+53. The write changes the blackboard version, so the agent validates on its next tick. Raising a
+    fact never plans or ticks an agent.
+54. Listening returns a handle that unsubscribes when disposed; disposing the agent disposes every
+    handle it holds. An agent may listen to several channels.
+55. A channel belongs to one world: the plugin never creates a static or default channel. Facts arrive
+    on the raising thread, which must be the thread that ticks the world's agents.
+
+### Planning queue
+
+56. Without a queue, the agent plans immediately (rule 40).
+57. With a queue, a tick that would replan aborts the running action, empties the plan (keeping the
+    cut plan, trigger and violation for the later `PlanChanged`), enqueues the agent unless it is
+    already queued and returns `WaitingForPlanning`. A queued agent keeps its position; a newer
+    trigger replaces the stored one.
+58. While queued, a tick only observes the blackboard and checks the goal; reaching the goal leaves
+    the queue and stops the agent. It validates and executes nothing.
+59. `ProcessFrame` serves waiting agents first in, first out, skipping without counting agents
+    stopped or disposed since they enqueued. Each served agent is planned from its blackboard as it
+    is now; the result and the blackboard version are stored in the agent.
+60. It stops after the plan budget, or when a time budget is set and reached (checked after each
+    plan). It always builds at least one plan when an agent waits, then raises `FrameProcessed`.
+61. On its next tick an agent adopts its stored result. When the blackboard changed since planning,
+    the stored plan is validated first; a violation discards it and requeues the agent at the back
+    with that violation's trigger. Adoption raises `PlanChanged`, then stops with `NoPlan` for an
+    empty plan or executes the first task in the same tick.
+62. `SetRootTasks`, `RequestReplan` and `Resume` discard a stored result; the next tick requeues the
+    agent at the back. Disposing an agent removes it from its queue.
+63. `ProcessFrame` runs once per frame before the world's agents tick; without it queued agents
+    wait forever. A queue belongs to one world. Enqueue and dequeue are O(1).
+64. Worked example: 30 agents listen to `alarm_raised`; it is raised; on the next frame all 30 find
+    an `UnjustifiedMethod` and enqueue. With 4 plans per frame, the following frames build 4, 4, 4,
+    4, 4, 4, 4 and 2 plans (26, 22, 18, 14, 10, 6, 2 and 0 deferred), and the agents adopt their
+    plans in the order they enqueued.
+
 ## Errors
 
 - Advancing or starting a complete plan: `The plan has no current task.`
@@ -224,6 +269,10 @@ Each tick of a running agent goes through these steps in order:
   use action ids that are not registered: [<actionIds>].` (a missing ID prints as `none`).
 - A planner already owned: `Planner is already owned by agent '<agentId>'.`
 - `stallLimit` below 1 is a programming error; calls after `Dispose` throw `ObjectDisposedException`.
+- A plan budget below 1 or a negative or NaN time budget is a programming error, as is a fact without
+  a key.
+- A planner exception inside `ProcessFrame` propagates; the agent being planned is left unqueued with
+  no stored result and requeues itself on its next tick.
 
 ## Divergences
 
@@ -242,6 +291,9 @@ Each tick of a running agent goes through these steps in order:
 - [D-C16-5](divergences.md): requested replans and root changes.
 - [D-C16-6](divergences.md): the tick that finds no plan raises `Ticked`.
 - [D-C16-7](divergences.md): the blackboard is passed to each planning call.
+- [D-C17-1](divergences.md): replans may wait in a planning queue.
+- [D-C17-2](divergences.md): a shared-fact channel and agent subscription.
+- [D-C17-3](divergences.md): a fact whose value is already present is not rewritten.
 - [D-C5-4](divergences.md): a precondition and an invariant on the same key are both checked.
 
 ## Engine notes
@@ -271,3 +323,8 @@ Each tick of a running agent goes through these steps in order:
   `HtnAgentOptions` (`Goal`, `StallLimit`, `ValidateOnlyWhenChanged`), `AgentTickResult`,
   `PlanChange`, `ReplanTrigger` and `AgentStopReason`. An internal constructor takes the validation
   function so tests can count validations. The MonoBehaviour that drives ticks comes with #26.
+- `SharedFact`, `SharedFactChannel` (`FactRaised`, `Raise`), `HtnAgent.ListenTo(channel, keys)` and
+  `IsWaitingForPlanning`, `PlanningQueue(maxPlansPerFrame, maxMillisecondsPerFrame, clock)` with
+  `PendingCount`, `IsQueued`, `ProcessFrame` and `FrameProcessed` (`PlanningQueueFrame`), the option
+  `HtnAgentOptions.PlanningQueue` and `AgentTickResult.WaitingForPlanning`. The Unity component that
+  owns a world's channel and queue and calls `ProcessFrame` comes with #26.
