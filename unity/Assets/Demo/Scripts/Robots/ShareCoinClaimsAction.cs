@@ -4,7 +4,7 @@ namespace HtnGraph.Demo.Robots
     using UnityEngine;
 
     /// <summary>Ends a greeting by exchanging coin claims with the partner, so each avoids the coin the other walks to.</summary>
-    [HtnAction("demo.share_coin_claims")]
+    [HtnAction(RobotActionIds.ShareCoinClaims)]
     public sealed class ShareCoinClaimsAction : HtnAction
     {
         /// <inheritdoc/>

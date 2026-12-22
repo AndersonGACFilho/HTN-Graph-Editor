@@ -10,16 +10,13 @@ namespace HtnGraph.Demo.Patrol
     [CreateAssetMenu(menuName = "HTN Demo/Patrol Domain")]
     public sealed class PatrolDomainSource : DomainSource
     {
-        /// <summary>Action id of the patrol step.</summary>
-        public const string GoToNextWaypointId = "demo.go_to_next_waypoint";
-
         /// <inheritdoc/>
         public override void RegisterActions(ActionRegistry registry)
         {
             base.RegisterActions(registry);
-            if (!registry.Contains(GoToNextWaypointId))
+            if (!registry.Contains(RobotActionIds.GoToNextWaypoint))
             {
-                registry.Register(GoToNextWaypointId, () => new NavigateAction(CurrentWaypoint, onStart: AdvanceCursor));
+                registry.Register(RobotActionIds.GoToNextWaypoint, () => new NavigateAction(CurrentWaypoint, onStart: AdvanceCursor));
             }
         }
 
@@ -27,10 +24,10 @@ namespace HtnGraph.Demo.Patrol
         protected override Domain BuildDomain()
         {
             var builder = CreateBuilder("demo_patrol");
-            builder.Compound("patrol")
+            builder.Compound(RobotTaskIds.Patrol)
                 .Method("next_waypoint")
-                .Condition("Has waypoints", c => c.Greater("waypoint_count", 0))
-                .Action("go_to_next_waypoint").Do(GoToNextWaypointId).End();
+                .Condition("Has waypoints", c => c.Greater(RobotFacts.WaypointCount, 0))
+                .Action("go_to_next_waypoint").Do(RobotActionIds.GoToNextWaypoint).End();
             return builder.Build();
         }
 

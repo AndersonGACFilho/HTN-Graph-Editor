@@ -9,15 +9,16 @@ namespace HtnGraph.Demo.Robots
     /// <summary>Writes the robot's facts before each tick (#29 "Blackboard keys", plus player_near and robot_near).</summary>
     public sealed class RobotSensor : HtnSensor
     {
-        /// <summary>z beyond which a position lies on the island.</summary>
-        public const float IslandStartZ = 36f;
-
         private static readonly List<RobotSocial> NoRobots = new List<RobotSocial>();
+
+        [SerializeField]
+        private float _robotListRefreshSeconds = 1f;
 
         private RobotServices _services;
         private Battery _battery;
         private RobotSocial _social;
         private List<RobotSocial> _robots;
+        private float _robotListAge;
         private bool _alarmSeeded;
 
         /// <inheritdoc/>
@@ -29,21 +30,21 @@ namespace HtnGraph.Demo.Robots
             var position = transform.position;
             var coins = _services != null ? _services.Coins : null;
             var target = coins != null ? NearestFreeCoin(coins, position) : null;
-            blackboard.Set("coins_remaining", coins != null ? coins.ActiveCount : 0);
-            blackboard.Set("target_coin_on_island", target != null && target.transform.position.z > IslandStartZ);
-            blackboard.Set("platforms_stable", PlatformsStable());
-            blackboard.Set("enemy_near", _services != null && _services.Enemies != null && _services.Enemies.DistanceToNearest(position) < 6f);
-            blackboard.Set("battery_low", _battery != null && _battery.IsLow);
-            blackboard.Set("battery_full", _battery == null || _battery.IsFull);
-            blackboard.Set("docked", _services != null && _services.Station != null && _services.Station.IsDocked(transform));
-            blackboard.Set("waypoint_count", _services != null ? _services.Waypoints.Count : 0);
-            blackboard.Set("player_near", _social != null && _services != null && _social.ShouldGreetPlayer(_services.Player, Time.time));
-            blackboard.Set("robot_near", _social != null && _social.FindPartner(Robots(), Time.time) != null);
-            blackboard.Set("known_claims", _social != null ? _social.KnownClaims.Count : 0);
+            blackboard.Set(RobotFacts.CoinsRemaining, coins != null ? coins.ActiveCount : 0);
+            blackboard.Set(RobotFacts.TargetCoinOnIsland, target != null && _services.Island != null && _services.Island.Contains(target.transform.position));
+            blackboard.Set(RobotFacts.PlatformsStable, PlatformsStable());
+            blackboard.Set(RobotFacts.EnemyNear, _services != null && _services.Enemies != null && _services.Enemies.IsThreatNear(position));
+            blackboard.Set(RobotFacts.BatteryLow, _battery != null && _battery.IsLow);
+            blackboard.Set(RobotFacts.BatteryFull, _battery == null || _battery.IsFull);
+            blackboard.Set(RobotFacts.Docked, _services != null && _services.Station != null && _services.Station.IsDocked(transform));
+            blackboard.Set(RobotFacts.WaypointCount, _services != null ? _services.Waypoints.Count : 0);
+            blackboard.Set(RobotFacts.PlayerNear, _social != null && _services != null && _social.ShouldGreetPlayer(_services.Player, Time.time));
+            blackboard.Set(RobotFacts.RobotNear, _social != null && _social.FindPartner(Robots(), Time.time) != null);
+            blackboard.Set(RobotFacts.KnownClaims, _social != null ? _social.KnownClaims.Count : 0);
             if (!_alarmSeeded)
             {
                 _alarmSeeded = true;
-                blackboard.Set("alarm_raised", _services != null && _services.Alarm != null && _services.Alarm.IsRaised);
+                blackboard.Set(RobotFacts.AlarmRaised, _services != null && _services.Alarm != null && _services.Alarm.IsRaised);
             }
         }
 
@@ -97,8 +98,10 @@ namespace HtnGraph.Demo.Robots
 
         private List<RobotSocial> Robots()
         {
-            if (_robots == null || _robots.Count == 0 || Time.frameCount % 60 == 0)
+            _robotListAge += Time.deltaTime;
+            if (_robots == null || _robots.Count == 0 || _robotListAge >= _robotListRefreshSeconds)
             {
+                _robotListAge = 0f;
                 _robots = new List<RobotSocial>(FindObjectsByType<RobotSocial>());
             }
 

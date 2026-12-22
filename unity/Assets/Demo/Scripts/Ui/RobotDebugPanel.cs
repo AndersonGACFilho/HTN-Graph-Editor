@@ -1,5 +1,6 @@
 namespace HtnGraph.Demo.Ui
 {
+    using System.Globalization;
     using System.Linq;
     using System.Text;
     using HtnGraph.Conditions;
@@ -23,7 +24,14 @@ namespace HtnGraph.Demo.Ui
         [SerializeField]
         private float _reach = 5f;
 
+        [SerializeField]
+        private float _labelHeight = 1.7f;
+
+        [SerializeField]
+        private float _robotListRefreshSeconds = 0.5f;
+
         private RobotDebugRecorder[] _robots = new RobotDebugRecorder[0];
+        private float _robotListAge;
         private Vector2 _scroll;
         private GUIStyle _label;
         private GUIStyle _text;
@@ -36,8 +44,10 @@ namespace HtnGraph.Demo.Ui
 
         private void Update()
         {
-            if (Time.frameCount % 30 == 0 || _robots.Length == 0)
+            _robotListAge += Time.deltaTime;
+            if (_robotListAge >= _robotListRefreshSeconds || _robots.Length == 0)
             {
+                _robotListAge = 0f;
                 _robots = FindObjectsByType<RobotDebugRecorder>();
             }
 
@@ -73,7 +83,7 @@ namespace HtnGraph.Demo.Ui
                     continue;
                 }
 
-                var screen = camera.WorldToScreenPoint(robot.transform.position + (Vector3.up * 1.7f));
+                var screen = camera.WorldToScreenPoint(robot.transform.position + (Vector3.up * _labelHeight));
                 if (screen.z > 0f)
                 {
                     var text = robot.Agent.IsStopped ? "stopped: " + robot.Agent.StopReason : robot.Agent.Plan.Current?.Id ?? "planning";
@@ -147,7 +157,7 @@ namespace HtnGraph.Demo.Ui
             var cost = robot.Cost;
             text.Append("\n<b>Planning cost</b>\n").Append(cost.PlansBuilt).Append(" plans, ").Append(cost.Backtracks).Append(" backtracks, depth ")
                 .Append(cost.MaxDepth).Append(", ").Append(cost.Decisions).Append(" decisions, ")
-                .Append(cost.TotalDuration.TotalMilliseconds.ToString("0.00")).Append(" ms total\n");
+                .Append(cost.TotalDuration.TotalMilliseconds.ToString("0.00", CultureInfo.InvariantCulture)).Append(" ms total\n");
             if (_world != null && _world.PlanningQueue != null)
             {
                 text.Append("\n<b>World</b>\nPlanning queue: ").Append(_world.PlanningQueue.PendingCount).Append(" waiting\n");

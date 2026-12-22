@@ -70,7 +70,9 @@ MonoBehaviour:
   _standSeconds: 0.4
   _shakeSeconds: 0.8
   _respawnSeconds: 4
+  _shakeAmplitude: 0.05
   _standAreaHalfExtents: {x: 1, y: 0.5, z: 1}
+  _standAreaLift: 0.2
   _links: []
 --- !u!1001 &3686225883438338827
 PrefabInstance:

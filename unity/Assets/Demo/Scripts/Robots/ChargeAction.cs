@@ -4,7 +4,7 @@ namespace HtnGraph.Demo.Robots
     using HtnGraph.Execution;
 
     /// <summary>Charges at the station until the battery is full.</summary>
-    [HtnAction("demo.charge")]
+    [HtnAction(RobotActionIds.Charge)]
     public sealed class ChargeAction : HtnAction
     {
         /// <inheritdoc/>

@@ -1,5 +1,7 @@
 namespace HtnGraph.Demo.Ui
 {
+    using System.Collections.Generic;
+    using System.Globalization;
     using System.Linq;
     using HtnGraph.Demo.Mechanics;
     using HtnGraph.Demo.Player;
@@ -10,7 +12,7 @@ namespace HtnGraph.Demo.Ui
     using UnityEngine.InputSystem;
 
     /// <summary>
-    /// Debug keys of the demo: F1 panel, F2 add or remove 12 robots, F3 drop the platforms, F4 low battery on the
+    /// Debug keys of the demo: F1 panel, F2 add or remove extra robots, F3 drop the platforms, F4 low battery on the
     /// followed or nearest robot, F5 alarm at the player, F6 island wave, F7 jump trap.
     /// </summary>
     public sealed class DemoDebugControls : MonoBehaviour
@@ -30,6 +32,19 @@ namespace HtnGraph.Demo.Ui
         [SerializeField]
         private Transform _spawns;
 
+        [SerializeField]
+        private IslandArea _island;
+
+        [SerializeField]
+        private int _extraRobots = 12;
+
+        [SerializeField]
+        private float _lowBatteryLevel = 0.2f;
+
+        [SerializeField]
+        private float _trapDelaySeconds = 0.3f;
+
+        private readonly List<GameObject> _extras = new List<GameObject>();
         private bool _trapArmed;
         private JumpLink _trapLink;
         private float _trapTimer;
@@ -64,7 +79,7 @@ namespace HtnGraph.Demo.Ui
             {
                 if (_panel.Selected.TryGetComponent<Battery>(out var battery))
                 {
-                    battery.SetLevel(0.2f);
+                    battery.SetLevel(_lowBatteryLevel);
                 }
             }
 
@@ -73,9 +88,9 @@ namespace HtnGraph.Demo.Ui
                 _alarm.Raise(_camera.Player.position);
             }
 
-            if (keyboard.f6Key.wasPressedThisFrame && _coins != null)
+            if (keyboard.f6Key.wasPressedThisFrame && _coins != null && _island != null)
             {
-                foreach (var coin in _coins.Coins.Where(c => c != null && c.transform.position.z <= RobotSensor.IslandStartZ))
+                foreach (var coin in _coins.Coins.Where(c => c != null && !_island.Contains(c.transform.position)))
                 {
                     coin.TryCollect(coin.gameObject);
                 }
@@ -113,29 +128,37 @@ namespace HtnGraph.Demo.Ui
             {
                 _trapArmed = false;
                 _trapLink = jumper.CurrentLink;
-                _trapTimer = 0.3f;
+                _trapTimer = _trapDelaySeconds;
             }
         }
 
         private void ToggleExtraRobots()
         {
-            var robots = FindObjectsByType<HtnAgentBehaviour>().OrderBy(r => r.name, System.StringComparer.Ordinal).ToList();
-            if (robots.Count > 12)
+            _extras.RemoveAll(extra => extra == null);
+            if (_extras.Count > 0)
             {
-                foreach (var extra in robots.Skip(12))
+                foreach (var extra in _extras)
                 {
-                    Destroy(extra.gameObject);
+                    Destroy(extra);
                 }
 
+                _extras.Clear();
                 return;
             }
 
-            var spawns = _spawns != null ? _spawns.GetComponentsInChildren<Transform>().Where(t => t != _spawns).ToList() : null;
-            for (var i = 0; i < 12 && spawns != null && robots.Count > 0; i++)
+            var robots = FindObjectsByType<HtnAgentBehaviour>().OrderBy(r => r.name, System.StringComparer.Ordinal).ToList();
+            var spawns = _spawns != null ? _spawns.GetComponentsInChildren<Transform>().Where(t => t != _spawns).ToList() : new List<Transform>();
+            if (robots.Count == 0 || spawns.Count == 0)
             {
-                var template = robots[i % robots.Count];
-                var copy = Instantiate(template.gameObject, spawns[(12 + i) % spawns.Count].position, Quaternion.identity);
-                copy.name = "Robot " + (13 + i).ToString("00");
+                return;
+            }
+
+            for (var i = 0; i < _extraRobots; i++)
+            {
+                var number = robots.Count + i;
+                var copy = Instantiate(robots[i % robots.Count].gameObject, spawns[number % spawns.Count].position, Quaternion.identity);
+                copy.name = "Robot " + (number + 1).ToString("00", CultureInfo.InvariantCulture);
+                _extras.Add(copy);
             }
         }
     }

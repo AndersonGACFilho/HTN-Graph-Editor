@@ -28,5 +28,21 @@ namespace HtnGraph.Demo.Mechanics
 
             return nearest;
         }
+
+        /// <summary>Whether <paramref name="point"/> lies within the threat radius of any enemy.</summary>
+        /// <param name="point">The point.</param>
+        /// <returns>True when some enemy is closer than its <see cref="Enemy.ThreatRadius"/>.</returns>
+        public bool IsThreatNear(Vector3 point)
+        {
+            foreach (var enemy in _enemies)
+            {
+                if (enemy != null && Vector3.Distance(point, enemy.transform.position) < enemy.ThreatRadius)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
     }
 }

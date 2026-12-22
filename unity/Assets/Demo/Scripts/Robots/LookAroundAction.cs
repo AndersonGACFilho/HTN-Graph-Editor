@@ -4,12 +4,18 @@ namespace HtnGraph.Demo.Robots
     using UnityEngine;
 
     /// <summary>Turns in place for three seconds.</summary>
-    [HtnAction("demo.look_around")]
+    [HtnAction(RobotActionIds.LookAround)]
     public sealed class LookAroundAction : TimedAction
     {
+        /// <summary>Duration of the search.</summary>
+        public const float Seconds = 3f;
+
+        /// <summary>Turn speed while searching.</summary>
+        public const float DegreesPerSecond = 120f;
+
         /// <summary>Creates the action.</summary>
         public LookAroundAction()
-            : base(3f)
+            : base(Seconds)
         {
         }
 
@@ -18,7 +24,7 @@ namespace HtnGraph.Demo.Robots
         {
             if (context.TryGet<Transform>(out var body))
             {
-                body.Rotate(0f, 120f * (float)context.DeltaTime, 0f);
+                body.Rotate(0f, DegreesPerSecond * (float)context.DeltaTime, 0f);
             }
         }
     }

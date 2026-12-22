@@ -14,6 +14,12 @@ namespace HtnGraph.Demo.Robots
         [SerializeField]
         private float _intervalSeconds = 0.2f;
 
+        [SerializeField]
+        private float _eyeHeight = 0.9f;
+
+        [SerializeField]
+        private float _playerAimHeight = 0.6f;
+
         private RobotServices _services;
         private float _timer;
 
@@ -32,8 +38,8 @@ namespace HtnGraph.Demo.Robots
                 return;
             }
 
-            var eye = transform.position + (Vector3.up * 0.9f);
-            var toPlayer = (_services.Player.position + (Vector3.up * 0.6f)) - eye;
+            var eye = transform.position + (Vector3.up * _eyeHeight);
+            var toPlayer = (_services.Player.position + (Vector3.up * _playerAimHeight)) - eye;
             if (toPlayer.magnitude > _range || Vector3.Angle(transform.forward, toPlayer) > _halfAngle)
             {
                 return;

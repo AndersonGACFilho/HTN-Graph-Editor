@@ -17,10 +17,13 @@ namespace HtnGraph.Demo.Mechanics
         [SerializeField]
         private float _speed = 2f;
 
+        [SerializeField]
+        private float _waypointReachDistance = 0.5f;
+
         private NavMeshAgent _agent;
         private int _next;
 
-        /// <summary>Distance under which robots consider the enemy near (6 m).</summary>
+        /// <summary>Distance under which robots consider the enemy near.</summary>
         public float ThreatRadius => _threatRadius;
 
         /// <summary>Patrol waypoints in loop order.</summary>
@@ -35,7 +38,7 @@ namespace HtnGraph.Demo.Mechanics
 
         private void Update()
         {
-            if (_agent != null && _agent.isOnNavMesh && !_agent.pathPending && _agent.remainingDistance < 0.5f)
+            if (_agent != null && _agent.isOnNavMesh && !_agent.pathPending && _agent.remainingDistance < _waypointReachDistance)
             {
                 MoveToNext();
             }

@@ -33,11 +33,11 @@ namespace HtnGraph.Demo.BehaviorTree
         /// <returns>The tree.</returns>
         public static BehaviorNode BuildTree(IRootTaskTarget target, System.Func<bool> isLow, System.Func<bool> isFull, System.Func<int> coinsLeft, System.Func<float> clock)
         {
-            System.Func<bool> needsCharge = () => isLow() || (target.RootIds.Count == 1 && target.RootIds[0] == "recharge" && !isFull());
+            System.Func<bool> needsCharge = () => isLow() || (target.RootIds.Count == 1 && target.RootIds[0] == RobotTaskIds.Recharge && !isFull());
             return new SelectorNode(
-                new SequenceNode(new ConditionNode(needsCharge), new SetRootTasksNode(target, clock, "recharge")),
-                new SequenceNode(new ConditionNode(() => coinsLeft() > 0), new SetRootTasksNode(target, clock, "collect_coins")),
-                new SetRootTasksNode(target, clock, "patrol"));
+                new SequenceNode(new ConditionNode(needsCharge), new SetRootTasksNode(target, clock, RobotTaskIds.Recharge)),
+                new SequenceNode(new ConditionNode(() => coinsLeft() > 0), new SetRootTasksNode(target, clock, RobotTaskIds.CollectCoins)),
+                new SetRootTasksNode(target, clock, RobotTaskIds.Patrol));
         }
 
         /// <inheritdoc/>

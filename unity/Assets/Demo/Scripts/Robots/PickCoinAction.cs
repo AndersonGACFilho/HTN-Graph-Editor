@@ -4,7 +4,7 @@ namespace HtnGraph.Demo.Robots
     using UnityEngine;
 
     /// <summary>Picks the nearest coin within reach.</summary>
-    [HtnAction("demo.pick_coin")]
+    [HtnAction(RobotActionIds.PickCoin)]
     public sealed class PickCoinAction : HtnAction
     {
         /// <inheritdoc/>
