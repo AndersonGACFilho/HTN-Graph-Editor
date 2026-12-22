@@ -137,7 +137,10 @@ namespace HtnGraph.Tests.Conformance
                     Actions(scenario),
                     new AgentContext(scenario.Id, _blackboard, new Random(0)),
                     roots,
-                    new HtnAgentOptions(stallLimit: scenario.StallLimit, validateOnlyWhenChanged: validateOnlyWhenChanged));
+                    new HtnAgentOptions(
+                        stallLimit: scenario.StallLimit,
+                        validateOnlyWhenChanged: validateOnlyWhenChanged,
+                        replanMode: scenario.ReplanMode == "partial" ? ReplanMode.Partial : ReplanMode.Full));
                 if (scenario.Rewards != null && scenario.Rewards.Count > 0)
                 {
                     _result.Returns = new List<ExpectedPlanReturns>();

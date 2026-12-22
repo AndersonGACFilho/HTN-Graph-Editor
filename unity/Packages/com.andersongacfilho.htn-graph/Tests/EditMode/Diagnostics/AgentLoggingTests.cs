@@ -185,6 +185,27 @@ namespace HtnGraph.Tests.Diagnostics
             }));
         }
 
+        /// <summary>A partial replan logs its target, level, exclusion and splice.</summary>
+        [Test]
+        public void Attach_PartialReplan_LogsSplice()
+        {
+            var kit = new AgentTestKit { Mode = ReplanMode.Partial };
+            foreach (var fact in ReplanDomains.DeliverState().GetEntries())
+            {
+                kit.Blackboard.Set(fact.Key, fact.Value);
+            }
+
+            kit.Script("go_shelf", TaskStatus.Running);
+            var agent = kit.Agent(ReplanDomains.Deliver());
+            var logger = new RecordingHtnLogger();
+            AgentLogging.Attach(agent, logger);
+            agent.Tick();
+            kit.Blackboard.Set("shelf_blocked", true);
+            agent.Tick();
+
+            Assert.That(Messages(logger), Does.Contain("[guard] Partial replan: InfeasibleTask -> get_package (level 0), excluded get_package.from_shelf, spliced 2 -> 2 at 0"));
+        }
+
         /// <summary>Every line starts with the agent id.</summary>
         [Test]
         public void Attach_LinesPrefixedWithAgentId()

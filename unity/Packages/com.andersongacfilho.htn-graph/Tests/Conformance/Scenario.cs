@@ -23,7 +23,8 @@ namespace HtnGraph.Tests.Conformance
         /// <param name="stallLimit">Consecutive failing ticks that stall the episode.</param>
         /// <param name="rewards">Scalar reward per successful primitive ID; empty when the scenario has no returns.</param>
         /// <param name="expected">Expected result.</param>
-        public Scenario(string id, string title, IReadOnlyList<string> requires, string expectedSource, string rationale, ScenarioDomain domain, ScenarioStrategy strategy, int? maxDepth, IReadOnlyList<KeyValuePair<string, ScenarioValue>> initialState, IReadOnlyList<ScenarioChange> changes, IReadOnlyDictionary<string, IReadOnlyList<string>> actionScripts, IReadOnlyList<ScenarioCondition> goal, IReadOnlyList<ScenarioCondition> terminal, int maxTicks, int stallLimit, IReadOnlyDictionary<string, double> rewards, ScenarioResult expected)
+        /// <param name="replanMode">"full" (default, the spec) or "partial".</param>
+        public Scenario(string id, string title, IReadOnlyList<string> requires, string expectedSource, string rationale, ScenarioDomain domain, ScenarioStrategy strategy, int? maxDepth, IReadOnlyList<KeyValuePair<string, ScenarioValue>> initialState, IReadOnlyList<ScenarioChange> changes, IReadOnlyDictionary<string, IReadOnlyList<string>> actionScripts, IReadOnlyList<ScenarioCondition> goal, IReadOnlyList<ScenarioCondition> terminal, int maxTicks, int stallLimit, IReadOnlyDictionary<string, double> rewards, ScenarioResult expected, string replanMode = "full")
         {
             Id = id;
             Title = title;
@@ -42,6 +43,7 @@ namespace HtnGraph.Tests.Conformance
             StallLimit = stallLimit;
             Rewards = rewards;
             Expected = expected;
+            ReplanMode = replanMode ?? "full";
         }
 
         /// <summary>Scenario ID; equals the file name without extension.</summary>
@@ -94,5 +96,8 @@ namespace HtnGraph.Tests.Conformance
 
         /// <summary>Expected result.</summary>
         public ScenarioResult Expected { get; }
+
+        /// <summary>"full" (the spec's replanning) or "partial".</summary>
+        public string ReplanMode { get; }
     }
 }
