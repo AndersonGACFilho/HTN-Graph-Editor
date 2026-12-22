@@ -24,6 +24,10 @@ class CommitMessageTests(unittest.TestCase):
     def test_MergeCommit_Passes(self):
         self.assertEqual(problems("Merge pull request #147 from someone/docs/adr-0002\n\nAccept the ADR\n"), [])
 
+    def test_RevertCommit_Passes(self):
+        message = 'Revert "feat(planner): order methods by the declared heuristic weight"\n\nThis reverts commit 0f32678.\n'
+        self.assertEqual(problems(message), [])
+
     def test_AssistantTrailer_Fails(self):
         message = f"fix(planner): keep port order\n\n{support.CO_AUTHORED_BY} {support.ASSISTANT} <{support.VENDOR_ADDRESS}>\n"
         self.assertIn("co-author trailer naming an assistant", problems(message))

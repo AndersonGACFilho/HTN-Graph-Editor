@@ -158,7 +158,7 @@ only, tests in `tools/hooks/tests/`).
 | `fixture-ids` | A staged conformance fixture's `id` equals its file name and matches the pattern of `docs/specs/conformance.md`. |
 | `native-tests` | When a file under `native/` is staged: configures, builds (warnings as errors) and runs the native tests in `native/build-pre-commit/`. |
 | `hook-tests` | When a file under `tools/hooks/` is staged: `python3 -I -m unittest discover tools/hooks/tests`. |
-| `commit-message` | (`commit-msg` stage) The subject is `type(scope): summary` or `type: summary` with a type from [Commits](#commits), at most 72 characters (`Merge ...`, `fixup!` and `squash!` pass); the whole message goes through the `no-attribution` patterns. |
+| `commit-message` | (`commit-msg` stage) The subject is `type(scope): summary` or `type: summary` with a type from [Commits](#commits), at most 72 characters (`Merge ...`, `Revert "..."`, `fixup!` and `squash!` pass); the whole message goes through the `no-attribution` patterns. |
 | `unity-editmode` | (`manual` stage) The EditMode suite, headless. |
 
 - **Hardcoded IDs and magic numbers** look only at the lines a commit adds (the staged lines
