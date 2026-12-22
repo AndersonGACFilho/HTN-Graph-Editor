@@ -7,6 +7,10 @@ Desktop.ini
 .vscode/
 *.swp
 
+# Native core build directories (CMake, Rider/CLion)
+/native/build*/
+/native/cmake-build-*/
+
 # Unity build directories under unity/ (safety net; unity/.gitignore holds the full Unity rules)
 /unity/[Ll]ibrary/
 /unity/[Tt]emp/

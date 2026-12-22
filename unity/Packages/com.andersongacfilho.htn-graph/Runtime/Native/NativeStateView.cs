@@ -1,0 +1,46 @@
+namespace HtnGraph.Native
+{
+    using System;
+    using HtnGraph.World;
+
+    /// <summary>
+    /// Read-only view of the planner's simulated state, valid only during the free-logic call that
+    /// received it.
+    /// </summary>
+    public readonly struct NativeStateView
+    {
+        private readonly IntPtr _state;
+
+        internal NativeStateView(IntPtr state)
+        {
+            _state = state;
+        }
+
+        /// <summary>Reads the value of an interned key; false when the key is missing.</summary>
+        /// <param name="key">A key id from <see cref="NativeDomain.InternKey"/>.</param>
+        /// <param name="value">The value, or default when missing.</param>
+        /// <returns>True when the key has a value.</returns>
+        public bool TryGet(int key, out WorldValue value)
+        {
+            if (HtnNative.StateGet(_state, key, out var native) == 1)
+            {
+                value = NativeValues.FromNative(native);
+                return true;
+            }
+
+            value = default;
+            return false;
+        }
+
+        /// <summary>True when the key holds the Bool <paramref name="expected"/>.</summary>
+        /// <param name="key">A key id from <see cref="NativeDomain.InternKey"/>.</param>
+        /// <param name="expected">The expected Bool.</param>
+        /// <returns>False for a missing key or a value of another kind.</returns>
+        public bool IsBool(int key, bool expected)
+        {
+            return HtnNative.StateGet(_state, key, out var native) == 1
+                && native.Kind == (int)WorldValueKind.Bool
+                && (native.Int != 0) == expected;
+        }
+    }
+}

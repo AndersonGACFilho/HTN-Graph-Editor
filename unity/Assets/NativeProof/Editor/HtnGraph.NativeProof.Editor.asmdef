@@ -1,0 +1,9 @@
+{
+    "name": "HtnGraph.NativeProof.Editor",
+    "rootNamespace": "HtnGraph.NativeProof.Editor",
+    "references": [],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": false
+}

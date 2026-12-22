@@ -1,0 +1,13 @@
+{
+    "name": "HtnGraph.NativeProof",
+    "rootNamespace": "HtnGraph.NativeProof",
+    "references": [
+        "HtnGraph.Runtime",
+        "HtnGraph.Native"
+    ],
+    "allowUnsafeCode": true,
+    "autoReferenced": false,
+    "defineConstraints": [
+        "HTN_NATIVE_PROOF"
+    ]
+}

@@ -5,6 +5,7 @@
         "HtnGraph.Runtime",
         "HtnGraph.Unity",
         "HtnGraph.Editor",
+        "HtnGraph.Native",
         "HtnGraph.Tests.Support",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
@@ -16,6 +17,7 @@
     "precompiledReferences": [
         "nunit.framework.dll"
     ],
+    "allowUnsafeCode": true,
     "autoReferenced": false,
     "defineConstraints": [
         "UNITY_INCLUDE_TESTS"
