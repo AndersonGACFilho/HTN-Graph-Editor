@@ -1,0 +1,131 @@
+# Local hooks only: every tool comes from the machine, no hook repository is fetched.
+# Install: pre-commit install --hook-type pre-commit --hook-type commit-msg (see CONTRIBUTING.md).
+minimum_pre_commit_version: "3.2.0"
+default_install_hook_types: [pre-commit, commit-msg]
+default_stages: [pre-commit]
+# Generated folders are never checked (they are also gitignored).
+exclude: >-
+  (?x)^(
+    unity/(Library|Temp|Logs|UserSettings|obj|Build|Builds)/|
+    unreal/(.*/)?(Binaries|Intermediate|Saved|DerivedDataCache)/|
+    native/(build|cmake-build-)[^/]*/|
+    godot/(.*/)?\.godot/|
+    roblox/(.*/)?Packages/
+  )
+
+repos:
+  - repo: local
+    hooks:
+      - id: file-hygiene
+        name: file hygiene (whitespace, newline, endings, conflicts, size, JSON, YAML)
+        entry: python3 -I tools/hooks/file_hygiene.py
+        language: system
+        # Unity writes these files and .editorconfig unsets their whitespace rules: tools must not
+        # rewrite them, so only conflicts, size and endings are checked there.
+        args: ["--no-whitespace", "\\.(meta|asset|unity|prefab|mat|controller|anim|inputactions|scenetemplate)$"]
+        # Byte-exact expected output of the Unreal serializer spec, which ends without a newline.
+        exclude: ^unreal/Plugins/HtnGraph/Source/HtnGraphTests/Private/Conformance/Data/format-example-expected\.unity\.txt$
+
+      - id: unity-meta
+        name: Unity .meta files
+        entry: python3 -I tools/hooks/unity_meta.py
+        language: system
+        args: [--root, unity/Assets, --root, unity/Packages/com.andersongacfilho.htn-graph]
+        files: ^unity/(Assets|Packages/com\.andersongacfilho\.htn-graph)/
+        require_serial: true
+
+      - id: clang-format
+        name: clang-format (native, unreal)
+        entry: python3 -I tools/hooks/clang_format.py
+        language: system
+        args: [--major, "23"]
+        files: ^(native|unreal)/.*\.(h|hpp|cpp)$
+        require_serial: true
+
+      - id: dotnet-whitespace
+        name: dotnet format whitespace
+        entry: python3 -I tools/hooks/dotnet_whitespace.py
+        language: system
+        files: \.cs$
+        require_serial: true
+
+      - id: csharp-conventions
+        name: C# conventions
+        entry: python3 -I tools/hooks/csharp_conventions.py
+        language: system
+        files: ^unity/(Packages/|Assets/Demo/).*\.cs$
+
+      - id: hardcoded-secrets
+        name: hardcoded secrets
+        entry: python3 -I tools/hooks/hardcoded_secrets.py
+        language: system
+        types: [text]
+
+      - id: hardcoded-paths
+        name: hardcoded machine paths
+        entry: python3 -I tools/hooks/hardcoded_paths.py
+        language: system
+        types: [text]
+
+      - id: hardcoded-ids
+        name: hardcoded stable IDs (added lines)
+        entry: python3 -I tools/hooks/hardcoded_ids.py
+        language: system
+        files: ^unity/(Assets/Demo/|Packages/com\.andersongacfilho\.htn-graph/Runtime/Unity/).*\.cs$
+        # Tests and conformance code exist to spell literal IDs.
+        exclude: (^|/)(Tests|Conformance)/
+
+      - id: magic-numbers
+        name: magic numbers (added lines)
+        entry: python3 -I tools/hooks/magic_numbers.py
+        language: system
+        files: ^unity/(Assets/Demo/|Packages/com\.andersongacfilho\.htn-graph/Runtime/).*\.cs$
+        # Test data is literal by design.
+        exclude: (^|/)Tests/
+
+      - id: no-attribution
+        name: no assistant attribution
+        entry: python3 -I tools/hooks/no_attribution.py
+        language: system
+        types: [text]
+
+      - id: unreal-mutable-statics
+        name: Unreal mutable statics
+        entry: python3 -I tools/hooks/unreal_mutable_statics.py
+        language: system
+        files: ^unreal/Plugins/
+        pass_filenames: false
+
+      - id: fixture-ids
+        name: conformance fixture ids
+        entry: python3 -I tools/hooks/fixture_ids.py
+        language: system
+        files: ^conformance/fixtures/[^/]+\.json$
+
+      - id: native-tests
+        name: native tests (CMake, CTest)
+        entry: python3 -I tools/hooks/native_tests.py
+        language: system
+        files: ^native/
+        pass_filenames: false
+
+      - id: hook-tests
+        name: hook script tests
+        entry: python3 -I -m unittest discover tools/hooks/tests
+        language: system
+        files: ^tools/hooks/
+        pass_filenames: false
+
+      - id: commit-message
+        name: commit message
+        entry: python3 -I tools/hooks/commit_message.py
+        language: system
+        stages: [commit-msg]
+
+      - id: unity-editmode
+        name: Unity EditMode tests (UNITY_EDITOR)
+        entry: python3 -I tools/hooks/unity_editmode.py
+        language: system
+        stages: [manual]
+        always_run: true
+        pass_filenames: false
