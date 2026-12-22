@@ -1,12 +1,14 @@
 # Demo
 
-> **Engine: Unity.** Demo content, not plugin API; #29 extends this file with the HTN scenarios.
+> **Engine: Unity.** Demo content, not plugin API; #29 extends this file with the HTN scenarios and #40 with
+> the v0.2 scenarios.
 
 ## Scope
 
 The v0.1 demo stage (#28): a small 3D level, its mechanics, robot NPCs that navigate with a NavMesh
 and animate, a controllable player, and one minimal HTN domain (patrol) that proves the pipeline
-from `HtnAgentBehaviour` to movement on screen.
+from `HtnAgentBehaviour` to movement on screen. The v0.2 scenarios (#40) show vector cost and
+preferences, partial replanning, the replan policy and the HDDL round trip in the same level.
 
 ## Concepts
 
@@ -119,6 +121,49 @@ Scripts per scenario (open `DemoV01`, press Play): coins: watch robots B plan th
 coin at a time; enemy: walk a robot near the yard and watch `flee`; platform: press F6, then F3 while a robot
 heads for the island, and watch it switch to the bridge; failed jump: F6, F7, and watch the fall, recovery and
 `ActionFailed` replan; alarm: step in front of a robot or press F5; battery: select a robot B and press F4.
+
+### v0.2 scenarios (#40)
+
+24. **Courier domain** (`CourierDomainSource`, asset `Domains/Courier Domain.asset`, domain `courier`). Root
+    `deliver` has `deliver.standard = [get_crate, reach_dropoff, drop_crate]`. `reach_dropoff`, in port order:
+    `via_hazard = [move_to_hazard_gate, cross_hazard, move_to_dropoff]`; `via_door_a = [move_to_door_a,
+    pass_door_a, move_to_dropoff]` with precondition `door_a_open = true` and invariant `area_calm = true`
+    (`pass_door_a` also requires the door open); `via_door_b = [move_to_door_b, pass_door_b, move_to_dropoff]`.
+    Root `recharge`: `recharge.already_charged` (no subtasks, `battery >= 80`) and `recharge.go_charger =
+    [move_to_charger, charge]`. Couriers plan the roots `[recharge, deliver]`.
+25. Predicted (`PlanOnly`) effects of a leg of `n` steps: `time_spent += n`, `battery -= n × 1` (default 100); the
+    hazard crossing also adds `risk_taken += 3`. Steps: crate 4, hazard gate 3, hazard crossing 2, door A 6, door
+    B 10, through a door 1, to the dropoff 4, to the charger 5. Routes: hazard 9 steps and 3 risk, door A 11 steps,
+    door B 15 steps. `charge` predicts `battery = 100`. Objectives `CourierObjectives.Create()`: time
+    (`CounterObjective` on `time_spent`), risk (`CounterObjective` on `risk_taken`), battery (`DeltaObjective`
+    on `battery`, cost per unit −1, so a drop costs). The couriers use `CourierStrategyOption`: a
+    `CostOrderedStrategy` over a weighted-sum `CostModel` whose preference `CourierBrain` points at the robot's
+    `PreferenceTracker`, refreshed on `BlackboardChanged`.
+26. Preferences (`CourierPreferences`): Aggressive is the fixed profile `{time 3, risk 1}`; Cautious has the
+    rules `Low battery` (battery < 30 → `{risk 4, battery 2, time 1}`) and `Danger` (signal `danger >= 0.5` →
+    `{risk 5, time 1}`) with the fallback `Cautious` `{risk 3, time 1}`. With normalized weights the aggressive
+    route costs are hazard 7.5 and door A 8.25 (hazard wins); the cautious fallback gives hazard 4.5 and door
+    A 2.75 (door A wins), and the other cautious profiles keep door A.
+27. **`V02_Preferences`**: an orange Aggressive courier and a blue Cautious courier spawn side by side.
+    Aggressive takes `reach_dropoff.via_hazard` across the red strip; Cautious takes `reach_dropoff.via_door_a`.
+    Labels show the profile reason (`Aggressive`, `fallback 'Cautious'`), the chosen route and the last replan.
+    The danger slider changes only the cautious profile reason (`rule 'Danger'`); a weight change never replans,
+    so it affects the next plan. B sets the cautious battery to 20: its reason becomes `rule 'Low battery'` and
+    its next plan starts with `recharge.go_charger`.
+28. **`V02_PartialReplan`**: one cautious courier (replan hold ticks 3) delivers through door A. D closes the
+    door: once the courier walks to it, `pass_door_a` is infeasible and the agent repairs partially, target
+    `reach_dropoff`, `via_door_a` excluded; `get_crate` stays done and the courier reroutes (door B or the
+    hazard, whichever its preference ranks first). The label and the Console show the record. M toggles every
+    courier between `Partial` and `Full` (`HtnAgentBehaviour.Restart` keeps the blackboard); closing the door
+    again in `Full` replans from the roots. F drops `area_calm` for one tick: the persistence policy needs 3
+    consecutive ticks, so the flicker does not replan and the label shows the policy's reason. I swaps in a
+    courier whose domain is `Domains/Imported Courier Domain.asset` (`ImportedDomainSource`, the exported HDDL
+    imported back), which plans and acts the same with its actions bound by their restored ids.
+29. **HDDL round trip** (`Tools/HTN Graph Demo/HDDL Round Trip`, also run by the content builder): exports the
+    courier domain with structured comments to `Assets/Demo/Hddl/courier.hddl` and a problem with roots
+    `[deliver]` and the scenes' initial facts to `courier-problem.hddl`, logs the loss report, imports both,
+    logs the import report and compares compound ids, Method order, action ids and effect sets, logging
+    `Round trip OK` or the first difference with `Debug.LogError` (it never throws to the editor).
 
 ## Errors
 
