@@ -43,6 +43,12 @@ namespace HtnGraph.Planning
         /// <summary>Limits applied to every call.</summary>
         public PlannerOptions Options { get; }
 
+        /// <summary>Whether an agent owns this planner; set once by HtnAgent.</summary>
+        internal bool IsOwned { get; set; }
+
+        /// <summary>ID of the owning agent, when owned.</summary>
+        internal string OwnerAgentId { get; set; }
+
         /// <summary>Raised once per Plan call with the cost of that call.</summary>
         public HtnEvent<PlanningStats> PlanBuilt { get; } = new HtnEvent<PlanningStats>();
 

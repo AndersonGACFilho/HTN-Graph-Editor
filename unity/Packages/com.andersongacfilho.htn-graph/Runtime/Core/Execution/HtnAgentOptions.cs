@@ -1,0 +1,38 @@
+namespace HtnGraph.Execution
+{
+    using System;
+    using HtnGraph.Conditions;
+
+    /// <summary>Settings of one agent.</summary>
+    public sealed class HtnAgentOptions
+    {
+        /// <summary>Default number of consecutive failing ticks that stall the agent.</summary>
+        public const int DefaultStallLimit = 5;
+
+        /// <summary>Creates options.</summary>
+        /// <param name="goal">Condition group that stops the agent with GoalReached when it holds; null for none.</param>
+        /// <param name="stallLimit">Consecutive Failure statuses that stop the agent with Stalled; at least 1.</param>
+        /// <param name="validateOnlyWhenChanged">Validate only when the blackboard changed or an action ended (true), or on every tick.</param>
+        /// <exception cref="ArgumentOutOfRangeException">stallLimit is below 1.</exception>
+        public HtnAgentOptions(Constraint goal = null, int stallLimit = DefaultStallLimit, bool validateOnlyWhenChanged = true)
+        {
+            if (stallLimit < 1)
+            {
+                throw new ArgumentOutOfRangeException(nameof(stallLimit), stallLimit, "Must be at least 1.");
+            }
+
+            Goal = goal;
+            StallLimit = stallLimit;
+            ValidateOnlyWhenChanged = validateOnlyWhenChanged;
+        }
+
+        /// <summary>Goal condition group, or null.</summary>
+        public Constraint Goal { get; }
+
+        /// <summary>Consecutive failing ticks that stall the agent.</summary>
+        public int StallLimit { get; }
+
+        /// <summary>Whether validation runs only after a change or an ended action.</summary>
+        public bool ValidateOnlyWhenChanged { get; }
+    }
+}
