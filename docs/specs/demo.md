@@ -42,17 +42,24 @@ from `HtnAgentBehaviour` to movement on screen.
    NavMesh within 0.5 m of the end makes the robot fall; otherwise it lands and completes the link. A
    fallen robot returns to the nearest checkpoint after 1 s below the fall height.
 8. The enemy patrols its waypoints at 2 m/s; robots consider it near within its threat radius (6 m by
-   default, set per enemy).
+   default, set per enemy). It chases the nearest robot or the player within 7 m at 3.2 m/s (slower than
+   both), gives up beyond 12 m, and after a catch (1.1 m) rests 4 s and returns to the closest waypoint.
 9. A battery drains 0.02 per second while the robot moves faster than 0.1 m/s and 0.005 per second
    otherwise; the station charges a robot within 0.8 m of its dock by 0.2 per second. A level at or
    below 0.25 is low.
-10. The player moves with WASD or the left stick, jumps with Space or the south button, collects coins
-    by touching them and sets off falling platforms by standing on them. The camera follows the
-    player; Tab cycles through the robots, highlighting the followed one in blue, and Esc returns.
+10. The player plays in first person: a click locks the cursor for mouse look (Esc frees it), WASD or the
+    left stick moves relative to the view, Space or the south button jumps; the player collects coins by
+    touching them and sets off falling platforms by standing on them. The body only casts a shadow in
+    first person. Tab follows the next robot from behind, highlighted in blue, and Esc returns to first
+    person.
+11. Every scene shows a help card at the top left (what the scene shows, its controls and debug keys);
+    H hides it and leaves key prompts at the bottom right. A top counter shows the coins left and, in
+    `DemoV01`, whether the alarm is raised. The UI is IMGUI with generated textures (`DemoUiSkin`):
+    translucent navy panels, a cyan rim with cut corners, upper-case section strips, yellow highlights.
 
 ### Navigation action
 
-11. On start the action sets its destination. Every tick it recomputes the target and resets the
+12. On start the action sets its destination. Every tick it recomputes the target and resets the
     destination when the target moved more than 0.25 m. It succeeds within its arrive distance
     (0.6 m) and fails when there is no target, no complete path, the robot fell, or the robot covered
     less than 0.1 m during its stuck time (2 s, measured with the agent's delta time). On a jump link it
@@ -61,38 +68,42 @@ from `HtnAgentBehaviour` to movement on screen.
 
 ### Patrol pipeline
 
-12. The patrol domain has the compound `patrol` with the method `patrol.next_waypoint` (requires
+13. The patrol domain has the compound `patrol` with the method `patrol.next_waypoint` (requires
     `waypoint_count > 0`) whose only subtask is `go_to_next_waypoint` (action
     `demo.go_to_next_waypoint`, no effects). The action advances the robot's patrol cursor when it
     starts and walks to that waypoint. A sensor writes `waypoint_count`.
-13. With `patrol` as the only root, each completed plan replans with trigger `PlanCompleted`, so the
+14. With `patrol` as the only root, each completed plan replans with trigger `PlanCompleted`, so the
     robot walks the loop forever. `DemoPatrol` shows six robots doing it.
 
 ### v0.1 scenarios (#29)
 
-14. `DemoV01` has 12 robots in two groups. Robots A (teal, suffix `A`) plan the root `live`, whose methods are
+15. `DemoV01` has 12 robots in two groups. Robots A (teal, suffix `A`) plan the root `live`, whose methods are
     tried in priority order: `flee` (enemy within 6 m) > `investigate` (alarm raised) > `recharge` (battery low)
     > `greet_player` (player within 3 m, not greeted for 20 s) > `greet_robot` (another robot within 4 m, not
     greeted for 20 s) > `collect_one` (one coin) > `patrol`. Each plan is short, so priorities are re-evaluated
     after every coin or greeting. Robots B (grey, suffix `B`) get their root from a Behavior Tree above the
     HTN (`RobotBrain`, every 0.25 s): `recharge` while the battery is low and until it is full, else
     `collect_coins` while coins remain, else `patrol`.
-15. `collect_coins` follows #29: `investigate_alarm`, `evade` (flee, then recurse), `next` (`go_to_coin`,
+16. `collect_coins` follows #29: `investigate_alarm`, `evade` (flee, then recurse), `next` (`go_to_coin`,
     `pick_coin`, recurse; invariants no enemy and no alarm) and `done`. With `n` coins the plan has `n` walk and
     pick pairs with `collect_coins.next` nested to depth `n − 1`. `go_to_coin` walks, takes the platform route
     (invariant: platforms stable, two jumps) or the bridge. All effects are `PlanOnly`.
-16. Interactions: greeting robots walk to each other, face each other and wave (the jump clip), then exchange
+17. Interactions: greeting robots walk to each other, face each other and wave (the jump clip), then exchange
     the coin each is heading to, so each avoids the other's coin (`known_claims` counts what a robot learned).
-    A robot near the player stops, turns to the player and waves.
-17. A robot that sees the player (12 m, 60°, line of sight) raises `alarm_raised` on the world's channel;
-    every robot investigates the last seen position; the alarm clears 12 s after the last sighting. The world's
+    A robot near the player stops, turns to the player and waves; greeting the player drops any robot
+    greeting an interrupted plan left open, and an open robot greeting expires after 10 s.
+18. A robot that sees the player (12 m, 60°, line of sight) raises `alarm_raised` on the world's channel.
+    The alarm keeps the position of the first sighting; further sightings only keep it raised, and it
+    clears 12 s after the last one. The sensor writes `alarm_to_check` (alarm raised, robot within 14 m of
+    that position, sighting not checked yet); robots investigate on it, stop within 2.5 m of the point,
+    look around and mark the sighting checked, so they check it once instead of following the player. The world's
     planning queue serves 2 plans per frame.
-18. Real-time debugging: a label above every robot shows its current task (or its stop reason). The side panel
+19. Real-time debugging: a label above every robot shows its current task (or its stop reason). The side panel
     opens for the robot the camera follows (Tab) or the nearest robot within 5 m of the player, and shows the
     group, roots, current task and status, the plan with its cursor, the method choice of each decomposition
     (chosen method, tried ones, and for the others the facts they need now), the blackboard, the last 8
     replans (trigger, scope, violation) and the planning cost; plus the queue's pending count.
-19. Debug keys: F1 panel and labels, F2 add 12 extra robots or remove the ones it added, F3 drop the falling platforms, F4 battery to
+20. Debug keys: F1 panel and labels, F2 add 12 extra robots or remove the ones it added, F3 drop the falling platforms, F4 battery to
     0.2 on the selected robot, F5 alarm at the player, F6 island wave, F7 jump trap (the landing platform of the
     next jump falls 0.3 s after take-off).
 

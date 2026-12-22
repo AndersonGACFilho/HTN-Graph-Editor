@@ -9,18 +9,22 @@ A small 3D level where robot NPCs are driven by the HTN planner through `HtnAgen
 
 | Scene | What it shows |
 |---|---|
-| `DemoPatrol` | Six robots looping over their patrol waypoints with the minimal patrol domain |
-| `DemoLevel` | The full level: coins, falling platforms, jumps, the enemy, the recharge station |
-| `DemoV01` | 12 robots: A plan the compound `live` (flee, investigate, recharge, greet, coins, patrol), B get their roots from a Behavior Tree; side panel with the planning data of the nearest or followed robot |
+| `DemoV01` (**start here**) | 12 robots: A plan the compound `live` (flee, investigate, recharge, greet, coins, patrol), B get their roots from a Behavior Tree; side panel with the planning data of the nearest or followed robot |
+| `DemoPatrol` | Six robots looping over their patrol waypoints with the minimal patrol domain (pipeline check) |
+| `DemoLevel` | The level alone: coins, falling platforms, jumps, the enemy, the recharge station, no robots |
+
+Each scene opens with a help card (H hides it) that explains what it shows and lists the controls.
 
 ## Controls
 
 | Action | Keyboard | Gamepad |
 |---|---|---|
+| Look around (first person) | Click to lock the mouse, Esc frees it | |
 | Move | WASD | Left stick |
 | Jump | Space | South button |
 | Follow the next robot | Tab | |
-| Follow the player again | Esc | |
+| Back to first person | Esc | |
+| Help card | H | |
 | Debug panel and labels | F1 | |
 | Add 12 extra robots, or remove them | F2 | |
 | Drop the falling platforms | F3 | |
