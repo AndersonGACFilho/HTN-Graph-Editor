@@ -1,0 +1,35 @@
+{
+	"FileVersion": 3,
+	"Version": 1,
+	"VersionName": "0.0.1",
+	"FriendlyName": "HTN Graph Editor",
+	"Description": "Hierarchical Task Network planner for NPCs, with a graph editor and a runtime debugger. The core is engine-agnostic C++.",
+	"Category": "AI",
+	"CreatedBy": "Anderson G. A. C. Filho",
+	"CreatedByURL": "https://github.com/AndersonGACFilho",
+	"EngineVersion": "5.9.0",
+	"CanContainContent": true,
+	"Installed": false,
+	"Modules": [
+		{
+			"Name": "HtnGraphCore",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "HtnGraph",
+			"Type": "Runtime",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "HtnGraphEditor",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		},
+		{
+			"Name": "HtnGraphTests",
+			"Type": "Editor",
+			"LoadingPhase": "Default"
+		}
+	]
+}
