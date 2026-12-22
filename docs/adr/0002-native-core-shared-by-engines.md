@@ -165,6 +165,10 @@ First native-core issue (#146, details in [`docs/specs/native.md`](../specs/nati
 - Callbacks: `[MonoPInvokeCallback]` and `[UnmanagedCallersOnly]` (with a self-declared attribute,
   Unity's class libraries lack it) both work on Mono and on IL2CPP. The adapter uses
   `[MonoPInvokeCallback]`.
-- Not verified: Android (Android Build Support is not installed; the criterion stays open and the
-  C# core is not replaced before an arm64-v8a run passes), a Linux IL2CPP player (no module), and
-  Windows, macOS, iOS and consoles (not available on the build host).
+- Android arm64-v8a: build verified (IL2CPP, Gradle). The NDK r27c bundled with the editor builds
+  `libhtncore.so` (static libc++, 16 KB-aligned segments); a development APK contains it and
+  `libil2cpp.so`, which imports the `htn_*` functions from `htncore` and contains the reverse
+  P/Invoke wrappers of both callback forms. Runtime on a device not run: the maintainer accepted
+  the build as the proof, no device available.
+- Not verified: a Linux IL2CPP player (no module), and Windows, macOS, iOS and consoles (not
+  available on the build host).
