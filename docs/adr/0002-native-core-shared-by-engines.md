@@ -173,7 +173,8 @@ First native-core issue (#146, details in [`docs/specs/native.md`](../specs/nati
 - Linux x86_64 (#152): built in the manylinux_2_28 container (gcc 14.2.1), the plugin needs glibc
   2.17 symbols at most and only glibc's own libraries (`check_glibc.py --max 2.28`), and the native
   tests pass in the container, inside Steam Linux Runtime sniper 3.0.20261110.268881 and on that
-  runtime's own glibc 2.31; the Linux Mono proof player and the editor tests with this binary are
-  still to run.
+  runtime's own glibc 2.31; the editor EditMode tests pass with it, and a Linux Mono proof player
+  logs `HTN native proof OK` inside sniper (Unity 6000.6's own player needs glibc 2.34, above the
+  plugin's floor).
 - Not verified: a Linux IL2CPP player (no module), and Windows, macOS, iOS and consoles (not
   available on the build host).

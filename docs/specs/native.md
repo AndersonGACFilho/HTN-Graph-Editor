@@ -241,10 +241,10 @@ and Android modules; the Linux binary built in the manylinux_2_28 container with
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
-| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 180 KB; highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the host-built binary of #146 (glibc 2.38): 32 EditMode tests plan fixture 01, run free logic, translate errors; not yet run with the manylinux binary (the editor was open during #152) |
+| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 180 KB; highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified: 32 EditMode tests (`HtnGraph.Tests.Native`) plan fixture 01, run free logic, translate errors, with this binary (and before it with the host-built one of #146); the full EditMode suite passes (1447 tests) |
 | WebGL, IL2CPP | `libhtncore.a` (about 58 KB), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
-| Linux player, Mono | same `.so` | `NativeProofBuild.BuildLinux` added; the player was not built during #152 (the editor was open), so the Steam Runtime run below is still to do |
+| Linux player, Mono | same `.so` | verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
 | Android arm64-v8a, IL2CPP | `libhtncore.so` (about 255 KB), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
 
@@ -267,7 +267,17 @@ pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Stea
   the build target) with the proof scene and define; run it with
   `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/NativeProof.x86_64 -batchmode -nographics -logFile <file>`
   and look in `<file>` for `HTN native proof OK: backend=Mono ...`. The runner does not quit the
-  player, so stop it after the line appears.
+  player, so stop it after the line appears. Run in #152: the player log reports
+  `Linux Kernel and distribution: Linux 7.3 Steam Runtime 3 64bit`, loads the plugin from
+  `NativeProof_Data/Plugins/x86_64/libhtncore.so` (byte-identical to the committed one) and logs
+  `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True`.
+- The player itself cannot run on the runtime's own glibc 2.31: Unity 6000.6.2f1's
+  `UnityPlayer.so` and the player executable import `GLIBC_2.34` symbols (`pthread_create`,
+  `sem_init`, `pthread_getspecific`, ...; `check_glibc.py --max 2.31` lists them) and need
+  `libgcc_s.so.1` and `libanl.so.1`. A Unity 6000.6 Linux game therefore needs glibc 2.34 on the
+  host (inside sniper, pressure-vessel supplies the host's glibc when it is newer); the plugin's
+  2.28 floor is below that and never the limiting factor. The plugin alone resolves on glibc 2.31
+  (`ld-2.31.so --list`, as above).
 
 **Build steps.**
 
