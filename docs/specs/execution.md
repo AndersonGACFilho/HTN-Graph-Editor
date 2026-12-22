@@ -157,6 +157,7 @@ Each tick of a running agent goes through these steps in order:
 
 | Step | What happens |
 |------|--------------|
+| Authority | Without authority the tick does nothing else ([networking.md](networking.md)). |
 | Observe | A blackboard version different from the last one seen is a change (the first tick always is). |
 | Goal | A satisfied goal aborts the running action, empties the plan and stops with `GoalReached`. |
 | Decide | First match: a pending request; a complete plan; a violation found by validation, when due. |
