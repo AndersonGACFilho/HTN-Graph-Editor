@@ -6,8 +6,9 @@ namespace HtnGraph.Demo.Mechanics
     using UnityEngine.AI;
 
     /// <summary>
-    /// Enemy patrolling waypoints on the NavMesh. It chases the player or a robot that comes within its sight radius,
-    /// gives up past the lose radius or after a catch, then returns to its patrol.
+    /// Enemy patrolling waypoints on the NavMesh. It chases the player or a robot that comes within its sight radius
+    /// and gives up when the prey gets past the lose radius, after the chase time, when it strays past the leash from
+    /// its patrol, or after a catch; then it ignores that prey for a while and returns to its patrol.
     /// </summary>
     [RequireComponent(typeof(NavMeshAgent))]
     public sealed class Enemy : MonoBehaviour
@@ -43,14 +44,25 @@ namespace HtnGraph.Demo.Mechanics
         private float _scanSeconds = 0.25f;
 
         [SerializeField]
+        private float _maxChaseSeconds = 6f;
+
+        [SerializeField]
+        private float _leashRadius = 14f;
+
+        [SerializeField]
+        private float _ignoreSeconds = 10f;
+
+        [SerializeField]
         private float _waypointReachDistance = 0.5f;
 
         private readonly List<Transform> _robots = new List<Transform>();
+        private readonly Dictionary<Transform, float> _ignoredUntil = new Dictionary<Transform, float>();
         private NavMeshAgent _agent;
         private Transform _prey;
         private int _next;
         private float _rest;
         private float _scanTimer;
+        private float _chaseTime;
 
         /// <summary>Distance under which robots consider the enemy near.</summary>
         public float ThreatRadius => _threatRadius;
@@ -92,6 +104,7 @@ namespace HtnGraph.Demo.Mechanics
 
             if (_prey != null)
             {
+                _chaseTime += Time.deltaTime;
                 if (Vector3.Distance(transform.position, _prey.position) <= _catchRadius)
                 {
                     StopChase(_restSeconds);
@@ -108,16 +121,17 @@ namespace HtnGraph.Demo.Mechanics
 
         private void UpdatePrey()
         {
-            if (_prey != null && Vector3.Distance(transform.position, _prey.position) > _loseRadius)
+            if (_prey != null && (Vector3.Distance(transform.position, _prey.position) > _loseRadius || _chaseTime > _maxChaseSeconds || !WithinLeash()))
             {
                 StopChase(0f);
             }
 
-            if (_prey == null && _rest <= 0f)
+            if (_prey == null && _rest <= 0f && WithinLeash())
             {
                 _prey = Nearest();
                 if (_prey != null)
                 {
+                    _chaseTime = 0f;
                     _agent.speed = _chaseSpeed;
                 }
             }
@@ -145,6 +159,11 @@ namespace HtnGraph.Demo.Mechanics
             var best = _sightRadius;
             foreach (var candidate in _robots)
             {
+                if (_ignoredUntil.TryGetValue(candidate, out var until) && Time.time < until)
+                {
+                    continue;
+                }
+
                 var distance = Vector3.Distance(transform.position, candidate.position);
                 if (distance <= best)
                 {
@@ -156,8 +175,19 @@ namespace HtnGraph.Demo.Mechanics
             return nearest;
         }
 
+        private bool WithinLeash()
+        {
+            return _waypoints.Count == 0 || _waypoints[Closest()] == null
+                || Vector3.Distance(transform.position, _waypoints[Closest()].position) <= _leashRadius;
+        }
+
         private void StopChase(float rest)
         {
+            if (_prey != null)
+            {
+                _ignoredUntil[_prey] = Time.time + _ignoreSeconds;
+            }
+
             _prey = null;
             _rest = rest;
             _agent.speed = _speed;

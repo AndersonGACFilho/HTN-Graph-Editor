@@ -74,20 +74,19 @@ namespace HtnGraph.Demo.Editor
                 Enemy = BuildEnemy(),
                 Station = BuildStation(),
             };
-            BuildScene("DemoLevel", prefabs, robots: 0, coins: true, materials.Highlight, scenario: false);
-            BuildScene("DemoPatrol", prefabs, robots: 6, coins: false, materials.Highlight, scenario: false);
-            BuildScene("DemoV01", prefabs, robots: 12, coins: true, materials.Highlight, scenario: true);
+            BuildScene("DemoLevel", prefabs, robots: 0, coins: true, scenario: false);
+            BuildScene("DemoPatrol", prefabs, robots: 6, coins: false, scenario: false);
+            BuildScene("DemoV01", prefabs, robots: 12, coins: true, scenario: true);
             AssetDatabase.SaveAssets();
             Debug.Log("[HTN Demo] Content rebuilt; character clips: "
                 + string.Join(", ", AssetDatabase.LoadAllAssetsAtPath(Platformer + "character.glb").OfType<AnimationClip>().Select(c => c.name)));
         }
 
-        private static (Material Robot, Material Player, Material Highlight) BuildMaterials()
+        private static (Material Robot, Material Player) BuildMaterials()
         {
             var source = LoadModel(Platformer + "character.glb").GetComponentInChildren<Renderer>().sharedMaterial;
             return (Tint(source, "RobotGrey", new Color(0.62f, 0.64f, 0.68f)),
-                Tint(source, "PlayerOrange", new Color(1f, 0.58f, 0.2f)),
-                Tint(source, "RobotHighlightBlue", new Color(0.3f, 0.55f, 1f)));
+                Tint(source, "PlayerOrange", new Color(1f, 0.58f, 0.2f)));
         }
 
         private static Material Tint(Material source, string name, Color color)
@@ -218,6 +217,11 @@ namespace HtnGraph.Demo.Editor
             }
 
             var behaviour = root.AddComponent<HtnAgentBehaviour>();
+            if (!brain)
+            {
+                root.AddComponent<StopRecovery>();
+            }
+
             var serialized = new SerializedObject(behaviour);
             serialized.FindProperty("_domain").objectReferenceValue = domain;
             var roots = serialized.FindProperty("_rootTaskIds");
@@ -283,7 +287,7 @@ namespace HtnGraph.Demo.Editor
             return SavePrefab(root, name);
         }
 
-        private static void BuildScene(string name, Prefabs prefabs, int robots, bool coins, Material highlight, bool scenario)
+        private static void BuildScene(string name, Prefabs prefabs, int robots, bool coins, bool scenario)
         {
             var scene = EditorSceneManager.NewScene(NewSceneSetup.EmptyScene, NewSceneMode.Single);
             var light = new GameObject("Sun").AddComponent<Light>();
@@ -387,16 +391,16 @@ namespace HtnGraph.Demo.Editor
             var camera = new GameObject("Main Camera") { tag = "MainCamera" };
             camera.AddComponent<Camera>().nearClipPlane = 0.05f;
             camera.transform.position = new Vector3(0f, 7f, -20f);
-            camera.AddComponent<DemoHelpOverlay>().Configure(SceneTitle(name), SceneSummary(name), scenario);
+            var help = camera.AddComponent<DemoHelpOverlay>();
+            RobotDebugPanel panel = null;
             camera.AddComponent<DemoHud>().Configure(coins ? coinField : null, alarm);
             var follow = camera.AddComponent<FollowCamera>();
             var cameraSerialized = new SerializedObject(follow);
             cameraSerialized.FindProperty("_player").objectReferenceValue = player.transform;
-            cameraSerialized.FindProperty("_highlight").objectReferenceValue = highlight;
             cameraSerialized.ApplyModifiedPropertiesWithoutUndo();
             if (scenario)
             {
-                var panel = camera.AddComponent<RobotDebugPanel>();
+                panel = camera.AddComponent<RobotDebugPanel>();
                 var panelSerialized = new SerializedObject(panel);
                 panelSerialized.FindProperty("_camera").objectReferenceValue = follow;
                 panelSerialized.FindProperty("_world").objectReferenceValue = world;
@@ -412,6 +416,7 @@ namespace HtnGraph.Demo.Editor
                 controlsSerialized.ApplyModifiedPropertiesWithoutUndo();
             }
 
+            help.Configure(SceneTitle(name), SceneSummary(name), scenario, panel);
             EditorSceneManager.SaveScene(scene, Root + "/Scenes/" + name + ".unity");
         }
 

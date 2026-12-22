@@ -30,6 +30,9 @@ namespace HtnGraph.Demo.Player
         private float _groundedFallSpeed = -1f;
 
         private CharacterController _controller;
+
+        /// <summary>Whether move, jump and mouse turn read input; the camera turns it off while a robot is possessed.</summary>
+        public bool InputEnabled { get; set; } = true;
         private InputAction _move;
         private InputAction _jump;
         private float _verticalSpeed;
@@ -57,17 +60,16 @@ namespace HtnGraph.Demo.Player
         private void Update()
         {
             var mouse = Mouse.current;
-            if (mouse != null && Cursor.lockState == CursorLockMode.Locked)
+            if (InputEnabled && mouse != null && Cursor.lockState == CursorLockMode.Locked)
             {
                 transform.Rotate(0f, mouse.delta.ReadValue().x * _mouseDegreesPerPixel, 0f);
             }
 
-            var input = _move != null ? _move.ReadValue<Vector2>() : Vector2.zero;
+            var input = InputEnabled && _move != null ? _move.ReadValue<Vector2>() : Vector2.zero;
             var horizontal = ((transform.forward * input.y) + (transform.right * input.x)) * _speed;
-
             if (_controller.isGrounded)
             {
-                _verticalSpeed = _jump != null && _jump.WasPressedThisFrame() ? Mathf.Sqrt(-2f * _gravity * _jumpHeight) : _groundedFallSpeed;
+                _verticalSpeed = InputEnabled && _jump != null && _jump.WasPressedThisFrame() ? Mathf.Sqrt(-2f * _gravity * _jumpHeight) : _groundedFallSpeed;
             }
             else
             {

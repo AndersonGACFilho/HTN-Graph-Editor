@@ -5,7 +5,10 @@ namespace HtnGraph.Demo.Mechanics
     using UnityEngine;
     using UnityEngine.AI;
 
-    /// <summary>Scene registry of coins: queries and waves.</summary>
+    /// <summary>
+    /// Scene registry of coins: queries, waves and reservations. A reservation is an exclusive lease of one coin by
+    /// one collector, renewed while it walks to the coin, so two robots never head for the same coin.
+    /// </summary>
     public sealed class CoinField : MonoBehaviour
     {
         [SerializeField]
@@ -13,6 +16,11 @@ namespace HtnGraph.Demo.Mechanics
 
         [SerializeField]
         private float _respawnSeconds = 8f;
+
+        [SerializeField]
+        private float _reservationSeconds = 10f;
+
+        private readonly Dictionary<Coin, (GameObject Owner, float Until)> _reservations = new Dictionary<Coin, (GameObject Owner, float Until)>();
 
         private NavMeshPath _path;
         private float _respawnTimer = -1f;
@@ -38,17 +46,116 @@ namespace HtnGraph.Demo.Mechanics
             }
         }
 
+        /// <summary>Whether <paramref name="coin"/> is active and not reserved by anyone but <paramref name="owner"/>.</summary>
+        /// <param name="coin">The coin.</param>
+        /// <param name="owner">The collector asking, or null.</param>
+        /// <param name="now">Current time.</param>
+        /// <returns>Whether the collector may head for it.</returns>
+        public bool IsFreeFor(Coin coin, GameObject owner, float now)
+        {
+            return coin != null && coin.IsActive
+                && (!_reservations.TryGetValue(coin, out var lease) || lease.Owner == owner || lease.Owner == null || now >= lease.Until);
+        }
+
+        /// <summary>Number of coins free for <paramref name="owner"/>.</summary>
+        /// <param name="owner">The collector.</param>
+        /// <param name="now">Current time.</param>
+        /// <returns>The count.</returns>
+        public int FreeCount(GameObject owner, float now)
+        {
+            var count = 0;
+            foreach (var coin in _coins)
+            {
+                count += IsFreeFor(coin, owner, now) ? 1 : 0;
+            }
+
+            return count;
+        }
+
+        /// <summary>Reserves <paramref name="coin"/> for <paramref name="owner"/>, or renews its lease; drops the owner's other reservation.</summary>
+        /// <param name="coin">The coin.</param>
+        /// <param name="owner">The collector.</param>
+        /// <param name="now">Current time.</param>
+        /// <returns>False when someone else holds the coin.</returns>
+        public bool TryReserve(Coin coin, GameObject owner, float now)
+        {
+            if (owner == null || !IsFreeFor(coin, owner, now))
+            {
+                return false;
+            }
+
+            var held = ReservedBy(owner, now);
+            if (held != null && held != coin)
+            {
+                _reservations.Remove(held);
+            }
+
+            _reservations[coin] = (owner, now + _reservationSeconds);
+            return true;
+        }
+
+        /// <summary>The active coin <paramref name="owner"/> holds a live reservation on, or null.</summary>
+        /// <param name="owner">The collector.</param>
+        /// <param name="now">Current time.</param>
+        /// <returns>The coin, or null.</returns>
+        public Coin ReservedBy(GameObject owner, float now)
+        {
+            foreach (var reservation in _reservations)
+            {
+                if (reservation.Value.Owner == owner && owner != null && now < reservation.Value.Until && reservation.Key != null && reservation.Key.IsActive)
+                {
+                    return reservation.Key;
+                }
+            }
+
+            return null;
+        }
+
+        /// <summary>Drops every reservation of <paramref name="owner"/>.</summary>
+        /// <param name="owner">The collector.</param>
+        public void Release(GameObject owner)
+        {
+            Coin held = null;
+            foreach (var reservation in _reservations)
+            {
+                if (reservation.Value.Owner == owner)
+                {
+                    held = reservation.Key;
+                }
+            }
+
+            if (held != null)
+            {
+                _reservations.Remove(held);
+            }
+        }
+
         /// <summary>Nearest active coin by NavMesh path length from <paramref name="from"/>, or null; coins without a complete path are skipped.</summary>
         /// <param name="from">Start of the paths.</param>
         /// <returns>The coin, or null.</returns>
         public Coin FindNearest(Vector3 from)
+        {
+            return FindNearest(from, null, float.NegativeInfinity, false);
+        }
+
+        /// <summary>Nearest coin free for <paramref name="owner"/> by NavMesh path length, or null.</summary>
+        /// <param name="from">Start of the paths.</param>
+        /// <param name="owner">The collector; coins others reserved are skipped.</param>
+        /// <param name="now">Current time.</param>
+        /// <returns>The coin, or null.</returns>
+        public Coin FindNearestFree(Vector3 from, GameObject owner, float now)
+        {
+            return FindNearest(from, owner, now, true);
+        }
+
+        private Coin FindNearest(Vector3 from, GameObject owner, float now, bool skipReserved)
         {
             Coin best = null;
             var bestLength = float.PositiveInfinity;
             var path = _path ??= new NavMeshPath();
             foreach (var coin in _coins)
             {
-                if (coin == null || !coin.IsActive)
+                if (coin == null || !coin.IsActive || (skipReserved && !IsFreeFor(coin, owner, now)))
                 {
                     continue;
                 }
@@ -105,6 +212,7 @@ namespace HtnGraph.Demo.Mechanics
 
         private void OnCollected(Coin coin, GameObject collector)
         {
+            _reservations.Remove(coin);
             if (ActiveCount == 0)
             {
                 _respawnTimer = _respawnSeconds;

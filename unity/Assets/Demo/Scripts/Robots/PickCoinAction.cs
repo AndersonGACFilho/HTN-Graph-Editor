@@ -24,6 +24,8 @@ namespace HtnGraph.Demo.Robots
                         social.Claim = null;
                     }
 
+                    services.Coins.Release(services.gameObject);
+
                     return TaskStatus.Success;
                 }
             }
