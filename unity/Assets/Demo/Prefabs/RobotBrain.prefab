@@ -213,6 +213,7 @@ MonoBehaviour:
   _greetRadius: 4
   _playerRadius: 3
   _cooldownSeconds: 20
+  _greetingTimeoutSeconds: 10
 --- !u!114 &3874310309474398210
 MonoBehaviour:
   m_ObjectHideFlags: 0
@@ -285,7 +286,7 @@ MonoBehaviour:
   _rootTaskIds:
   - collect_coins
   _strategy:
-    rid: 8749300517580832772
+    rid: 8749300517819121668
   _seed: 1533310174
   _maxDepth: 64
   _stallLimit: 5
@@ -299,7 +300,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300517580832772
+    - rid: 8749300517819121668
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &7337182934283792675

@@ -16,9 +16,13 @@ namespace HtnGraph.Demo.Robots
         [SerializeField]
         private float _cooldownSeconds = 20f;
 
+        [SerializeField]
+        private float _greetingTimeoutSeconds = 10f;
+
         private readonly Dictionary<RobotSocial, float> _lastGreeted = new Dictionary<RobotSocial, float>();
         private readonly Dictionary<RobotSocial, Coin> _knownClaims = new Dictionary<RobotSocial, Coin>();
         private float _lastPlayerGreeting = float.NegativeInfinity;
+        private float _partnerSince;
 
         /// <summary>The robot this one is greeting, or null.</summary>
         public RobotSocial Partner { get; private set; }
@@ -39,12 +43,20 @@ namespace HtnGraph.Demo.Robots
                 && Vector3.Distance(player.position, transform.position) <= _playerRadius;
         }
 
-        /// <summary>Picks the nearest robot within reach that neither greeted recently; null when none.</summary>
+        /// <summary>
+        /// Picks the nearest robot within reach that neither greeted recently; null when none. A greeting that did not
+        /// finish within the timeout (the plan was interrupted) is dropped first.
+        /// </summary>
         /// <param name="robots">Every robot of the scene.</param>
         /// <param name="now">Current time.</param>
         /// <returns>The partner, or null.</returns>
         public RobotSocial FindPartner(IReadOnlyList<RobotSocial> robots, float now)
         {
+            if (Partner != null && now - _partnerSince > _greetingTimeoutSeconds)
+            {
+                CancelGreeting();
+            }
+
             if (Partner != null)
             {
                 return Partner;
@@ -72,9 +84,17 @@ namespace HtnGraph.Demo.Robots
 
         /// <summary>Starts greeting <paramref name="other"/>.</summary>
         /// <param name="other">The partner.</param>
-        public void BeginGreeting(RobotSocial other)
+        /// <param name="now">Current time.</param>
+        public void BeginGreeting(RobotSocial other, float now)
         {
             Partner = other;
+            _partnerSince = now;
+        }
+
+        /// <summary>Drops the current partner without recording a greeting.</summary>
+        public void CancelGreeting()
+        {
+            Partner = null;
         }
 
         /// <summary>Ends the greeting with the partner and exchanges coin claims with it.</summary>

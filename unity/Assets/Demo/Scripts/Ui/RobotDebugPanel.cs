@@ -1,5 +1,6 @@
 namespace HtnGraph.Demo.Ui
 {
+    using System.Collections.Generic;
     using System.Globalization;
     using System.Linq;
     using System.Text;
@@ -33,8 +34,7 @@ namespace HtnGraph.Demo.Ui
         private RobotDebugRecorder[] _robots = new RobotDebugRecorder[0];
         private float _robotListAge;
         private Vector2 _scroll;
-        private GUIStyle _label;
-        private GUIStyle _text;
+        private DemoUiSkin _skin;
 
         /// <summary>Whether labels and the panel are drawn.</summary>
         public bool Visible { get; set; } = true;
@@ -66,6 +66,11 @@ namespace HtnGraph.Demo.Ui
                 .OrderBy(r => Vector3.Distance(r.transform.position, _camera.Player.position)).FirstOrDefault();
         }
 
+        private void OnDestroy()
+        {
+            _skin?.Dispose();
+        }
+
         private void OnGUI()
         {
             if (!Visible)
@@ -73,8 +78,7 @@ namespace HtnGraph.Demo.Ui
                 return;
             }
 
-            _label ??= new GUIStyle(GUI.skin.box) { fontSize = 11, alignment = TextAnchor.MiddleCenter };
-            _text ??= new GUIStyle(GUI.skin.label) { fontSize = 12, richText = true, wordWrap = true };
+            _skin ??= new DemoUiSkin();
             var camera = Camera.main;
             foreach (var robot in _robots)
             {
@@ -84,86 +88,108 @@ namespace HtnGraph.Demo.Ui
                 }
 
                 var screen = camera.WorldToScreenPoint(robot.transform.position + (Vector3.up * _labelHeight));
-                if (screen.z > 0f)
+                if (screen.z > 0f && screen.z < 40f)
                 {
-                    var text = robot.Agent.IsStopped ? "stopped: " + robot.Agent.StopReason : robot.Agent.Plan.Current?.Id ?? "planning";
-                    var size = _label.CalcSize(new GUIContent(text));
-                    GUI.Box(new Rect(screen.x - (size.x / 2f), Screen.height - screen.y, size.x + 6f, 20f), text, _label);
+                    var task = robot.Agent.IsStopped ? DemoUiSkin.Paint(DemoUiSkin.Orange, "stopped: " + robot.Agent.StopReason) : robot.Agent.Plan.Current?.Id ?? "planning";
+                    var content = new GUIContent((robot.Mode.Length > 0 ? DemoUiSkin.Paint(DemoUiSkin.Dim, robot.Mode.Substring(0, 1)) + "  " : string.Empty) + task);
+                    var size = _skin.Tag.CalcSize(content);
+                    GUI.Label(new Rect(screen.x - (size.x / 2f), Screen.height - screen.y, size.x, 20f), content, _skin.Tag);
                 }
             }
 
-            if (Selected != null && Selected.Agent != null)
+            if (Selected == null || Selected.Agent == null)
             {
-                var area = new Rect(Screen.width - 430f, 10f, 420f, Screen.height - 20f);
-                GUILayout.BeginArea(area, GUI.skin.box);
-                _scroll = GUILayout.BeginScrollView(_scroll);
-                GUILayout.Label(Describe(Selected), _text);
-                GUILayout.EndScrollView();
-                GUILayout.EndArea();
+                return;
             }
+
+            GUILayout.BeginArea(new Rect(Screen.width - 432f, 12f, 420f, Screen.height - 60f));
+            GUILayout.BeginVertical(_skin.Panel);
+            GUILayout.BeginHorizontal();
+            GUILayout.Label(Selected.name, _skin.Title);
+            GUILayout.FlexibleSpace();
+            GUILayout.Label(Selected.Mode, _skin.Tag);
+            GUILayout.EndHorizontal();
+            _scroll = GUILayout.BeginScrollView(_scroll);
+            foreach (var (title, body) in Describe(Selected))
+            {
+                _skin.Section(title);
+                GUILayout.Label(body, _skin.Body);
+            }
+
+            GUILayout.EndScrollView();
+            GUILayout.EndVertical();
+            GUILayout.EndArea();
         }
 
-        private string Describe(RobotDebugRecorder robot)
+        private List<(string Title, string Body)> Describe(RobotDebugRecorder robot)
         {
             var agent = robot.Agent;
+            var sections = new List<(string Title, string Body)>();
             var text = new StringBuilder();
-            text.Append("<b><size=15>").Append(robot.name).Append("</size></b>  ").Append(robot.Mode).Append('\n');
+            var tick = robot.LastTick;
+            text.Append(DemoUiSkin.Paint(DemoUiSkin.Yellow, "<b>" + (agent.Plan.Current?.Id ?? "—") + "</b>"))
+                .Append("   ").Append(tick?.Status?.ToString() ?? string.Empty).Append("   tick ").Append(agent.TickCount).Append('\n');
             text.Append("Roots: ").Append(string.Join(", ", agent.RootTasks.Select(t => t.Id)));
             if (agent.IsStopped)
             {
-                text.Append("   <color=#ff8080>stopped: ").Append(agent.StopReason).Append("</color>");
+                text.Append('\n').Append(DemoUiSkin.Paint(DemoUiSkin.Orange, "stopped: " + agent.StopReason));
             }
 
-            var tick = robot.LastTick;
-            text.Append("\n\n<b>Current task</b>\n").Append(agent.Plan.Current?.Id ?? "—")
-                .Append("   ").Append(tick?.Status?.ToString() ?? string.Empty).Append("   tick ").Append(agent.TickCount).Append('\n');
             if (tick?.PolicyOutcome != null)
             {
-                text.Append("Policy: ").Append(tick.PolicyOutcome.Value.Decision).Append(" (").Append(tick.PolicyOutcome.Value.Reason).Append(")\n");
+                text.Append("\nPolicy: ").Append(tick.PolicyOutcome.Value.Decision).Append(" (").Append(tick.PolicyOutcome.Value.Reason).Append(')');
             }
 
-            text.Append("\n<b>Plan</b>\n");
+            sections.Add(("Current task", text.ToString()));
+
+            text.Clear();
             for (var i = 0; i < agent.Plan.Tasks.Count; i++)
             {
-                var marker = i < agent.Plan.ExecutedCount ? "<color=#808080>✓ " : i == agent.Plan.ExecutedCount ? "<color=#80ff80>▶ " : "· ";
-                text.Append(marker).Append(agent.Plan.Tasks[i].Id).Append(i <= agent.Plan.ExecutedCount ? "</color>" : string.Empty).Append('\n');
+                var id = agent.Plan.Tasks[i].Id;
+                text.Append(i < agent.Plan.ExecutedCount ? DemoUiSkin.Paint(DemoUiSkin.Dim, "✓ " + id)
+                    : i == agent.Plan.ExecutedCount ? DemoUiSkin.Paint(DemoUiSkin.Yellow, "▶ <b>" + id + "</b>") : "· " + id).Append('\n');
             }
 
-            text.Append("\n<b>Method choices</b>\n");
+            sections.Add(("Plan", text.Length > 0 ? text.ToString().TrimEnd() : DemoUiSkin.Paint(DemoUiSkin.Dim, "empty")));
+
+            text.Clear();
             foreach (var record in agent.Plan.Decompositions.OrderBy(d => d.StartIndex).ThenBy(d => d.Depth))
             {
-                text.Append(new string(' ', record.Depth * 2)).Append(record.CompoundTask.Id).Append(" → <b>").Append(record.Method.Id)
-                    .Append("</b> [").Append(record.StartIndex).Append(',').Append(record.EndIndex).Append(")\n");
+                text.Append(new string(' ', record.Depth * 2)).Append(record.CompoundTask.Id).Append(" → ")
+                    .Append(DemoUiSkin.Paint(DemoUiSkin.Yellow, "<b>" + record.Method.Id + "</b>"))
+                    .Append(DemoUiSkin.Paint(DemoUiSkin.Dim, " [" + record.StartIndex + "," + record.EndIndex + ")")).Append('\n');
                 foreach (var method in record.CompoundTask.Methods.Where(m => m != record.Method))
                 {
                     var unmet = ConstraintEvaluation.FindUnsatisfiedKeys(method.Preconditions.Concat(method.Invariants).ToList(), agent.Blackboard);
-                    text.Append(new string(' ', (record.Depth * 2) + 2)).Append(record.Failed.Contains(method) ? "✗ tried " : "· ")
-                        .Append(method.Id).Append(unmet.Count > 0 ? "  <color=#ffb060>needs " + string.Join(", ", unmet) + "</color>" : "  (feasible now)").Append('\n');
+                    text.Append(new string(' ', (record.Depth * 2) + 2)).Append(record.Failed.Contains(method) ? DemoUiSkin.Paint(DemoUiSkin.Orange, "✗ tried ") : "· ")
+                        .Append(method.Id).Append(unmet.Count > 0 ? "  " + DemoUiSkin.Paint(DemoUiSkin.Orange, "needs " + string.Join(", ", unmet)) : "  " + DemoUiSkin.Paint(DemoUiSkin.Green, "feasible now"))
+                        .Append('\n');
                 }
             }
 
-            text.Append("\n<b>Blackboard</b>\n");
+            sections.Add(("Method choices", text.ToString().TrimEnd()));
+
+            text.Clear();
             foreach (var fact in agent.Blackboard.GetEntries().OrderBy(e => e.Key, System.StringComparer.Ordinal))
             {
-                text.Append(fact.Key).Append(" = ").Append(fact.Value).Append('\n');
+                text.Append(DemoUiSkin.Paint(DemoUiSkin.Dim, fact.Key)).Append("  ").Append(fact.Value).Append('\n');
             }
 
-            text.Append("\n<b>Replan history</b>\n");
-            foreach (var line in robot.History)
-            {
-                text.Append(line).Append('\n');
-            }
+            sections.Add(("Blackboard", text.ToString().TrimEnd()));
+            sections.Add(("Replan history", robot.History.Count > 0 ? string.Join("\n", robot.History) : DemoUiSkin.Paint(DemoUiSkin.Dim, "no replans yet")));
 
             var cost = robot.Cost;
-            text.Append("\n<b>Planning cost</b>\n").Append(cost.PlansBuilt).Append(" plans, ").Append(cost.Backtracks).Append(" backtracks, depth ")
+            text.Clear();
+            text.Append(cost.PlansBuilt).Append(" plans, ").Append(cost.Backtracks).Append(" backtracks, depth ")
                 .Append(cost.MaxDepth).Append(", ").Append(cost.Decisions).Append(" decisions, ")
-                .Append(cost.TotalDuration.TotalMilliseconds.ToString("0.00", CultureInfo.InvariantCulture)).Append(" ms total\n");
+                .Append(cost.TotalDuration.TotalMilliseconds.ToString("0.00", CultureInfo.InvariantCulture)).Append(" ms total");
             if (_world != null && _world.PlanningQueue != null)
             {
-                text.Append("\n<b>World</b>\nPlanning queue: ").Append(_world.PlanningQueue.PendingCount).Append(" waiting\n");
+                text.Append("\nPlanning queue: ").Append(_world.PlanningQueue.PendingCount).Append(" waiting");
             }
 
-            return text.ToString();
+            sections.Add(("Planning cost", text.ToString()));
+            return sections;
         }
     }
 }

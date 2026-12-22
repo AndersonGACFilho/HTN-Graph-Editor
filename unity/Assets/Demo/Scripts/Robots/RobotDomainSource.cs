@@ -24,6 +24,9 @@ namespace HtnGraph.Demo.Robots
         private float _greetArriveDistance = 1.6f;
 
         [SerializeField]
+        private float _alarmArriveDistance = 2.5f;
+
+        [SerializeField]
         private float _stuckSeconds = NavigateAction.DefaultStuckSeconds;
 
         /// <inheritdoc/>
@@ -35,7 +38,7 @@ namespace HtnGraph.Demo.Robots
             Register(registry, RobotActionIds.WalkToBridge, RobotTargets.BridgeStart, _arriveDistance);
             Register(registry, RobotActionIds.CrossBridge, RobotTargets.BridgeEnd, _arriveDistance);
             Register(registry, RobotActionIds.FleeFromEnemy, RobotTargets.SafePoint, _arriveDistance);
-            Register(registry, RobotActionIds.GoToAlarmPoint, RobotTargets.AlarmPoint, _arriveDistance);
+            Register(registry, RobotActionIds.GoToAlarmPoint, RobotTargets.AlarmPoint, _alarmArriveDistance);
             Register(registry, RobotActionIds.GoToStation, RobotTargets.StationDock, _dockArriveDistance);
             Register(registry, RobotActionIds.WalkToRobot, RobotTargets.Partner, _greetArriveDistance, RobotTargets.StartGreeting);
             Register(registry, RobotActionIds.GoToNextWaypoint, RobotTargets.CurrentWaypoint, _arriveDistance, RobotTargets.AdvanceWaypoint);
@@ -51,8 +54,8 @@ namespace HtnGraph.Demo.Robots
         {
             var enemyNear = Is("Enemy near", RobotFacts.EnemyNear, true);
             var enemyFar = Is("Enemy far", RobotFacts.EnemyNear, false);
-            var alarm = Is("Alarm raised", RobotFacts.AlarmRaised, true);
-            var calm = Is("No alarm", RobotFacts.AlarmRaised, false);
+            var alarm = Is("Alarm to check", RobotFacts.AlarmToCheck, true);
+            var calm = Is("No alarm to check", RobotFacts.AlarmToCheck, false);
             var coinsLeft = Constraint.Named("Coins left", c => c.Greater(RobotFacts.CoinsRemaining, 0));
             var noCoins = Constraint.Named("No coins", c => c.Is(RobotFacts.CoinsRemaining, 0));
             var onIsland = Is("Coin on island", RobotFacts.TargetCoinOnIsland, true);

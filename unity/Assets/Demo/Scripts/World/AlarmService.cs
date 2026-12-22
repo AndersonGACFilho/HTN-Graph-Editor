@@ -18,17 +18,21 @@ namespace HtnGraph.Demo.World
         /// <summary>Whether the alarm is raised.</summary>
         public bool IsRaised { get; private set; }
 
-        /// <summary>Where the player was last seen.</summary>
+        /// <summary>Where the player was seen when the alarm went up; refreshes keep this point.</summary>
         public Vector3 LastSeenPosition { get; private set; }
 
-        /// <summary>Raises the alarm (or refreshes it) at a position.</summary>
+        /// <summary>Number of times the alarm went up; robots remember the one they already checked.</summary>
+        public int Sighting { get; private set; }
+
+        /// <summary>Raises the alarm at a position, or only keeps it up when it is already raised.</summary>
         /// <param name="position">Where the player was seen.</param>
         public void Raise(Vector3 position)
         {
-            LastSeenPosition = position;
             _sinceLastSighting = 0f;
             if (!IsRaised)
             {
+                LastSeenPosition = position;
+                Sighting++;
                 IsRaised = true;
                 _world?.RaiseFact(RobotFacts.AlarmRaised, true);
             }

@@ -76,7 +76,7 @@ MonoBehaviour:
   _speed: 5
   _jumpHeight: 1.4
   _gravity: -20
-  _turnSpeed: 12
+  _mouseDegreesPerPixel: 0.12
   _groundedFallSpeed: -1
 --- !u!1001 &3377458363869659622
 PrefabInstance:

@@ -9,6 +9,9 @@ namespace HtnGraph.Demo.Robots
     /// <summary>Writes the robot's facts before each tick (#29 "Blackboard keys", plus player_near and robot_near).</summary>
     public sealed class RobotSensor : HtnSensor
     {
+        /// <summary>Robots farther than this from the alarm point ignore the alarm.</summary>
+        public const float AlarmHearingRadius = 14f;
+
         private static readonly List<RobotSocial> NoRobots = new List<RobotSocial>();
 
         [SerializeField]
@@ -20,6 +23,7 @@ namespace HtnGraph.Demo.Robots
         private List<RobotSocial> _robots;
         private float _robotListAge;
         private bool _alarmSeeded;
+        private int _checkedSighting;
 
         /// <inheritdoc/>
         public override void Sense(WorldState blackboard)
@@ -45,6 +49,18 @@ namespace HtnGraph.Demo.Robots
             {
                 _alarmSeeded = true;
                 blackboard.Set(RobotFacts.AlarmRaised, _services != null && _services.Alarm != null && _services.Alarm.IsRaised);
+            }
+
+            blackboard.Set(RobotFacts.AlarmToCheck, AlarmToCheck(blackboard, position));
+        }
+
+        /// <summary>Remembers the current sighting as checked, so this robot stops investigating it.</summary>
+        public void MarkAlarmChecked()
+        {
+            _services = _services != null ? _services : GetComponent<RobotServices>();
+            if (_services != null && _services.Alarm != null)
+            {
+                _checkedSighting = _services.Alarm.Sighting;
             }
         }
 
@@ -76,6 +92,13 @@ namespace HtnGraph.Demo.Robots
             }
 
             return best ?? nearest;
+        }
+
+        private bool AlarmToCheck(WorldState blackboard, Vector3 position)
+        {
+            var alarm = _services != null ? _services.Alarm : null;
+            return alarm != null && blackboard.TryGetValue(RobotFacts.AlarmRaised, out var raised) && raised.Equals(WorldValue.FromBool(true))
+                && alarm.Sighting != _checkedSighting && Vector3.Distance(position, alarm.LastSeenPosition) <= AlarmHearingRadius;
         }
 
         private bool PlatformsStable()

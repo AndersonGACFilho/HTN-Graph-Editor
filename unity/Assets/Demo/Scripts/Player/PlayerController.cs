@@ -4,7 +4,7 @@ namespace HtnGraph.Demo.Player
     using UnityEngine;
     using UnityEngine.InputSystem;
 
-    /// <summary>Third-person player: move, jump, collect coins (Input System).</summary>
+    /// <summary>First-person player: the mouse turns (while the cursor is locked), WASD moves, Space jumps, coins are collected (Input System).</summary>
     [RequireComponent(typeof(CharacterController))]
     public sealed class PlayerController : MonoBehaviour
     {
@@ -24,7 +24,7 @@ namespace HtnGraph.Demo.Player
         private float _gravity = -20f;
 
         [SerializeField]
-        private float _turnSpeed = 12f;
+        private float _mouseDegreesPerPixel = 0.12f;
 
         [SerializeField]
         private float _groundedFallSpeed = -1f;
@@ -56,15 +56,14 @@ namespace HtnGraph.Demo.Player
 
         private void Update()
         {
-            var input = _move != null ? _move.ReadValue<Vector2>() : Vector2.zero;
-            var camera = Camera.main != null ? Camera.main.transform : transform;
-            var forward = Vector3.ProjectOnPlane(camera.forward, Vector3.up).normalized;
-            var right = Vector3.ProjectOnPlane(camera.right, Vector3.up).normalized;
-            var horizontal = ((forward * input.y) + (right * input.x)) * _speed;
-            if (horizontal.sqrMagnitude > 0.01f)
+            var mouse = Mouse.current;
+            if (mouse != null && Cursor.lockState == CursorLockMode.Locked)
             {
-                transform.rotation = Quaternion.Slerp(transform.rotation, Quaternion.LookRotation(horizontal), _turnSpeed * Time.deltaTime);
+                transform.Rotate(0f, mouse.delta.ReadValue().x * _mouseDegreesPerPixel, 0f);
             }
+
+            var input = _move != null ? _move.ReadValue<Vector2>() : Vector2.zero;
+            var horizontal = ((transform.forward * input.y) + (transform.right * input.x)) * _speed;
 
             if (_controller.isGrounded)
             {
