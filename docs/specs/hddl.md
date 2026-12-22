@@ -251,6 +251,7 @@ Primitives `acquire_a`, `acquire_b`, `acquire_c`), comments off:
 | `Renamed` | An id or key renamed to a valid HDDL name |
 | `DisplayName` | The display name of a Compound, Method or Primitive |
 | `NonBooleanFact` | A non-boolean fact of the initial state |
+| `FreeLogic` | A free-logic constraint or effect set (#59): left out of the text and of the structured comments, never preserved |
 
 `HddlLossReport.ToText()` writes one line per item: `{Kind} {ElementId}: {Detail}` plus
 ` (preserved)` when a comment carries it.

@@ -244,6 +244,7 @@ report (#38) and the logs share.
 | `method-without-subtasks` | Info | Method | no subtasks |
 | `invariant-written-in-subtree` | Warning | Method | an invariant key written in the method's own subtree |
 | `unguarded-recursion` | Warning | Compound | a recursion with no condition on its path |
+| `opaque-logic` | Info | Constraint or EffectSet | a free-logic constraint or effect set (#59) |
 
 #### Built-in rules, in order
 
@@ -270,13 +271,21 @@ report (#38) and the logs share.
     sets `route_is_dangerous` warns; with no writer it does not.)
 39. `unguarded-recursion`: compounds form a graph with an edge `C -> D` for each method of `C` and
     each position where it calls `D`, when the edge is unguarded: the method has no precondition or
-    invariant condition (empty constraints do not count) and no primitive before that position has
-    a precondition condition. Each strongly connected component with more than one compound, or one
+    invariant condition (empty constraints do not count, a free-logic constraint counts) and no
+    primitive before that position has a precondition condition or free-logic precondition. Each strongly connected component with more than one compound, or one
     compound with an unguarded edge to itself, is one issue on the component's smallest ID
     (ordinal), listing its IDs in ordinal order: `Recursion through <id1> -> <id2> -> ... has no
     condition on its path; planning can only stop at the depth limit.` (`attack.fire = [aim,
     shoot, attack]` with `Ammo > 0` does not warn; without conditions it warns; `loop_a` and
-    `loop_b` calling each other give one warning on `loop_a`.)
+    `loop_b` calling each other give one warning on `loop_a`.) A recursion guarded only by
+    `Constraint.Custom` is not reported.
+39a. `opaque-logic` (#59), run after the seven rules above: every free-logic constraint of the
+    library, in library order (kind `Constraint`, ID its name): `Constraint '<name>' is free logic
+    (<origin>); its conditions are opaque to the graph, HDDL export and learning features.`; then
+    every free-logic effect set (kind `EffectSet`): `Effect set '<name>' is free logic (<origin>); its
+    effects are opaque to the graph, HDDL export, learning features and the invariant check.`
+    `precondition-invariant-same-key` and `invariant-written-in-subtree` see no keys in free logic
+    and report nothing for it; the Info entry states that blind spot.
 
 #### Not checked here
 
