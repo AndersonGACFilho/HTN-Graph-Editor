@@ -1,0 +1,11 @@
+{
+    "name": "HtnGraph.Demo",
+    "rootNamespace": "HtnGraph.Demo",
+    "references": [
+        "HtnGraph.Runtime",
+        "HtnGraph.Unity",
+        "Unity.AI.Navigation",
+        "Unity.InputSystem"
+    ],
+    "autoReferenced": false
+}

@@ -1,0 +1,15 @@
+{
+    "name": "HtnGraph.Demo.Editor",
+    "rootNamespace": "HtnGraph.Demo.Editor",
+    "references": [
+        "HtnGraph.Demo",
+        "HtnGraph.Runtime",
+        "HtnGraph.Unity",
+        "Unity.AI.Navigation",
+        "Unity.InputSystem"
+    ],
+    "includePlatforms": [
+        "Editor"
+    ],
+    "autoReferenced": false
+}

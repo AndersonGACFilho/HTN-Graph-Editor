@@ -224,7 +224,7 @@ namespace HtnGraph.Unity
 
         private object Fallback(Type type)
         {
-            return typeof(Component).IsAssignableFrom(type) && TryGetComponent(type, out var component) ? component : null;
+            return (type.IsInterface || typeof(Component).IsAssignableFrom(type)) && TryGetComponent(type, out var component) ? component : null;
         }
 
         private HtnWorldBehaviour FindWorld()

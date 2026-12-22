@@ -1,0 +1,24 @@
+{
+    "name": "DemoControls",
+    "maps": [
+        {
+            "name": "Player",
+            "id": "4b4f0c3e-6f0a-4d2e-9a51-1c2d3e4f5a60",
+            "actions": [
+                { "name": "Move", "type": "Value", "id": "5c5f1d4f-7a1b-4e3f-8b62-2d3e4f5a6b71", "expectedControlType": "Vector2", "processors": "", "interactions": "", "initialStateCheck": true },
+                { "name": "Jump", "type": "Button", "id": "6d6a2e5a-8b2c-4f4a-9c73-3e4f5a6b7c82", "expectedControlType": "Button", "processors": "", "interactions": "", "initialStateCheck": false }
+            ],
+            "bindings": [
+                { "name": "WASD", "id": "7e7b3f6b-9c3d-4a5b-8d84-4f5a6b7c8d93", "path": "2DVector", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": true, "isPartOfComposite": false },
+                { "name": "up", "id": "8f8c4a7c-ad4e-4b6c-9e95-5a6b7c8d9ea4", "path": "<Keyboard>/w", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": false, "isPartOfComposite": true },
+                { "name": "down", "id": "909d5b8d-be5f-4c7d-8fa6-6b7c8d9eafb5", "path": "<Keyboard>/s", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": false, "isPartOfComposite": true },
+                { "name": "left", "id": "a1ae6c9e-cf6a-4d8e-90b7-7c8d9eafb0c6", "path": "<Keyboard>/a", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": false, "isPartOfComposite": true },
+                { "name": "right", "id": "b2bf7daf-d07b-4e9f-a1c8-8d9eafb0c1d7", "path": "<Keyboard>/d", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": false, "isPartOfComposite": true },
+                { "name": "", "id": "c3c08eb0-e18c-4fa0-b2d9-9eafb0c1d2e8", "path": "<Gamepad>/leftStick", "interactions": "", "processors": "", "groups": "", "action": "Move", "isComposite": false, "isPartOfComposite": false },
+                { "name": "", "id": "d4d19fc1-f29d-40b1-83ea-afb0c1d2e3f9", "path": "<Keyboard>/space", "interactions": "", "processors": "", "groups": "", "action": "Jump", "isComposite": false, "isPartOfComposite": false },
+                { "name": "", "id": "e5e2a0d2-03ae-41c2-94fb-b0c1d2e3f40a", "path": "<Gamepad>/buttonSouth", "interactions": "", "processors": "", "groups": "", "action": "Jump", "isComposite": false, "isPartOfComposite": false }
+            ]
+        }
+    ],
+    "controlSchemes": []
+}
