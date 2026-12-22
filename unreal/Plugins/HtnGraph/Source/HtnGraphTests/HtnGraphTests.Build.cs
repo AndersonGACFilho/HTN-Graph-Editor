@@ -6,6 +6,6 @@ public class HtnGraphTests : ModuleRules
 	{
 		PCHUsage = PCHUsageMode.UseExplicitOrSharedPCHs;
 		IWYUSupport = IWYUSupport.Full;
-		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "HtnGraphCore", "HtnGraph", "HtnGraphEditor" });
+		PrivateDependencyModuleNames.AddRange(new[] { "Core", "CoreUObject", "Engine", "HtnGraphCore", "HtnGraph", "HtnGraphEditor", "Json" });
 	}
 }
