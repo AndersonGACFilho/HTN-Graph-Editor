@@ -191,7 +191,7 @@ Each tick of a running agent goes through these steps in order:
     the tick's result is built.
 43. Aborting calls `OnAbort` on a running execution and reports its primitive as `AbortedTask`; an
     execution not started or already ended is dropped without calling the action.
-44. Stopping raises `Stopped` once and leaves the plan empty. `SetRootTasks`, `RequestReplan` and
+44. Stopping raises `Stopped` once, after `Ticked` of the same tick, and leaves the plan empty. `SetRootTasks`, `RequestReplan` and
     `Resume` clear a stop; none aborts immediately, the next tick does.
 45. Results: `RemainingPlan` is the pending tasks after the tick, `PlannedTasks` the new plan's tasks
     when it replanned, and `Message` is `No valid plan.`, `Goal reached.` or

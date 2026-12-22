@@ -107,6 +107,8 @@ namespace HtnGraph.Execution
 
         internal IAuthority Authority => _options.Authority;
 
+        internal HtnAgentOptions Options => _options;
+
         private PlanningQueue Queue => _options.PlanningQueue;
 
         /// <summary>Raised once per tick of a running agent with its result.</summary>
@@ -115,7 +117,7 @@ namespace HtnGraph.Execution
         /// <summary>Raised whenever the agent replaces its plan.</summary>
         public HtnEvent<PlanChange> PlanChanged { get; } = new HtnEvent<PlanChange>();
 
-        /// <summary>Raised once when the agent stops.</summary>
+        /// <summary>Raised once when the agent stops, after Ticked of the same tick.</summary>
         public HtnEvent<AgentStopReason> Stopped { get; } = new HtnEvent<AgentStopReason>();
 
         /// <summary>Raised at the start of a tick when the blackboard changed since the previous tick, with a snapshot.</summary>
@@ -525,15 +527,9 @@ namespace HtnGraph.Execution
             TaskStatus? status = null)
         {
             StopReason = reason;
-            var result = new AgentTickResult(
+            return new AgentTickResult(
                 TickCount, task, status, trigger, plannedTasks, Plan.RemainingTasks, violation, abortedTask, reason,
                 MessageFor(reason, _consecutiveFailures));
-            if (Stopped.HasSubscribers)
-            {
-                Stopped.Invoke(reason);
-            }
-
-            return result;
         }
 
         private AgentTickResult Finish(AgentTickResult result)
@@ -541,6 +537,11 @@ namespace HtnGraph.Execution
             if (Ticked.HasSubscribers)
             {
                 Ticked.Invoke(result);
+            }
+
+            if (result.StopReason.HasValue && Stopped.HasSubscribers)
+            {
+                Stopped.Invoke(result.StopReason.Value);
             }
 
             return result;

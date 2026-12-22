@@ -5,6 +5,7 @@ namespace HtnGraph.Tests.Architecture
     using System.Reflection;
     using System.Text.RegularExpressions;
     using HtnGraph.Conditions;
+    using HtnGraph.Diagnostics;
     using HtnGraph.Domain;
     using HtnGraph.Effects;
     using HtnGraph.Execution;
@@ -18,6 +19,7 @@ namespace HtnGraph.Tests.Architecture
             typeof(string),
             typeof(Regex),
             typeof(LocalAuthority),
+            typeof(NullHtnLogger),
             typeof(ExecutablePlan),
             typeof(PlanValidation),
             typeof(ValidationReport),
