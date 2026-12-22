@@ -1,0 +1,204 @@
+namespace HtnGraph.Planning
+{
+    using System;
+    using System.Collections.Generic;
+    using System.Linq;
+    using HtnGraph.Domain;
+    using HtnGraph.World;
+
+    /// <summary>Builds plans by recursive HTN decomposition with method-level backtracking.</summary>
+    public sealed class Planner
+    {
+        private bool _isPlanning;
+        private WorldState _simulated;
+        private List<PrimitiveTask> _tasks;
+        private List<MethodDecomposition> _records;
+
+        /// <summary>Creates a planner over a shared, read-only domain.</summary>
+        /// <param name="domain">The domain.</param>
+        /// <param name="strategy">The method selection strategy.</param>
+        /// <param name="options">Limits, or null for the defaults.</param>
+        /// <exception cref="ArgumentNullException"><paramref name="domain"/> or <paramref name="strategy"/> is null.</exception>
+        public Planner(Domain domain, IMethodSelectionStrategy strategy, PlannerOptions options = null)
+        {
+            Domain = domain ?? throw new ArgumentNullException(nameof(domain));
+            Strategy = strategy ?? throw new ArgumentNullException(nameof(strategy));
+            Options = options ?? new PlannerOptions();
+        }
+
+        /// <summary>Domain whose tasks the planner decomposes.</summary>
+        public Domain Domain { get; }
+
+        /// <summary>Strategy that orders feasible methods.</summary>
+        public IMethodSelectionStrategy Strategy { get; }
+
+        /// <summary>Limits applied to every call.</summary>
+        public PlannerOptions Options { get; }
+
+        /// <summary>Plans the root tasks in order from a private copy of <paramref name="state"/>.</summary>
+        /// <param name="rootTasks">Root tasks, compound or primitive, planned in order.</param>
+        /// <param name="state">State the plan starts from; never written.</param>
+        /// <returns>The planned prefix, its decomposition records and the roots left out.</returns>
+        /// <exception cref="ArgumentNullException">rootTasks, an element of it, or state is null.</exception>
+        /// <exception cref="InvalidOperationException">Plan is called again while planning.</exception>
+        public PlanningResult Plan(IReadOnlyList<ITask> rootTasks, IReadOnlyWorldState state)
+        {
+            if (rootTasks == null)
+            {
+                throw new ArgumentNullException(nameof(rootTasks));
+            }
+
+            if (state == null)
+            {
+                throw new ArgumentNullException(nameof(state));
+            }
+
+            if (rootTasks.Any(root => root == null))
+            {
+                throw new ArgumentNullException(nameof(rootTasks), "A root task is null");
+            }
+
+            if (_isPlanning)
+            {
+                throw new InvalidOperationException("Planner.Plan is not reentrant.");
+            }
+
+            _isPlanning = true;
+            try
+            {
+                _simulated = state.Copy();
+                _tasks = new List<PrimitiveTask>();
+                _records = new List<MethodDecomposition>();
+                var planned = new List<ITask>();
+                var unplanned = new List<ITask>();
+                for (var i = 0; i < rootTasks.Count; i++)
+                {
+                    if (!PlanTask(rootTasks[i], 0))
+                    {
+                        unplanned.AddRange(rootTasks.Skip(i));
+                        break;
+                    }
+
+                    planned.Add(rootTasks[i]);
+                }
+
+                return new PlanningResult(_tasks, _records, _simulated, planned, unplanned);
+            }
+            finally
+            {
+                _simulated = null;
+                _tasks = null;
+                _records = null;
+                _isPlanning = false;
+            }
+        }
+
+        private bool PlanTask(ITask task, int depth)
+        {
+            switch (task)
+            {
+                case PrimitiveTask primitive:
+                    return PlanPrimitive(primitive);
+                case CompoundTask compound:
+                    return PlanCompound(compound, depth);
+                default:
+                    throw new UnknownTaskTypeException(task);
+            }
+        }
+
+        private bool PlanPrimitive(PrimitiveTask primitive)
+        {
+            if (!primitive.ArePreconditionsSatisfied(_simulated))
+            {
+                return false;
+            }
+
+            primitive.ApplyPlanningEffects(_simulated);
+            _tasks.Add(primitive);
+            return true;
+        }
+
+        private bool PlanCompound(CompoundTask task, int depth)
+        {
+            if (depth >= Options.MaxDepth)
+            {
+                return false;
+            }
+
+            var feasible = new List<Method>();
+            task.CollectFeasibleMethods(_simulated, feasible);
+            var ordered = Strategy.OrderMethods(task, feasible, depth, _simulated);
+            RequirePermutation(task, feasible, ordered);
+            for (var k = 0; k < ordered.Count; k++)
+            {
+                var method = ordered[k];
+                var startIndex = _tasks.Count;
+                var recordCount = _records.Count;
+                using (var trial = _simulated.BeginTrial())
+                {
+                    if (PlanSubtasks(method, depth + 1))
+                    {
+                        trial.Commit();
+                        _records.Add(new MethodDecomposition(
+                            method, task, startIndex, _tasks.Count, depth, ordered, Prefix(ordered, k)));
+                        return true;
+                    }
+                }
+
+                _tasks.RemoveRange(startIndex, _tasks.Count - startIndex);
+                _records.RemoveRange(recordCount, _records.Count - recordCount);
+            }
+
+            return false;
+        }
+
+        private bool PlanSubtasks(Method method, int depth)
+        {
+            foreach (var subtask in method.Subtasks)
+            {
+                if (!PlanTask(subtask, depth))
+                {
+                    return false;
+                }
+            }
+
+            return true;
+        }
+
+        private static IReadOnlyList<Method> Prefix(IReadOnlyList<Method> ordered, int count)
+        {
+            var prefix = new Method[count];
+            for (var i = 0; i < count; i++)
+            {
+                prefix[i] = ordered[i];
+            }
+
+            return prefix;
+        }
+
+        private void RequirePermutation(CompoundTask task, List<Method> feasible, IReadOnlyList<Method> ordered)
+        {
+            var valid = ordered != null && ordered.Count == feasible.Count;
+            if (valid)
+            {
+                var remaining = new HashSet<Method>(feasible);
+                foreach (var method in ordered)
+                {
+                    if (method == null || !remaining.Remove(method))
+                    {
+                        valid = false;
+                        break;
+                    }
+                }
+            }
+
+            if (!valid)
+            {
+                var returned = ordered == null ? "null" : string.Join(", ", ordered.Select(m => m?.Id ?? "null"));
+                throw new MethodOrderingException("Strategy " + Strategy.GetType().Name + " returned an invalid order for task '"
+                    + task.Id + "': expected a permutation of [" + string.Join(", ", feasible.Select(m => m.Id))
+                    + "], got [" + returned + "].");
+            }
+        }
+    }
+}

@@ -3,7 +3,8 @@
 ## Scope
 
 How the planner orders and explores methods: the method selection strategy contract and its base
-implementations (#15). The planner itself (#16), the declared heuristic (#17), planning events and
+implementations (#15), and the planner that turns root tasks into a plan with method-level
+backtracking and decomposition records (#16). The declared heuristic (#17), planning events and
 cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend this file.
 
 ## Concepts
@@ -14,6 +15,11 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
   here, with no change to the planner.
 - **Feasible methods**: the methods of a compound whose preconditions and invariants all hold, in
   declaration (port) order.
+- **Plan**: a flat list of primitive tasks in execution order plus one decomposition record per
+  applied method.
+- **Decomposition record**: which method decomposed which compound, over which half-open span
+  `[start, end)` of the plan, at which depth, with the candidates the strategy offered and the ones
+  that failed before it.
 
 ## Behavior
 
@@ -45,9 +51,77 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
 10. Both strategies are O(n log n) or better and create at most one list per call (none for
     depth-first).
 
+### Planning call
+
+11. Planning copies the given state once into a private simulated state; every effect of the call
+    applies to that copy, and the given state is never written. No other copy is made.
+12. Root tasks are planned in order, each at depth 0, extending the same plan, records and simulated
+    state. A root may be a compound or a primitive.
+13. When a root cannot be planned, planning stops: that root and every later one are reported as
+    unplanned, later roots are not attempted, and the result holds the prefix planned so far. Roots
+    `[r1, r2, r3]` with `r2` failing give the plan of `r1`, planned `[r1]` and unplanned `[r2, r3]`.
+14. "Has plan" means the plan holds at least one primitive. Roots that all planned to empty methods
+    give no plan and no unplanned root; the caller decides what that means (#22 keeps the spec's
+    reading: no plan). No roots give an empty result.
+15. A primitive is planned when its preconditions hold in the simulated state (a missing key fails
+    its condition); every effect set then applies in order, plan-only and plan-and-execute alike,
+    and the primitive is appended. When a precondition fails, nothing is written.
+
+### Backtracking and trials
+
+16. The feasible methods of a compound are collected into a new list for every expansion (records
+    keep the strategy's result, so a shared buffer would be overwritten by nested expansions).
+17. The strategy is asked exactly once per expansion, also with no feasible method, and its result
+    must be a permutation of the feasible methods; anything else fails the call (D-C10-2).
+18. For each method of the ordered list, in order: remember the plan length and the record count,
+    open a trial on the simulated state, and plan each subtask in order at the next depth, stopping
+    at the first failure. If every subtask planned, commit the trial, append the record and succeed.
+    Otherwise close the trial uncommitted, which rolls back every write since it opened, those of
+    committed nested trials included; truncate the plan and the records to the remembered lengths, so
+    the abandoned branch leaves nothing; and try the next method.
+19. When every ordered method fails, or none is feasible, the compound fails.
+20. A method without subtasks succeeds at once with an empty span, which stays in the result.
+
+### Decomposition records
+
+21. A record is appended when its method succeeds, so a nested method's record precedes its
+    parent's (post-order). In the key-door domain of conformance case 1 the plan is
+    `[go_to_key, pickup_key, go_to_door, open_door, go_to_goal]` and the records, in order, are
+    `ensure_has_key.acquire_key [0,2) depth 1`, `ensure_door_open.open_door [2,4) depth 1`,
+    `escape.prepare_and_exit [0,5) depth 0`.
+22. The candidates are the whole ordered list the strategy returned; the failed methods are the
+    prefix of the candidates before the chosen method (ordered `[gather.water, gather.berries, …]`,
+    water failing and berries succeeding, gives failed `[gather.water]`).
+23. A record's span covers every primitive its method produced, nested methods included.
+24. Records refer to the domain's methods and compounds, never copies. The opened flag is false in
+    planner output; the executable plan sets it (#19).
+
+### Limits
+
+25. A compound at a depth equal to or above the depth limit is not expanded: it fails at once,
+    without collecting methods or asking the strategy. With the default limit 64, depths 0 to 63
+    expand; a compound `loop` whose only method is `[step, loop]` fails with limit 8 after expanding
+    depths 0 to 7, without overflowing the stack (D-C10-1). The limit lies in `[1, 1024]`.
+26. A root of an unsupported task type fails the call (D-C5-5). Errors raised by conditions or
+    effects propagate unchanged; every open trial is closed on the way out, so the given state is
+    untouched.
+27. Planning is not reentrant: asking the same planner to plan from inside its strategy fails.
+    Different planners may plan concurrently over the same domain.
+28. The same domain, roots, state and strategy state give equal results. The planner keeps no state
+    between calls besides its domain, strategy and limits (D-C10-4); the result always describes the
+    planned prefix and the unplanned roots (D-C10-3).
+29. One state copy per call and one trial per method attempt; the recursion depth is bounded by the
+    depth limit, so the largest limit cannot overflow the stack. The limit does not bound breadth:
+    several recursive methods per level can still take exponential time (budgets arrive with #34).
+
 ## Errors
 
 - A missing compound, method list, state or generator is a programming error.
+- A strategy result that is not a permutation: `Strategy <type> returned an invalid order for task
+  '<id>': expected a permutation of [<ids>], got [<ids>].`
+- A depth limit outside its range: `MaxDepth must lie in [1, 1024], got <value>.`
+- Planning from inside the same planner: `Planner.Plan is not reentrant.`
+- A root of an unsupported task type fails with the task-type error of domain.md.
 
 ## Divergences
 
@@ -55,6 +129,11 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
 - [D-C9-2](divergences.md): the random generator differs from the spec's.
 - [D-C9-3](divergences.md): there is no unseeded random strategy.
 - [D-C9-4](divergences.md): strategies do not log their order.
+- [D-C10-1](divergences.md): a depth limit fails unbounded recursion.
+- [D-C10-2](divergences.md): the strategy's result is checked to be a permutation.
+- [D-C10-3](divergences.md): planning always returns a result with the unplanned roots.
+- [D-C10-4](divergences.md): the planner keeps no state between calls.
+- [D-C5-5](divergences.md): an unsupported task type, as a subtask or as a root, is rejected.
 
 ## Engine notes
 
@@ -65,3 +144,9 @@ cost (#18), the cost-ordered heuristic (#33) and optimal search (#34) extend thi
   `RandomStrategy(System.Random)`. Null arguments throw `ArgumentNullException`.
 - The random strategy draws with `System.Random.NextDouble()` and sorts with LINQ `OrderBy`, which is
   stable; `List<T>.Sort` is never used, because it is not. `UnityEngine.Random` is never used.
+- `Planner(domain, strategy, options)` with `Plan(rootTasks, state)` returning `PlanningResult`
+  (`Tasks`, `Decompositions`, `FinalState`, `PlannedRoots`, `UnplannedRoots`, `HasPlan`);
+  `PlannerOptions` (`DefaultMaxDepth` 64, `MaxSupportedDepth` 1024); `MethodDecomposition`
+  (`Rebased`, value `Equals`). A non-permutation throws `HtnGraph.MethodOrderingException`;
+  reentrancy throws `InvalidOperationException`; an unsupported root throws
+  `UnknownTaskTypeException`.
