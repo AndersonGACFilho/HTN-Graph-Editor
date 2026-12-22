@@ -15,6 +15,7 @@ namespace HtnGraph.Execution
         private readonly ActionInstancePool _pool;
         private readonly HtnAgentOptions _options;
         private readonly Func<ExecutablePlan, IReadOnlyWorldState, PlanValidation> _validate;
+        private readonly List<IDisposable> _listeners = new List<IDisposable>();
         private ITask[] _rootTasks;
         private ReplanTrigger? _pendingRequest;
         private ExecutablePlan _failedPlan;
@@ -22,6 +23,11 @@ namespace HtnGraph.Execution
         private bool _actionEnded;
         private int _consecutiveFailures;
         private bool _disposed;
+        private ExecutablePlan _cutPlan;
+        private ReplanTrigger _queuedTrigger;
+        private PlanViolation _queuedViolation;
+        private PlanningResult _storedResult;
+        private long _storedVersion;
 
         /// <summary>Creates an agent; the planner becomes owned by this agent.</summary>
         /// <param name="planner">The planner, owned by this agent from now on.</param>
@@ -91,6 +97,13 @@ namespace HtnGraph.Execution
         /// <summary>Why the agent stopped, or null.</summary>
         public AgentStopReason? StopReason { get; private set; }
 
+        /// <summary>Whether the agent is waiting in its planning queue or holds a plan not yet adopted.</summary>
+        public bool IsWaitingForPlanning => _storedResult != null || (Queue != null && Queue.IsQueued(this));
+
+        internal bool IsDisposed => _disposed;
+
+        private PlanningQueue Queue => _options.PlanningQueue;
+
         /// <summary>Raised once per tick of a running agent with its result.</summary>
         public HtnEvent<AgentTickResult> Ticked { get; } = new HtnEvent<AgentTickResult>();
 
@@ -123,18 +136,53 @@ namespace HtnGraph.Execution
             if (_options.Goal != null && _options.Goal.IsSatisfied(Blackboard))
             {
                 var aborted = AbortCurrent();
+                Queue?.Remove(this);
+                _storedResult = null;
+                _cutPlan = null;
                 Plan = ExecutablePlan.Empty;
                 _failedPlan = null;
                 _pendingRequest = null;
                 return Finish(Stop(AgentStopReason.GoalReached, null, null, null, null, aborted));
             }
 
-            var trigger = DecideTrigger(changed || actionEnded || !_options.ValidateOnlyWhenChanged, out var violation);
+            ReplanTrigger? trigger;
+            PlanViolation violation;
             PrimitiveTask abortedTask = null;
+            if (_storedResult != null)
+            {
+                if (!TryAdoptStoredResult(out trigger, out violation))
+                {
+                    return Finish(Waiting(null));
+                }
+            }
+            else if (Queue != null && Queue.IsQueued(this))
+            {
+                if (_pendingRequest.HasValue)
+                {
+                    _queuedTrigger = _pendingRequest.Value;
+                    _queuedViolation = null;
+                    _pendingRequest = null;
+                }
+
+                return Finish(Waiting(null));
+            }
+            else
+            {
+                trigger = DecideTrigger(changed || actionEnded || !_options.ValidateOnlyWhenChanged, out violation);
+                if (trigger.HasValue && Queue != null)
+                {
+                    return Finish(Waiting(Enqueue(trigger.Value, violation)));
+                }
+
+                if (trigger.HasValue)
+                {
+                    abortedTask = Replan(trigger.Value, violation);
+                }
+            }
+
             IReadOnlyList<PrimitiveTask> plannedTasks = null;
             if (trigger.HasValue)
             {
-                abortedTask = Replan(trigger.Value, violation);
                 plannedTasks = Plan.Tasks;
                 if (Plan.IsComplete)
                 {
@@ -161,6 +209,39 @@ namespace HtnGraph.Execution
             return Finish(new AgentTickResult(TickCount, task, status, trigger, plannedTasks, Plan.RemainingTasks, violation, abortedTask, null, null));
         }
 
+        /// <summary>Writes facts from <paramref name="channel"/> into the blackboard; disposing the result stops listening.</summary>
+        /// <param name="channel">The channel.</param>
+        /// <param name="keys">Keys to accept; null accepts every key.</param>
+        /// <returns>A handle that stops listening when disposed; the agent disposes it in Dispose.</returns>
+        /// <exception cref="ArgumentNullException">channel is null.</exception>
+        /// <exception cref="ObjectDisposedException">The agent was disposed.</exception>
+        public IDisposable ListenTo(SharedFactChannel channel, IReadOnlyCollection<string> keys = null)
+        {
+            EnsureNotDisposed();
+            if (channel == null)
+            {
+                throw new ArgumentNullException(nameof(channel));
+            }
+
+            var accepted = keys == null ? null : new HashSet<string>(keys, StringComparer.Ordinal);
+            var handle = channel.FactRaised.Subscribe(fact =>
+            {
+                if (accepted != null && !accepted.Contains(fact.Key))
+                {
+                    return;
+                }
+
+                if (Blackboard.TryGetValue(fact.Key, out var current) && current.Equals(fact.Value))
+                {
+                    return;
+                }
+
+                Blackboard.Set(fact.Key, fact.Value);
+            });
+            _listeners.Add(handle);
+            return handle;
+        }
+
         /// <summary>Replaces the root tasks; the next tick aborts the running action and replans.</summary>
         /// <param name="rootTasks">The new roots, in order; copied.</param>
         /// <exception cref="ArgumentNullException">rootTasks or an element is null.</exception>
@@ -171,6 +252,7 @@ namespace HtnGraph.Execution
             EnsureNotDisposed();
             _rootTasks = CheckedRoots(rootTasks);
             _pendingRequest = ReplanTrigger.RootTasksChanged;
+            _storedResult = null;
             StopReason = null;
         }
 
@@ -180,6 +262,7 @@ namespace HtnGraph.Execution
         {
             EnsureNotDisposed();
             _pendingRequest = ReplanTrigger.Requested;
+            _storedResult = null;
             StopReason = null;
         }
 
@@ -190,6 +273,7 @@ namespace HtnGraph.Execution
             EnsureNotDisposed();
             StopReason = null;
             _pendingRequest = ReplanTrigger.Requested;
+            _storedResult = null;
         }
 
         /// <summary>Aborts the running action and releases the agent's subscriptions.</summary>
@@ -202,7 +286,29 @@ namespace HtnGraph.Execution
 
             AbortCurrent();
             Plan = ExecutablePlan.Empty;
+            Queue?.Remove(this);
+            _storedResult = null;
+            foreach (var listener in _listeners)
+            {
+                listener.Dispose();
+            }
+
+            _listeners.Clear();
             _disposed = true;
+        }
+
+        internal void PlanFromQueue()
+        {
+            try
+            {
+                _storedResult = Planner.Plan(_rootTasks, Blackboard);
+                _storedVersion = Blackboard.Version;
+            }
+            catch
+            {
+                _pendingRequest = _queuedTrigger;
+                throw;
+            }
         }
 
         private static string MessageFor(AgentStopReason reason, int failures = 0)
@@ -254,12 +360,62 @@ namespace HtnGraph.Execution
             }
 
             violation = _validate(Plan, Blackboard).Violation;
-            if (violation == null)
+            return violation == null ? (ReplanTrigger?)null : TriggerFor(violation);
+        }
+
+        private static ReplanTrigger TriggerFor(PlanViolation violation)
+        {
+            return violation.Kind == PlanViolationKind.InfeasibleTask ? ReplanTrigger.InfeasibleTask : ReplanTrigger.UnjustifiedMethod;
+        }
+
+        private PrimitiveTask Enqueue(ReplanTrigger trigger, PlanViolation violation)
+        {
+            var aborted = AbortCurrent();
+            _cutPlan = _cutPlan ?? _failedPlan ?? Plan;
+            _failedPlan = null;
+            Plan = ExecutablePlan.Empty;
+            _pendingRequest = null;
+            _queuedTrigger = trigger;
+            _queuedViolation = violation;
+            Queue.Enqueue(this);
+            return aborted;
+        }
+
+        private bool TryAdoptStoredResult(out ReplanTrigger? trigger, out PlanViolation violation)
+        {
+            var result = _storedResult;
+            _storedResult = null;
+            var plan = result.HasPlan ? ExecutablePlan.FromResult(result) : ExecutablePlan.Empty;
+            if (Blackboard.Version != _storedVersion)
             {
-                return null;
+                var found = _validate(plan, Blackboard).Violation;
+                if (found != null)
+                {
+                    _queuedTrigger = TriggerFor(found);
+                    _queuedViolation = found;
+                    Queue.Enqueue(this);
+                    trigger = null;
+                    violation = null;
+                    return false;
+                }
             }
 
-            return violation.Kind == PlanViolationKind.InfeasibleTask ? ReplanTrigger.InfeasibleTask : ReplanTrigger.UnjustifiedMethod;
+            trigger = _queuedTrigger;
+            violation = _queuedViolation;
+            var previous = _cutPlan ?? ExecutablePlan.Empty;
+            _cutPlan = null;
+            Plan = plan;
+            if (PlanChanged.HasSubscribers)
+            {
+                PlanChanged.Invoke(new PlanChange(TickCount, previous, Plan, trigger.Value, violation, result.UnplannedRoots));
+            }
+
+            return true;
+        }
+
+        private AgentTickResult Waiting(PrimitiveTask abortedTask)
+        {
+            return new AgentTickResult(TickCount, null, null, null, null, Plan.RemainingTasks, null, abortedTask, null, null, true);
         }
 
         private PrimitiveTask Replan(ReplanTrigger trigger, PlanViolation violation)
