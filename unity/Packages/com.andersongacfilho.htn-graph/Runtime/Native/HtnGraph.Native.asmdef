@@ -1,0 +1,8 @@
+{
+    "name": "HtnGraph.Native",
+    "rootNamespace": "HtnGraph.Native",
+    "references": [
+        "HtnGraph.Runtime"
+    ],
+    "autoReferenced": true
+}

@@ -1,0 +1,81 @@
+cmake_minimum_required(VERSION 3.20)
+project(htn_native VERSION 0.1.0 LANGUAGES C CXX)
+
+option(HTN_BUILD_SHARED "Build the shared C ABI library (htncore)" ON)
+option(HTN_BUILD_TESTS "Build the native tests" ON)
+option(HTN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+
+set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD_REQUIRED ON)
+set(CMAKE_CXX_EXTENSIONS OFF)
+set(CMAKE_C_STANDARD 99)
+set(CMAKE_POSITION_INDEPENDENT_CODE ON)
+set(CMAKE_CXX_VISIBILITY_PRESET hidden)
+set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
+if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
+    set(CMAKE_BUILD_TYPE Release)
+endif()
+
+# Deterministic floating point: no fast-math anywhere; warnings on.
+function(htn_configure_target target)
+    if(MSVC)
+        target_compile_options(${target} PRIVATE /W4 /fp:precise)
+        if(HTN_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE /WX)
+        endif()
+    else()
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion
+                                                 -fno-fast-math)
+        if(HTN_WARNINGS_AS_ERRORS)
+            target_compile_options(${target} PRIVATE -Werror)
+        endif()
+    endif()
+endfunction()
+
+set(HTN_CORE_SOURCES
+    core/src/conditions.cpp
+    core/src/domain.cpp
+    core/src/planner.cpp
+    core/src/value.cpp
+    core/src/world_state.cpp)
+set(HTN_CAPI_SOURCES capi/src/htn_capi.cpp)
+
+# Core: standard C++20, no engine types; linked directly by C++ adapters (Unreal, Godot).
+add_library(htn_core STATIC ${HTN_CORE_SOURCES})
+target_include_directories(htn_core PUBLIC core/include)
+htn_configure_target(htn_core)
+
+# C ABI, static, core included (one archive): for platforms that link plugins statically
+# (WebGL, iOS) and for the tests.
+add_library(htncore_static STATIC ${HTN_CAPI_SOURCES} ${HTN_CORE_SOURCES})
+target_include_directories(htncore_static PUBLIC capi/include core/include)
+target_compile_definitions(htncore_static PUBLIC HTN_STATIC)
+htn_configure_target(htncore_static)
+set_target_properties(htncore_static PROPERTIES OUTPUT_NAME htncore)
+
+# C ABI, shared: libhtncore.so / htncore.dll / libhtncore.dylib.
+if(HTN_BUILD_SHARED)
+    add_library(htncore SHARED ${HTN_CAPI_SOURCES})
+    target_include_directories(htncore PUBLIC capi/include)
+    target_compile_definitions(htncore PRIVATE HTN_BUILDING)
+    target_link_libraries(htncore PRIVATE htn_core)
+    htn_configure_target(htncore)
+    if(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND NOT CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # One self-contained file for Unity: no dependency on the host's libstdc++ version.
+        target_link_options(htncore PRIVATE -static-libstdc++ -static-libgcc -Wl,--exclude-libs,ALL -Wl,--gc-sections
+                                           -Wl,--no-undefined)
+    endif()
+endif()
+
+if(HTN_BUILD_TESTS)
+    enable_testing()
+    add_executable(htn_tests
+        tests/test_main.cpp
+        tests/world_tests.cpp
+        tests/planner_tests.cpp
+        tests/capi_tests.cpp
+        tests/c_header_check.c)
+    target_link_libraries(htn_tests PRIVATE htncore_static)
+    htn_configure_target(htn_tests)
+    add_test(NAME htn_tests COMMAND htn_tests)
+endif()
