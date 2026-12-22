@@ -2,13 +2,15 @@
 
 ## Scope
 
-The skeleton of the native C++ core decided in [ADR 0002](../adr/0002-native-core-shared-by-engines.md)
-and its Unity proof (#146), and the glibc floor of its Linux binaries (#152): the `native/` layout and CMake build, a world state with an undo log,
-data conditions and effects, a depth-first planner with method backtracking, free-logic
-preconditions through a C callback, the C ABI, the C# adapter assembly `HtnGraph.Native`, and the
-per-platform build matrix with what was verified. It covers exactly what conformance fixture
-`01-key-door-single-plan` needs to plan. The full core (#60 onward), replacing the C# core, and the
-Unreal and Godot adapters are out of scope.
+The native C++ core decided in [ADR 0002](../adr/0002-native-core-shared-by-engines.md): its
+skeleton and Unity proof (#146), the glibc floor of its Linux binaries (#152), and world values and
+the world state with the full semantics of the C# core (#60, behavior in [world](world.md)). It
+covers the `native/` layout and CMake build, world values of the four kinds with every condition and
+effect operator, interned strings, a world state with an undo log of nested trials, data conditions
+and effects, a depth-first planner with method backtracking, free-logic preconditions through a C
+callback, the C ABI, the C# adapter assembly `HtnGraph.Native`, and the per-platform build matrix
+with what was verified. The rest of the core (#61 onward), replacing the C# core, and the Unreal and
+Godot adapters are out of scope.
 
 ## Concepts
 
@@ -21,6 +23,11 @@ Unreal and Godot adapters are out of scope.
 - **Handle**: an opaque pointer to a domain, state or planner, created and destroyed through the ABI.
 - **Interned key**: a world state key name mapped once, in the domain, to a dense `int32` id; states
   and conditions use only the id.
+- **Interned string**: a String value is an `int32` id. The domain interns its literals before it
+  freezes (ids `0..N-1`); each state interns other texts (engine sensors) into its own overflow pool
+  (ids `N` and up), looking in the domain first, so equal text has equal id within a state.
+- **Core message**: the text of a failure, formatted by the core exactly as the C# core words it and
+  carried by `ErrorInfo::message`; adapters show it unchanged.
 - **Free logic**: a method precondition written in the engine's language and called back by the
   core (`htn_check_fn`).
 - **Call context**: a pointer given to one plan call and passed to every free-logic callback of that
@@ -29,11 +36,14 @@ Unreal and Godot adapters are out of scope.
 ```text
 native/
   CMakeLists.txt          targets htn_core, htncore_static, htncore; options below
-  core/include/htn/       status.hpp value.hpp world_state.hpp conditions.hpp domain.hpp planner.hpp
-  core/src/               one .cpp per header
+  core/include/htn/       status.hpp operators.hpp value.hpp text.hpp string_pool.hpp world_state.hpp
+                          conditions.hpp domain.hpp planner.hpp
+  core/src/               one .cpp per header except status.hpp
   capi/include/htn/htn.h  the C ABI
   capi/src/htn_capi.cpp
-  tests/                  self-contained runner (test_framework.hpp), one executable htn_tests
+  tests/                  self-contained runner (test_framework.hpp), one executable htn_tests;
+                          one file per C# test class of #7 and #8 (world_value_tests.cpp, ...),
+                          allocation_counter.cpp (counts operator new)
   tools/build_unity_plugins.sh   all Unity plugin binaries
   tools/build_linux_release.sh   the Linux binary, in the manylinux_2_28 container
   tools/check_glibc.py           glibc floor check of a Linux binary; tests in tools/tests/
@@ -44,6 +54,7 @@ native/
 ### Build
 
 1. CMake 3.20+, C++20, no compiler extensions, hidden symbol visibility, `-fno-fast-math`, and
+   `-ffp-contract=off` (no fused multiply-add, so Float results match on every platform), and
    `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (`/W4 /fp:precise` on MSVC).
    `HTN_WARNINGS_AS_ERRORS=ON` turns warnings into errors (CI and the plugin script set it).
 2. Targets: `htn_core` (static, the core alone, for C++ adapters), `htncore_static` (static, C ABI
@@ -58,27 +69,37 @@ native/
    with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
    Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
    loader belongs to the native conformance runner that replaces the C# one, not to this skeleton.
-   `tests/c_header_check.c` compiles `htn.h` as C99.
+   `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 and #8 test plans has a
+   case with the same name (`Throws<X>Exception` in a name reads as the status the core returns);
+   only the cases of C#-only API are left out (null strings and keys, implicit conversions, a
+   wrong-kind accessor, the indexer, a null symbol). `tests/allocation_counter.cpp` replaces the
+   global `operator new` of the test binary with a counting one, so "does not allocate" cases
+   compare the count before and after a warmed-up call.
 
 ### World state
 
-5. Values are Bool, Int (64-bit) and Float (double), with the kind codes of `WorldValueKind`
-   (0, 1, 2). String is not in the core yet. Equality: Bool equals only Bool; numbers compare by
-   value, Int against Float exactly (no rounding of the Int), so `1 = 1.0` holds; NaN is unordered.
-6. Keys are interned in the domain; interning a name twice returns the same id. A state is created
-   for a domain with one slot per interned key, every key missing.
-7. `set` is the only write path and bumps a version counter. While a trial is open every write is
-   logged; rolling a trial back undoes every write since it opened, those of committed inner trials
-   included; committing keeps the writes for an outer trial to undo.
+5. Values are Bool, Int (64-bit), Float (double) and String (an interned id), with the kind codes
+   of `WorldValueKind` (0 to 3), and every operator follows [world](world.md) rules 1 to 24 with the
+   C# core's results and messages (Native engine note there): exact Int-Float ordering, checked
+   64-bit arithmetic, Python's floor `%` and `//`, the `**` cases in order, NaN rules, Bool never a
+   number, Strings only with `=`, `!=` and Set.
+6. Keys are interned in the domain (any UTF-8 text, the empty one included); interning a name twice
+   returns the same id. A state is created for a domain with one slot per interned key, every key
+   missing, and an empty overflow string pool.
+7. The world state follows [world](world.md) rules 25 to 42: `set` is the only write path and bumps
+   the version; while a trial is open every write is logged; closing a trial rolls it back unless
+   committed, undoing those of committed inner trials too, and restores missing keys; trials are
+   ids that are never reused, with the misuse of rules 30 and 31 reported as `InvalidOperation`.
+   `assign` copies a state of the same domain (values and overflow strings) reusing capacity.
 
 ### Conditions and effects
 
 8. Condition operators `=`, `!=`, `>`, `<`, `>=`, `<=` with the codes of `ConditionOperator`. A
    missing key fails the condition. An ordering operator on a non-number is a type error.
-9. Effect operators Set, Add and Subtract, with the codes of `EffectOperator` (0 to 2); the other
-   codes of that enum are reported as unsupported. Arithmetic on a missing key starts from the
-   effect's default, or fails with a missing-key error. Int with Int stays Int and fails on 64-bit
-   overflow; any Float operand gives Float. Bool is never a number.
+9. Effect operators `=`, `+`, `-`, `*`, `/`, `%`, `**`, `//`, `not`, with the codes of
+   `EffectOperator` (0 to 8). Any operator but Set on a missing key starts from the effect's
+   default, or fails with a missing-key error (`Cannot apply operator '<op>' to missing world state
+   key '<key>' without a Default.`). A failing effect leaves the state unchanged.
 
 ### Domain
 
@@ -109,23 +130,47 @@ native/
 16. An error from a condition, an effect or a callback aborts the call; the result is then empty and
     the given state untouched. Planning from inside the planner's own plan call (from a callback)
     fails with `HTN_ERR_REENTRANT`.
-17. The planner owns its buffers (simulated state, undo log, plan, records, feasible-method stack)
-    and reuses them, so planning does not allocate after warm-up. Not yet enforced by a test.
+17. The planner owns its buffers (simulated state, overflow strings, undo log, trial frames, plan,
+    records, feasible-method stack) and reuses them, so planning does not allocate after warm-up;
+    the native tests check it by counting `operator new` (`Planner_TrialCycleOverThePlan_...`,
+    `Plan_StateWithOverflowStrings_...`). A plan call refuses a state of another domain
+    (`HTN_ERR_ARGUMENT`).
 
 ### C ABI
 
 18. Every argument is blittable: integers, doubles, pointers and plain structs passed by pointer.
-    `htn_value` is 16 bytes (`kind`, `reserved`, union of `int64 i` for Bool and Int and `double f`),
-    `htn_record` 24 bytes, `htn_error` 48 bytes; the C++ side asserts these sizes.
+    `htn_value` is 16 bytes (`kind`, `reserved`, union of `int64 i` for Bool, Int and String (its
+    id) and `double f`), `htn_record` 24 bytes, `htn_error` 48 bytes; the C++ side asserts these
+    sizes. A String value is valid only with an id the receiving domain or state knows
+    (`HTN_ERR_ARGUMENT` otherwise).
 19. Buffers belong to the caller. `htn_planner_tasks` and `htn_planner_records` take a capacity,
-    always write the full count, and return `HTN_ERR_CAPACITY` when the buffer is too small. IDs and
-    key names are null-terminated UTF-8, copied by the core.
+    always write the full count, and return `HTN_ERR_CAPACITY` when the buffer is too small. IDs, key
+    names and texts in are null-terminated UTF-8, copied by the core. Text out
+    (`htn_state_string_utf8`, `htn_state_value_text_utf8`, `htn_state_text_utf8` and the three
+    `*_last_error_message`) goes to a caller buffer of `capacity` bytes: `*out_length` is always the
+    text's length in bytes without terminator; the text and a terminating 0 are written when
+    `capacity > length`, otherwise the call returns `HTN_ERR_CAPACITY` and writes nothing.
 20. Every fallible function returns an `int32_t` status: `HTN_OK` (0), `HTN_NO_PLAN` (1) or a
-    negative `HTN_ERR_*`. `htn_domain_last_error` and `htn_planner_last_error` return the details of
-    the last failure of that handle. No C++ exception crosses the boundary: built with exceptions,
-    every entry point catches; built without (WebGL), allocation failure aborts.
+    negative `HTN_ERR_*`. `htn_domain_last_error`, `htn_state_last_error` and
+    `htn_planner_last_error` return the details of the last failure of that handle, and the matching
+    `*_last_error_message` its core message (empty for failures the core leaves unworded: IDs, a
+    frozen domain, callbacks, arguments). No C++ exception crosses the boundary: built with
+    exceptions, every entry point catches; built without (WebGL), allocation failure aborts.
 21. Domains are single-owner until frozen; states and planners are single-owner. A domain must
-    outlive its states and planners. `htn_abi_version` returns `HTN_ABI_VERSION` (1).
+    outlive its states and planners. `htn_abi_version` returns `HTN_ABI_VERSION` (2; 1 was the
+    skeleton of #146). The ABI has 44 functions:
+    - domain: `htn_domain_create`, `_destroy`, `_intern_key`, `_intern_string` (String literals,
+      before freezing), `_add_primitive`, `_add_compound`, `_add_method`, `htn_primitive_add_condition`,
+      `htn_primitive_add_effect` (every effect operator), `htn_method_add_condition`,
+      `htn_method_add_callback`, `htn_method_add_subtask`, `htn_domain_last_error`, `_last_error_message`;
+    - state: `htn_state_create`, `_copy`, `_destroy`, `_set`, `_set_string` (interns the text),
+      `_get`, `_count`, `_version`, `_intern_string`, `_string_utf8`, `_begin_trial` (returns an
+      `int64` trial id, never 0), `_commit_trial`, `_close_trial`, `_trial_open`, `_trial_depth`,
+      `_compare` and `_apply` (Compare and Apply of one value pair, the adapter's parity entry
+      points; failures land in the state's last error), `_value_text_utf8`, `_text_utf8`,
+      `_last_error`, `_last_error_message`;
+    - planner: `htn_planner_create`, `_destroy`, `htn_plan`, `htn_planner_tasks`, `_records`,
+      `_planned_roots`, `_last_error`, `_last_error_message`; and `htn_abi_version`.
 
 ### Callbacks
 
@@ -146,10 +191,18 @@ native/
     `HtnNative` (the P/Invoke bindings, PascalCase names with the C entry points), the blittable
     mirrors `HtnNativeValue`, `HtnNativeRecord`, `HtnNativeError`, the enum `HtnNativeStatus`, and
     the wrappers `NativeDomain`, `NativeWorldState`, `NativePlanner`, `NativeStateView`,
-    `NativeDecomposition`. The wrappers are `IDisposable`; a domain refuses to dispose while one of
-    its states or planners is alive.
-25. The adapter translates codes into the C# core's exceptions and messages (Errors below), so
-    callers of the C# core and of the native core see the same contract.
+    `NativeTrialScope`, `NativeDecomposition`. The domain, state and planner wrappers are
+    `IDisposable`; a domain refuses to dispose while one of its states or planners is alive.
+25. The adapter translates codes into the C# core's exceptions (Errors below) and uses the core
+    message as the exception message, so callers of the C# core and of the native core see the same
+    contract; it builds the text only of the failures the core leaves unworded. `NativeDomain`
+    interns String literals (`InternString`, and every String passed to the Add methods);
+    `NativeWorldState` writes and reads Strings, opens trials (`BeginTrial` returns the
+    `NativeTrialScope` struct, which mirrors `TrialScope`), copies (`Copy`), counts (`Count`,
+    `Version`, `TrialDepth`), formats (`ToString`, `FormatValue`) and runs Compare and Apply in the
+    native core (`Compare`, `Apply`; an operator outside the enum throws
+    `ArgumentOutOfRangeException` before the native call, as the C# core does). Reading a String
+    allocates its managed text.
 
 ### Linux binaries
 
@@ -172,21 +225,25 @@ native/
 
 | Code | Value | Meaning | Adapter throws |
 |---|---|---|---|
-| `HTN_ERR_ARGUMENT` | -1 | null handle, id out of range, invalid operator or kind | `ArgumentException` (`ArgumentOutOfRangeException` for an unknown key in `NativeWorldState.Set` or a depth limit outside `[1, 1024]`) |
+| `HTN_ERR_ARGUMENT` | -1 | null handle, id out of range, invalid operator, kind or String id, repeated entry key (`Duplicate world state key '<key>'`) | `ArgumentException` with the core message when there is one (`ArgumentOutOfRangeException` for an unknown key in `NativeWorldState.Set`, an operator outside the enum in `Compare`/`Apply`, or a depth limit outside `[1, 1024]`) |
 | `HTN_ERR_CAPACITY` | -2 | caller buffer too small | handled inside the adapter (buffer grows) |
 | `HTN_ERR_INVALID_ID` | -3 | ID breaks rule 10 | `DomainDefinitionException`: `Invalid task ID '<id>': expected lowercase letters, digits and underscores, segments separated by '/'` or `Invalid method ID '<id>': expected compound.method in lowercase letters, digits and underscores` |
 | `HTN_ERR_DUPLICATE_ID` | -4 | ID already declared | `DomainDefinitionException`: `Duplicate <primitive\|compound\|method> ID '<id>'` |
-| `HTN_ERR_TYPE` | -5 | operator on a kind it does not accept | `WorldValueException`: `Operator '<op>' requires numeric values. Got <Kind> and <Kind>.` |
-| `HTN_ERR_MISSING_KEY` | -6 | arithmetic on a missing key without a default | `MissingWorldKeyException(key, op)`: `Cannot apply operator '<op>' to missing world state key '<key>' without a Default.` |
-| `HTN_ERR_OVERFLOW` | -7 | Int result outside 64 bits | `OverflowException`: `Operator '<op>' overflows a 64-bit integer: <a> <op> <b>.` |
+| `HTN_ERR_TYPE` | -5 | operator on a kind it does not accept, or a power with no real result | `WorldValueException` with the core message: `Operator '<op>' requires numeric values. Got <Kind> and <Kind>.`, `Operator 'not' requires a Bool value. Got <Kind>.` or `Operator '**' has no real result for base <a> and exponent <b>.` |
+| `HTN_ERR_MISSING_KEY` | -6 | an effect other than Set on a missing key without a default | `MissingWorldKeyException(key, op)`, whose message equals the core's: `Cannot apply operator '<op>' to missing world state key '<key>' without a Default.` |
+| `HTN_ERR_OVERFLOW` | -7 | Int result outside 64 bits, or a Float power overflows | `OverflowException` with the core message: `Operator '<op>' overflows a 64-bit integer: <a> <op> <b>.` or `Operator '**' overflows a double: <a> ** <b>.` |
 | `HTN_ERR_CALLBACK` | -8 | free logic returned a negative value | the exception the managed check threw, unchanged; otherwise `InvalidOperationException`: `Free logic of method '<id>' failed with code <n>.` |
 | `HTN_ERR_OUT_OF_MEMORY` | -9 | allocation failed | `OutOfMemoryException` |
 | `HTN_ERR_FROZEN` | -10 | construction after freezing | `InvalidOperationException`: `The builder has already built its domain` |
-| `HTN_ERR_UNSUPPORTED` | -11 | not in the skeleton (effect operators beyond Subtract) | `NotSupportedException`; a String value throws it before any native call |
+| `HTN_ERR_UNSUPPORTED` | -11 | reserved for features not in the core; no current call returns it (the skeleton used it for effect operators beyond Subtract) | `NotSupportedException` |
 | `HTN_ERR_REENTRANT` | -12 | plan call from inside the same planner's plan call | `InvalidOperationException`: `Planner.Plan is not reentrant.` |
+| `HTN_ERR_DIVIDE_BY_ZERO` | -13 | divide, modulo or floor-divide by zero, zero to a negative power | `DivideByZeroException` with the core message: `Cannot divide by zero`, `Cannot modulo by zero`, `Cannot floor-divide by zero` or `Cannot raise zero to a negative power` |
+| `HTN_ERR_INVALID_OPERATION` | -14 | committing a closed trial, closing a trial while a later one is open | `InvalidOperationException` with the core message: `The trial is not open` or `Trials must be disposed in reverse order of creation` |
 
-Messages in the table are the C# core's own, built by the same code or compared against it in
-`Tests/EditMode/Native/`.
+Messages in the table are the C# core's own: the core formats those of world values, the world state
+and missing keys (numbers as the C# core prints them, [world](world.md) Native engine note), the
+adapter builds the others; `Tests/EditMode/Native/` compares them with the C# core's
+(`WorldValueParityTests` for every worked example of [world](world.md) rules 8 and 12 to 17).
 
 Build tools (exit code 1 each):
 
@@ -196,9 +253,12 @@ Build tools (exit code 1 each):
 
 ## Divergences
 
-None from the spec. The skeleton lacks features the C# core has (String values, the effect
-operators beyond Subtract, invariants, candidates and failed lists in records, strategies, events);
-they arrive with the native-core issues from #60 onward.
+None from the spec, and none from the C# core for world values and the world state (the inherited
+D-C1-1 to D-C1-5 apply). The core still lacks features the C# core has (named constraints and effect
+sets, invariants, candidates and failed lists in records, strategies, events); they arrive with the
+native-core issues from #61 onward. The Float text of rare doubles can differ from the C# core's on
+Mono, whose own formatting is not correctly rounded ([world](world.md) Native engine note); values
+never differ.
 
 ## Engine notes
 
@@ -241,12 +301,19 @@ and Android modules; the Linux binary built in the manylinux_2_28 container with
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
-| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 180 KB; highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified: 32 EditMode tests (`HtnGraph.Tests.Native`) plan fixture 01, run free logic, translate errors, with this binary (and before it with the host-built one of #146); the full EditMode suite passes (1447 tests) |
-| WebGL, IL2CPP | `libhtncore.a` (about 58 KB), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
+| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 375 KB (about 180 KB before #60, see Binary size); highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the ABI 2 binary of #60: 132 EditMode tests (`HtnGraph.Tests.Native`, 86 of them `WorldValueParityTests`) plan fixture 01, run free logic, compare values, strings, trials and messages with the C# core; the full EditMode suite passes (1547 tests). The ABI 1 binary was verified the same way in #146 and #152 |
+| WebGL, IL2CPP | `libhtncore.a` (about 105 KB with ABI 2; 58 KB before), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | ABI 2 archive rebuilt with the same toolchain in #60 (warnings as errors); the player was not rebuilt then. ABI 1 (#146): build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
-| Linux player, Mono | same `.so` | verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
-| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 255 KB), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
+| Linux player, Mono | same `.so` | ABI 1 binary (#152) verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
+| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 410 KB with ABI 2; 255 KB before), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | ABI 2 plugin rebuilt in #60: it exports the 44 `htn_*` functions and its `LOAD` segments are 16 KB-aligned (`llvm-readelf`); no APK was built then. ABI 1 (#146): build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
+
+**Binary size.** #60 roughly doubled the Linux and Android plugins (180 KB to 375 KB, 255 KB to
+410 KB) and the WebGL archive (58 KB to 105 KB): the exact Float text uses `std::to_chars`, which
+links the standard library's floating-point formatting with its tables (statically: libstdc++ on
+Linux, libc++ on Android); a test library calling only the shortest form of `std::to_chars` with
+the same static libstdc++ is already about 260 KB. Writing the digits with a small exact big-integer
+routine instead would remove that, at the cost of owning more code.
 
 **Steam Runtime check** (rule 26; Steam Linux Runtime 3.0 "sniper", depot 3.0.20261110.268881,
 pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Steam need not run):
@@ -322,7 +389,7 @@ pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Stea
   `llvm-readelf -lW libhtncore.so` (alignment `0x4000`). `c++_static` links libc++ into the plugin
   with its symbols hidden, so the only dependencies are `libc.so`, `libm.so` and `libdl.so`, and
   the plugin neither ships nor depends on a `libc++_shared.so` whose version could differ from the
-  one Unity puts in the APK. The resulting file exports only the 24 `htn_*` functions.
+  one Unity puts in the APK. The resulting file exports only the `htn_*` functions (44 with ABI 2).
   On the build host the NDK installed by Unity Hub had 35 absolute symbolic links (among them
   `clang`, `clang++`, `ld.lld`, `llvm-readelf`, `llvm-strip`) pointing into an `android-ndk-r27c`
   folder that does not exist after installation, so the NDK could not compile anything until they
