@@ -3,7 +3,7 @@
 ## Scope
 
 The skeleton of the native C++ core decided in [ADR 0002](../adr/0002-native-core-shared-by-engines.md)
-and its Unity proof (#146): the `native/` layout and CMake build, a world state with an undo log,
+and its Unity proof (#146), and the glibc floor of its Linux binaries (#152): the `native/` layout and CMake build, a world state with an undo log,
 data conditions and effects, a depth-first planner with method backtracking, free-logic
 preconditions through a C callback, the C ABI, the C# adapter assembly `HtnGraph.Native`, and the
 per-platform build matrix with what was verified. It covers exactly what conformance fixture
@@ -34,7 +34,9 @@ native/
   capi/include/htn/htn.h  the C ABI
   capi/src/htn_capi.cpp
   tests/                  self-contained runner (test_framework.hpp), one executable htn_tests
-  tools/build_unity_plugins.sh
+  tools/build_unity_plugins.sh   all Unity plugin binaries
+  tools/build_linux_release.sh   the Linux binary, in the manylinux_2_28 container
+  tools/check_glibc.py           glibc floor check of a Linux binary; tests in tools/tests/
 ```
 
 ## Behavior
@@ -149,6 +151,23 @@ native/
 25. The adapter translates codes into the C# core's exceptions and messages (Errors below), so
     callers of the C# core and of the native core see the same contract.
 
+### Linux binaries
+
+26. Every Linux binary of the core (the Unity plugin now; the Python wheels and any other prebuilt
+    later) is built in the `manylinux_2_28` x86_64 container (AlmaLinux 8, glibc 2.28, a GCC
+    toolset with C++20), with libstdc++ and libgcc linked statically. It then needs glibc 2.28 or
+    newer and nothing else from the system, which covers the Steam Linux Runtime 3.0 "sniper"
+    (glibc 2.31; Linux games on Steam and the Steam Deck), Ubuntu 20.04+, Debian 11+ and RHEL 8+.
+    The image is pinned by digest, in `native/tools/build_linux_release.sh` and in CI. Unreal does
+    not use it: UBT compiles the sources with its own toolchain.
+27. `native/tools/check_glibc.py <binary>... --max <x.y>` (Python 3, standard library; reads
+    `readelf -d --dyn-syms -W` in the C locale) fails when an undefined symbol needs a
+    `GLIBC_x.y` above the maximum (a non-numeric version such as `GLIBC_PRIVATE` counts as above),
+    or when the binary needs a shared library other than `libc.so.6`, `libm.so.6`, `libdl.so.2`,
+    `libpthread.so.0`, `librt.so.1` and the dynamic loader (`ld-linux*.so.*`). CI checks the binary
+    it builds and the committed plugin with `--max 2.28`; the `native-glibc` pre-commit hook checks a
+    staged `Plugins/Linux/**/*.so`.
+
 ## Errors
 
 | Code | Value | Meaning | Adapter throws |
@@ -168,6 +187,12 @@ native/
 
 Messages in the table are the C# core's own, built by the same code or compared against it in
 `Tests/EditMode/Native/`.
+
+Build tools (exit code 1 each):
+
+- `build_linux_release.sh` without podman or docker: `build_linux_release.sh: podman or docker not found`.
+- `check_glibc.py`, one line per problem: `<binary>: GLIBC_<x.y> required by <symbol> exceeds <max>`
+  and `<binary>: unexpected dependency <soname>`; without `readelf`: `check_glibc.py: readelf not found`.
 
 ## Divergences
 
@@ -212,24 +237,67 @@ uses `"htncore"`.
   the self-declared attribute), not used by the adapter.
 
 **Platform matrix** (Linux host, Arch, gcc 16, clang 23, Unity 6000.6.2f1 with Linux Mono, WebGL
-and Android modules):
+and Android modules; the Linux binary built in the manylinux_2_28 container with gcc 14.2.1):
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
-| Linux editor, Mono | `libhtncore.so`, gcc, Release, stripped (about 190 KB) | verified: 32 EditMode tests plan fixture 01, run free logic, translate errors |
+| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 180 KB; highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified: 32 EditMode tests (`HtnGraph.Tests.Native`) plan fixture 01, run free logic, translate errors, with this binary (and before it with the host-built one of #146); the full EditMode suite passes (1447 tests) |
 | WebGL, IL2CPP | `libhtncore.a` (about 58 KB), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
-| Linux player, Mono | same `.so` | not built; the plugin is enabled for it |
+| Linux player, Mono | same `.so` | verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
 | Android arm64-v8a, IL2CPP | `libhtncore.so` (about 255 KB), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
 
-The Linux `.so` built on this host needs glibc 2.38; release binaries should be built on the
-oldest supported distribution (for example in CI on ubuntu-22.04).
+**Steam Runtime check** (rule 26; Steam Linux Runtime 3.0 "sniper", depot 3.0.20261110.268881,
+pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Steam need not run):
+
+- `htn_tests` built by `build_linux_release.sh --tests <folder>` runs with
+  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/htn_tests`: 38 tests, 0 failed
+  (the container's `/etc/os-release` reads `Steam Runtime 3 (sniper)`).
+- pressure-vessel uses the host's glibc when it is newer than the runtime's (here 2.44), so that run
+  checks the runtime's library stack, not the floor. The floor is checked with the runtime's own
+  glibc 2.31 (`sniper_platform_<version>/files/lib/x86_64-linux-gnu/`): with a folder holding
+  `libc.so.6` and `libm.so.6` links to its `libc-2.31.so` and `libm-2.31.so`,
+  `<that folder>/ld-2.31.so --library-path <links folder> <folder>/htn_tests` passes the 38 tests and
+  `--list` resolves the new `libhtncore.so`, while the host-built `.so` of #146 fails there with
+  ``version `GLIBC_2.38' not found`` (also 2.35, 2.34, 2.32).
+- Linux proof player: `Unity -batchmode -nographics -quit -projectPath unity -executeMethod
+  HtnGraph.NativeProof.Editor.NativeProofBuild.BuildLinux -nativeProofOutput <folder>/NativeProof.x86_64`
+  builds a development Mono player (Standalone scripting backend set to Mono and restored, as is
+  the build target) with the proof scene and define; run it with
+  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/NativeProof.x86_64 -batchmode -nographics -logFile <file>`
+  and look in `<file>` for `HTN native proof OK: backend=Mono ...`. The runner does not quit the
+  player, so stop it after the line appears. Run in #152: the player log reports
+  `Linux Kernel and distribution: Linux 7.3 Steam Runtime 3 64bit`, loads the plugin from
+  `NativeProof_Data/Plugins/x86_64/libhtncore.so` (byte-identical to the committed one) and logs
+  `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True`.
+- The player itself cannot run on the runtime's own glibc 2.31: Unity 6000.6.2f1's
+  `UnityPlayer.so` and the player executable import `GLIBC_2.34` symbols (`pthread_create`,
+  `sem_init`, `pthread_getspecific`, ...; `check_glibc.py --max 2.31` lists them) and need
+  `libgcc_s.so.1` and `libanl.so.1`. A Unity 6000.6 Linux game therefore needs glibc 2.34 on the
+  host (inside sniper, pressure-vessel supplies the host's glibc when it is newer); the plugin's
+  2.28 floor is below that and never the limiting factor. The plugin alone resolves on glibc 2.31
+  (`ld-2.31.so --list`, as above).
 
 **Build steps.**
 
-- Linux `.so`: `cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DHTN_BUILD_TESTS=OFF` then
-  `cmake --build native/build --target htncore` and `strip --strip-unneeded`.
+- Linux `.so` (rule 26): `native/tools/build_linux_release.sh [--output <file.so>] [--tests <folder>]`
+  runs, in `quay.io/pypa/manylinux_2_28_x86_64` pinned by digest (podman when on `PATH`, else
+  docker), `cmake -S native -B /tmp/build -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc
+  -DCMAKE_CXX_COMPILER=g++ -DHTN_WARNINGS_AS_ERRORS=ON`, builds `htncore`, strips it
+  (`strip --strip-unneeded`) to the Unity plugin path (default) and runs `check_glibc.py --max 2.28`
+  on it. The repository is mounted read-only and only the output folder is writable; the container
+  runs as the invoking user (`--userns=keep-id` with podman, `--user <uid>:<gid>` with docker),
+  without network and with `--pull=never`, so the image must have been pulled once. gcc and g++
+  are named explicitly because the static libstdc++ options of rule 2 apply to gcc only.
+  `--tests <folder>` also builds `htn_tests` (libstdc++ and libgcc linked statically, so it runs
+  anywhere the plugin loads), checks it, runs it in the container and copies it to `<folder>`.
+  `build_unity_plugins.sh` calls this script for the Linux binary. The image's default toolchain is
+  gcc-toolset-14 (gcc 14.2.1) with CMake 4.5.1; its `cc`/`c++` are gcc as well. The build is
+  reproducible: two runs give byte-identical files. CI (`native-tests.yml`, job `linux-release`)
+  runs the same build with `htn_tests` in the same container, runs the tests and the check on both
+  files, and uploads the `.so` as the artifact `libhtncore-linux-x86_64`; job
+  `committed-linux-binary` checks the committed `.so` on `ubuntu-latest`.
 - WebGL `.a`: with `EM_CONFIG=<editor>/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten/.emscripten`,
   `<that folder>/emscripten/emcmake cmake -S native -B native/build-webgl -DCMAKE_BUILD_TYPE=Release
   -DHTN_BUILD_SHARED=OFF -DHTN_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-fno-exceptions` then

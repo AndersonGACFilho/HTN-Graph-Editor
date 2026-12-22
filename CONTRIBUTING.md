@@ -157,6 +157,8 @@ only, tests in `tools/hooks/tests/`).
 | `unreal-mutable-statics` | `unreal/Tools/check_no_mutable_statics.sh` when a file under `unreal/Plugins/` is staged. |
 | `fixture-ids` | A staged conformance fixture's `id` equals its file name and matches the pattern of `docs/specs/conformance.md`. |
 | `native-tests` | When a file under `native/` is staged: configures, builds (warnings as errors) and runs the native tests in `native/build-pre-commit/`. |
+| `native-glibc` | A staged `Plugins/Linux/**/*.so`: `native/tools/check_glibc.py --max 2.28` (no `GLIBC_x.y` symbol above 2.28, no shared library outside glibc's own); needs `readelf` (binutils). It prints the script's own messages (`<binary>: GLIBC_<x.y> required by <symbol> exceeds 2.28`, `<binary>: unexpected dependency <soname>`). |
+| `native-tool-tests` | When a file under `native/tools/` is staged: `python3 -I -m unittest discover native/tools/tests`. |
 | `hook-tests` | When a file under `tools/hooks/` is staged: `python3 -I -m unittest discover tools/hooks/tests`. |
 | `commit-message` | (`commit-msg` stage) The subject is `type(scope): summary` or `type: summary` with a type from [Commits](#commits), at most 72 characters (`Merge ...`, `Revert "..."`, `fixup!` and `squash!` pass); the whole message goes through the `no-attribution` patterns. |
 | `unity-editmode` | (`manual` stage) The EditMode suite, headless. |

@@ -9,10 +9,11 @@ namespace HtnGraph.NativeProof.Editor
     using UnityEngine;
 
     /// <summary>
-    /// Builds the #146 player proofs: IL2CPP development players whose only script plans
+    /// Builds the native player proofs of #146 and #152: development players whose only script plans
     /// conformance fixture 01 through the native core and logs the result. Run with
-    /// <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildWebGL -nativeProofOutput &lt;folder&gt;</c>
-    /// or <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildAndroid -nativeProofOutput &lt;file.apk&gt;</c>.
+    /// <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildWebGL -nativeProofOutput &lt;folder&gt;</c>,
+    /// <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildAndroid -nativeProofOutput &lt;file.apk&gt;</c>
+    /// or <c>-executeMethod HtnGraph.NativeProof.Editor.NativeProofBuild.BuildLinux -nativeProofOutput &lt;file.x86_64&gt;</c>.
     /// Every player setting a build changes is restored afterwards, as is the active build target.
     /// </summary>
     public static class NativeProofBuild
@@ -65,6 +66,21 @@ namespace HtnGraph.NativeProof.Editor
                     PlayerSettings.SetApplicationIdentifier(android, previousIdentifier);
                     EditorUserBuildSettings.buildAppBundle = previousAppBundle;
                 });
+        }
+
+        /// <summary>
+        /// Builds the Linux x86_64 proof (Mono) into the executable given by <c>-nativeProofOutput</c>
+        /// and exits.
+        /// </summary>
+        public static void BuildLinux()
+        {
+            var standalone = NamedBuildTarget.Standalone;
+            var previousBackend = PlayerSettings.GetScriptingBackend(standalone);
+            Build(
+                BuildTarget.StandaloneLinux64,
+                BuildTargetGroup.Standalone,
+                () => PlayerSettings.SetScriptingBackend(standalone, ScriptingImplementation.Mono2x),
+                () => PlayerSettings.SetScriptingBackend(standalone, previousBackend));
         }
 
         private static void Build(BuildTarget target, BuildTargetGroup group, Action apply, Action restore)
