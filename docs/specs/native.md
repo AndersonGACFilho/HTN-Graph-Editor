@@ -1,0 +1,253 @@
+# Native core
+
+## Scope
+
+The skeleton of the native C++ core decided in [ADR 0002](../adr/0002-native-core-shared-by-engines.md)
+and its Unity proof (#146): the `native/` layout and CMake build, a world state with an undo log,
+data conditions and effects, a depth-first planner with method backtracking, free-logic
+preconditions through a C callback, the C ABI, the C# adapter assembly `HtnGraph.Native`, and the
+per-platform build matrix with what was verified. It covers exactly what conformance fixture
+`01-key-door-single-plan` needs to plan. The full core (#60 onward), replacing the C# core, and the
+Unreal and Godot adapters are out of scope.
+
+## Concepts
+
+- **Core**: `native/core/`, namespace `htn`, standard C++20 and the standard library only, no
+  engine types. It never throws: every failure is a `Status` plus an `ErrorInfo`.
+- **C ABI**: `native/capi/`, the `extern "C"` functions of `htn/htn.h` (prefix `htn_`) over the
+  core. Engines that cannot link C++ directly (Unity) use it.
+- **Adapter**: engine code over the ABI that interns names, owns handles and turns error codes into
+  the engine's errors. For Unity: the assembly `HtnGraph.Native`.
+- **Handle**: an opaque pointer to a domain, state or planner, created and destroyed through the ABI.
+- **Interned key**: a world state key name mapped once, in the domain, to a dense `int32` id; states
+  and conditions use only the id.
+- **Free logic**: a method precondition written in the engine's language and called back by the
+  core (`htn_check_fn`).
+- **Call context**: a pointer given to one plan call and passed to every free-logic callback of that
+  call; adapters use it to route a caught exception back to the planner that is planning.
+
+```text
+native/
+  CMakeLists.txt          targets htn_core, htncore_static, htncore; options below
+  core/include/htn/       status.hpp value.hpp world_state.hpp conditions.hpp domain.hpp planner.hpp
+  core/src/               one .cpp per header
+  capi/include/htn/htn.h  the C ABI
+  capi/src/htn_capi.cpp
+  tests/                  self-contained runner (test_framework.hpp), one executable htn_tests
+  tools/build_unity_plugins.sh
+```
+
+## Behavior
+
+### Build
+
+1. CMake 3.20+, C++20, no compiler extensions, hidden symbol visibility, `-fno-fast-math`, and
+   `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (`/W4 /fp:precise` on MSVC).
+   `HTN_WARNINGS_AS_ERRORS=ON` turns warnings into errors (CI and the plugin script set it).
+2. Targets: `htn_core` (static, the core alone, for C++ adapters), `htncore_static` (static, C ABI
+   and core in one archive, defines `HTN_STATIC`; for platforms that link plugins statically and
+   for the tests) and `htncore` (shared, only the `htn_*` symbols exported; on Linux with gcc it
+   links libstdc++ and libgcc statically and hides their symbols, so the `.so` is one
+   self-contained file). Options: `HTN_BUILD_SHARED` (on), `HTN_BUILD_TESTS` (on).
+3. The core has no mutable static or global state; tests may (the case registry).
+4. `native/tests` builds one executable, `htn_tests` (registered with CTest), from a minimal runner
+   with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
+   Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
+   loader belongs to the native conformance runner that replaces the C# one, not to this skeleton.
+   `tests/c_header_check.c` compiles `htn.h` as C99.
+
+### World state
+
+5. Values are Bool, Int (64-bit) and Float (double), with the kind codes of `WorldValueKind`
+   (0, 1, 2). String is not in the core yet. Equality: Bool equals only Bool; numbers compare by
+   value, Int against Float exactly (no rounding of the Int), so `1 = 1.0` holds; NaN is unordered.
+6. Keys are interned in the domain; interning a name twice returns the same id. A state is created
+   for a domain with one slot per interned key, every key missing.
+7. `set` is the only write path and bumps a version counter. While a trial is open every write is
+   logged; rolling a trial back undoes every write since it opened, those of committed inner trials
+   included; committing keeps the writes for an outer trial to undo.
+
+### Conditions and effects
+
+8. Condition operators `=`, `!=`, `>`, `<`, `>=`, `<=` with the codes of `ConditionOperator`. A
+   missing key fails the condition. An ordering operator on a non-number is a type error.
+9. Effect operators Set, Add and Subtract, with the codes of `EffectOperator` (0 to 2); the other
+   codes of that enum are reported as unsupported. Arithmetic on a missing key starts from the
+   effect's default, or fails with a missing-key error. Int with Int stays Int and fails on 64-bit
+   overflow; any Float operand gives Float. Bool is never a number.
+
+### Domain
+
+10. Task IDs are `[a-z][a-z0-9_]*` segments separated by `/`; a method ID is `<compound ID>.<segment>`
+    and its prefix must be the ID of the compound it is added to. IDs are unique across tasks and
+    across methods (a primitive and a compound never share an ID, as in the fixture format).
+11. A method's preconditions are data conditions and free logic, evaluated in declaration order;
+    the first one that does not hold makes the method infeasible.
+12. The domain is built by one owner and frozen by the first `htn_state_create` or
+    `htn_planner_create`; every later construction call fails with `HTN_ERR_FROZEN`. A frozen domain
+    is read-only and may be shared by planners on any thread.
+
+### Planner
+
+13. A plan call copies the given state once into the planner's simulated state and never writes the
+    given state. Roots are planned in order at depth 0; when one fails, planning stops, the result
+    keeps the planned prefix, and the planned-root count says how many roots planned
+    ([planning](planning.md) rules 11 to 13).
+14. For each compound, the feasible methods are collected first, then tried in port order
+    (depth-first). Each attempt opens a trial; a failed subtask rolls the trial back and truncates
+    the plan and the records to their lengths before the attempt; a successful method appends its
+    record `{method, compound, start, end, depth}` after its subtasks' records (post-order).
+    Fixture 01 gives `[go_to_key, pickup_key, go_to_door, open_door, go_to_goal]` with the records
+    `ensure_has_key.acquire_key [0,2) 1`, `ensure_door_open.open_door [2,4) 1`,
+    `escape.prepare_and_exit [0,5) 0` ([planning](planning.md) rules 18 to 21).
+15. A compound at a depth equal to or above the depth limit fails without being expanded; the limit
+    lies in `[1, 1024]`, default 64 ([planning](planning.md) rule 25).
+16. An error from a condition, an effect or a callback aborts the call; the result is then empty and
+    the given state untouched. Planning from inside the planner's own plan call (from a callback)
+    fails with `HTN_ERR_REENTRANT`.
+17. The planner owns its buffers (simulated state, undo log, plan, records, feasible-method stack)
+    and reuses them, so planning does not allocate after warm-up. Not yet enforced by a test.
+
+### C ABI
+
+18. Every argument is blittable: integers, doubles, pointers and plain structs passed by pointer.
+    `htn_value` is 16 bytes (`kind`, `reserved`, union of `int64 i` for Bool and Int and `double f`),
+    `htn_record` 24 bytes, `htn_error` 48 bytes; the C++ side asserts these sizes.
+19. Buffers belong to the caller. `htn_planner_tasks` and `htn_planner_records` take a capacity,
+    always write the full count, and return `HTN_ERR_CAPACITY` when the buffer is too small. IDs and
+    key names are null-terminated UTF-8, copied by the core.
+20. Every fallible function returns an `int32_t` status: `HTN_OK` (0), `HTN_NO_PLAN` (1) or a
+    negative `HTN_ERR_*`. `htn_domain_last_error` and `htn_planner_last_error` return the details of
+    the last failure of that handle. No C++ exception crosses the boundary: built with exceptions,
+    every entry point catches; built without (WebGL), allocation failure aborts.
+21. Domains are single-owner until frozen; states and planners are single-owner. A domain must
+    outlive its states and planners. `htn_abi_version` returns `HTN_ABI_VERSION` (1).
+
+### Callbacks
+
+22. `htn_check_fn(const htn_state* state, void* user, void* context)` returns 1 when satisfied, 0
+    when not, and a negative value to abort the plan call with `HTN_ERR_CALLBACK` (the value is in
+    `htn_error.a`, the method in `htn_error.element`). It may only read `state` through
+    `htn_state_get`, receives the `user` pointer given at registration and the `context` given to
+    `htn_plan`, and must not unwind: an engine exception never crosses it.
+23. The C# adapter registers one static entry point for every managed free logic, with a
+    `GCHandle` to the managed check as `user`. The entry point catches every exception, stores it
+    in the calling planner's sink (reached through `context`) and returns -1; after the native call
+    returns, `NativePlanner.Plan` rethrows that same exception object with its original stack.
+
+### C# adapter
+
+24. `HtnGraph.Native` references `HtnGraph.Runtime` (for `WorldValue`, the operators and the core's
+    exception types) and `UnityEngine` (for `AOT.MonoPInvokeCallbackAttribute`). Public types:
+    `HtnNative` (the P/Invoke bindings, PascalCase names with the C entry points), the blittable
+    mirrors `HtnNativeValue`, `HtnNativeRecord`, `HtnNativeError`, the enum `HtnNativeStatus`, and
+    the wrappers `NativeDomain`, `NativeWorldState`, `NativePlanner`, `NativeStateView`,
+    `NativeDecomposition`. The wrappers are `IDisposable`; a domain refuses to dispose while one of
+    its states or planners is alive.
+25. The adapter translates codes into the C# core's exceptions and messages (Errors below), so
+    callers of the C# core and of the native core see the same contract.
+
+## Errors
+
+| Code | Value | Meaning | Adapter throws |
+|---|---|---|---|
+| `HTN_ERR_ARGUMENT` | -1 | null handle, id out of range, invalid operator or kind | `ArgumentException` (`ArgumentOutOfRangeException` for an unknown key in `NativeWorldState.Set` or a depth limit outside `[1, 1024]`) |
+| `HTN_ERR_CAPACITY` | -2 | caller buffer too small | handled inside the adapter (buffer grows) |
+| `HTN_ERR_INVALID_ID` | -3 | ID breaks rule 10 | `DomainDefinitionException`: `Invalid task ID '<id>': expected lowercase letters, digits and underscores, segments separated by '/'` or `Invalid method ID '<id>': expected compound.method in lowercase letters, digits and underscores` |
+| `HTN_ERR_DUPLICATE_ID` | -4 | ID already declared | `DomainDefinitionException`: `Duplicate <primitive\|compound\|method> ID '<id>'` |
+| `HTN_ERR_TYPE` | -5 | operator on a kind it does not accept | `WorldValueException`: `Operator '<op>' requires numeric values. Got <Kind> and <Kind>.` |
+| `HTN_ERR_MISSING_KEY` | -6 | arithmetic on a missing key without a default | `MissingWorldKeyException(key, op)`: `Cannot apply operator '<op>' to missing world state key '<key>' without a Default.` |
+| `HTN_ERR_OVERFLOW` | -7 | Int result outside 64 bits | `OverflowException`: `Operator '<op>' overflows a 64-bit integer: <a> <op> <b>.` |
+| `HTN_ERR_CALLBACK` | -8 | free logic returned a negative value | the exception the managed check threw, unchanged; otherwise `InvalidOperationException`: `Free logic of method '<id>' failed with code <n>.` |
+| `HTN_ERR_OUT_OF_MEMORY` | -9 | allocation failed | `OutOfMemoryException` |
+| `HTN_ERR_FROZEN` | -10 | construction after freezing | `InvalidOperationException`: `The builder has already built its domain` |
+| `HTN_ERR_UNSUPPORTED` | -11 | not in the skeleton (effect operators beyond Subtract) | `NotSupportedException`; a String value throws it before any native call |
+| `HTN_ERR_REENTRANT` | -12 | plan call from inside the same planner's plan call | `InvalidOperationException`: `Planner.Plan is not reentrant.` |
+
+Messages in the table are the C# core's own, built by the same code or compared against it in
+`Tests/EditMode/Native/`.
+
+## Divergences
+
+None from the spec. The skeleton lacks features the C# core has (String values, the effect
+operators beyond Subtract, invariants, candidates and failed lists in records, strategies, events);
+they arrive with the native-core issues from #60 onward.
+
+## Engine notes
+
+### Unity
+
+**Layout.** The adapter is `Runtime/Native/` (`HtnGraph.Native`), its tests
+`Tests/EditMode/Native/` (the test assembly references `HtnGraph.Native` and allows unsafe code for
+the function-pointer test). The binaries are package plugins, rebuilt with
+`native/tools/build_unity_plugins.sh <Unity editor folder> [build folder]`:
+
+| File | Import settings |
+|---|---|
+| `Plugins/Linux/x86_64/libhtncore.so` | Editor (Linux, x86_64) and Standalone Linux64 (x86_64) only |
+| `Plugins/WebGL/libhtncore.a` | WebGL only |
+
+`HtnNative` imports `"htncore"`, or `"__Internal"` when `UNITY_WEBGL` or `UNITY_IOS` is defined
+outside the editor (statically linked plugins).
+
+**Callback attributes** (Unity 6000.6.2f1):
+
+- `[MonoPInvokeCallback]` on a static method, passed as `Marshal.GetFunctionPointerForDelegate` of a
+  delegate kept in a static field: works on Mono (editor) and IL2CPP (WebGL build). The adapter uses
+  it, because it is Unity's documented form and needs no unsafe code.
+- `[UnmanagedCallersOnly]` with a `delegate* unmanaged[Cdecl]` pointer: Unity's class libraries do
+  not contain the attribute, but declaring
+  `System.Runtime.InteropServices.UnmanagedCallersOnlyAttribute` in the calling assembly is enough.
+  On Mono it compiles and runs, also when native code calls it from a thread Mono never saw
+  (the callback allocated, forced a GC and threw and caught an exception there), so Mono generates
+  the native-to-managed wrapper. On IL2CPP the WebGL build compiles such a method as a native entry
+  point: in the development `.wasm` it takes the three C arguments with no hidden `MethodInfo*`,
+  attaches the thread (`ScopedThreadAttacher`) and sits in the indirect-call table, exactly like the
+  `ReversePInvokeWrapper_FreeLogicCallbacks_Check` that IL2CPP generates for the
+  `[MonoPInvokeCallback]` method. Kept as an option for later (no delegate; needs unsafe code and
+  the self-declared attribute), not used by the adapter.
+
+**Platform matrix** (Linux host, Arch, gcc 16, clang 23, Unity 6000.6.2f1 with Linux Mono and
+WebGL modules):
+
+| Platform | Binary and toolchain | Status |
+|---|---|---|
+| Linux editor, Mono | `libhtncore.so`, gcc, Release, stripped (about 190 KB) | verified: 32 EditMode tests plan fixture 01, run free logic, translate errors |
+| WebGL, IL2CPP | `libhtncore.a` (about 58 KB), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
+| Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
+| Linux player, Mono | same `.so` | not built; the plugin is enabled for it |
+| Android arm64-v8a | `libhtncore.so` from the NDK | blocked: no Android Build Support module (decision below) |
+| Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
+
+The Linux `.so` built on this host needs glibc 2.38; release binaries should be built on the
+oldest supported distribution (for example in CI on ubuntu-22.04).
+
+**Build steps.**
+
+- Linux `.so`: `cmake -S native -B native/build -DCMAKE_BUILD_TYPE=Release -DHTN_BUILD_TESTS=OFF` then
+  `cmake --build native/build --target htncore` and `strip --strip-unneeded`.
+- WebGL `.a`: with `EM_CONFIG=<editor>/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten/.emscripten`,
+  `<that folder>/emscripten/emcmake cmake -S native -B native/build-webgl -DCMAKE_BUILD_TYPE=Release
+  -DHTN_BUILD_SHARED=OFF -DHTN_BUILD_TESTS=OFF -DCMAKE_CXX_FLAGS=-fno-exceptions` then
+  `cmake --build native/build-webgl --target htncore_static`. The archive must come from the Emscripten
+  version of the editor that links it.
+- WebGL proof player: `Unity -batchmode -nographics -projectPath unity -executeMethod
+  HtnGraph.NativeProof.Editor.NativeProofBuild.BuildWebGL -nativeProofOutput <folder>` builds a
+  development player with compression disabled, the scene `Assets/NativeProof/NativeProof.unity`
+  and the define `HTN_NATIVE_PROOF`, which compiles `Assets/NativeProof/NativeProofRunner.cs` (it
+  is excluded from every other build). Serve the folder (`python3 -m http.server`), open it, and
+  look in the browser console for
+  `HTN native proof OK: backend=IL2CPP plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True`.
+- Android (once the module is installed): NDK toolchain
+  `-DCMAKE_TOOLCHAIN_FILE=<ndk>/build/cmake/android.toolchain.cmake -DANDROID_ABI=arm64-v8a
+  -DANDROID_PLATFORM=android-23`, target `htncore`, file `Plugins/Android/arm64-v8a/libhtncore.so`
+  imported for Android ARM64, then an IL2CPP ARM64 player running the same proof runner.
+
+**Android decision.** The Android criterion stays open, not waived: the maintainer installs
+"Android Build Support" (with the NDK) through Unity Hub, then the steps above produce and run the
+arm64-v8a build. Per ADR 0002's condition, the C# core is not replaced before that run passes.
+
+### Unreal
+
+Unreal will link `htn_core` directly through a C++ adapter module (ADR 0002), not the C ABI; that
+adapter is #60 onward.

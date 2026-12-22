@@ -114,8 +114,8 @@ Negative:
   with CI and packaging for each.
 - C# exceptions cannot cross a reverse callback (they crash the process); the core's exact error
   messages become error codes translated by the adapters, and user callbacks must catch everything.
-- IL2CPP needs static callbacks (`[MonoPInvokeCallback]`); `[UnmanagedCallersOnly]` in Unity 6 Mono and
-  IL2CPP is not verified.
+- IL2CPP needs static callbacks (`[MonoPInvokeCallback]` or `[UnmanagedCallersOnly]`, both verified in
+  #146); a callback cannot capture state, so the adapter passes a context pointer through each call.
 - Debugging and profiling through a native core is harder for Unity developers who do not use C++.
 - Roblox keeps a second implementation of the learning path: the feature encoder and a policy runner
   in Luau, kept equal to the core by fixtures, and a policy architecture restricted to what that runner
@@ -149,3 +149,22 @@ feature across three engines. Accept, provided a first native-core issue verifie
 end to end (IL2CPP callbacks, one mobile and one WebGL build) before the C# core is replaced. Whatever
 the decision, the 3256 bytes allocated per plan by the current C# core are a separate defect against the
 hot-path invariant.
+
+### Verified
+
+First native-core issue (#146, details in [`docs/specs/native.md`](../specs/native.md)):
+
+- `native/` (core, C ABI, tests) builds with CMake on Linux with gcc 16 and clang 23 and plans
+  fixture 01 to the fixture's plan and records, with and without a free-logic callback.
+- Unity 6000.6.2f1 editor (Mono): the `HtnGraph.Native` adapter plans fixture 01 through the C ABI,
+  runs free logic and translates error codes into the C# core's exceptions and messages; an exception
+  thrown by free logic is caught in the callback and rethrown after the native call returns.
+- IL2CPP: a WebGL player (IL2CPP and the editor's Emscripten 4.0.20) links the static library and
+  the proof script, and in a browser plans fixture 01 to the fixture's plan with one free-logic call
+  through each callback form.
+- Callbacks: `[MonoPInvokeCallback]` and `[UnmanagedCallersOnly]` (with a self-declared attribute,
+  Unity's class libraries lack it) both work on Mono and on IL2CPP. The adapter uses
+  `[MonoPInvokeCallback]`.
+- Not verified: Android (Android Build Support is not installed; the criterion stays open and the
+  C# core is not replaced before an arm64-v8a run passes), a Linux IL2CPP player (no module), and
+  Windows, macOS, iOS and consoles (not available on the build host).

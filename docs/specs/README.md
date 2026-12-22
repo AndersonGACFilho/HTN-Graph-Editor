@@ -30,6 +30,7 @@ record.
 | `debugger.md` | Runtime debugger | [#48](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/48), [#49](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/49), [#50](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/50), [#51](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/51), [#52](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/52), [#53](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/53) | planned |
 | [`unreal.md`](unreal.md) | Unreal host project, plugin modules, naming and test conventions (engine-specific) | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | partial |
 | [`demo.md`](demo.md) | Demo level, mechanics and patrol pipeline (engine-specific) | [#28](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/28), [#29](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/29) | partial |
+| [`native.md`](native.md) | Native C++ core skeleton, C ABI, Unity adapter and platform build matrix (ADR 0002) | [#146](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/146) | partial |
 | [`divergences.md`](divergences.md) | Divergences from the executable spec | every issue with a divergence | complete |
 
 Status is `planned` until the first owner issue merges, then `partial` or `complete` (or `complete for v0.1` when later owner issues extend the file).
@@ -55,14 +56,17 @@ Every issue follows these rules. An issue that changes one of them updates this 
 
 ### Repository layout
 
-A monorepo: `unity/` (Unity host project), `unreal/` (Unreal host project and plugin),
-`godot/` and `roblox/` (later engines), `conformance/` (fixtures shared by every engine),
-`docs/` (`specs/` and `adr/`) and `.github/`. The Unity plugin is the embedded package
+A monorepo: `native/` (the native C++ core of ADR 0002, see `native.md`), `unity/` (Unity
+host project), `unreal/` (Unreal host project and plugin), `godot/` and `roblox/` (later
+engines), `conformance/` (fixtures shared by every engine), `docs/` (`specs/` and `adr/`) and
+`.github/`. The Unity plugin is the embedded package
 `unity/Packages/com.andersongacfilho.htn-graph/`:
 
 ```text
 Runtime/Core/        HtnGraph.Runtime
 Runtime/Unity/       HtnGraph.Unity
+Runtime/Native/      HtnGraph.Native (adapter over the native core's C ABI)
+Plugins/             native core binaries (libhtncore per platform)
 Editor/              HtnGraph.Editor
 Tests/EditMode/      HtnGraph.Tests.EditMode
 Tests/Conformance/   HtnGraph.Tests.Conformance
@@ -74,15 +78,17 @@ Tests/Conformance/   HtnGraph.Tests.Conformance
 |---|---|
 | `HtnGraph.Runtime` | nothing; `noEngineReferences: true`, never `UnityEngine` or `UnityEditor` |
 | `HtnGraph.Unity` | `HtnGraph.Runtime` and `UnityEngine`, never `UnityEditor` |
+| `HtnGraph.Native` | `HtnGraph.Runtime` and `UnityEngine` (for `MonoPInvokeCallback`), never `UnityEditor` |
 | `HtnGraph.Editor` | everything; editor only, excluded from player builds |
-| `HtnGraph.Tests.EditMode` | the three assemblies above and the test runner |
+| `HtnGraph.Tests.EditMode` | the four assemblies above and the test runner |
 | `HtnGraph.Tests.Conformance` | `HtnGraph.Runtime` and the test runner only |
 
 ### Namespaces
 
 `HtnGraph`, `HtnGraph.World`, `HtnGraph.Conditions`, `HtnGraph.Effects`, `HtnGraph.Domain`,
 `HtnGraph.Planning`, `HtnGraph.Execution`, `HtnGraph.Events`, `HtnGraph.Diagnostics`,
-`HtnGraph.Unity`, `HtnGraph.Editor`. Namespaces follow folders below the assembly folder.
+`HtnGraph.Unity`, `HtnGraph.Native`, `HtnGraph.Editor`. Namespaces follow folders below the
+assembly folder.
 
 ### Core type names
 
