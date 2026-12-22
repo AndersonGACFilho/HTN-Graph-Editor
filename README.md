@@ -54,6 +54,19 @@ learning/       Private submodule: reinforcement and deep learning (not added ye
 
 Open `unity/` (not the repository root) in Unity Hub.
 
+### Unity package
+
+The plugin is the embedded package `unity/Packages/com.andersongacfilho.htn-graph/`,
+split into five assemblies that enforce the dependency rules:
+
+```text
+Runtime/Core/       HtnGraph.Runtime            engine-agnostic core; references nothing, no UnityEngine or UnityEditor
+Runtime/Unity/      HtnGraph.Unity              Unity integration; Runtime and UnityEngine, never UnityEditor
+Editor/             HtnGraph.Editor             editor tools; may use everything, excluded from player builds
+Tests/EditMode/     HtnGraph.Tests.EditMode     EditMode tests of the three assemblies above
+Tests/Conformance/  HtnGraph.Tests.Conformance  conformance runner; sees only HtnGraph.Runtime
+```
+
 The public repository builds and runs without `learning/`. The learning module
 plugs in only through public extension points: the method selection strategy,
 preference sources, the debugger data interface and the experience log.
