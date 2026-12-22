@@ -68,6 +68,38 @@ feat(world): Adds the WorldValue struct with comparison and arithmetic semantics
   tested in `Tests/EditMode/World/`).
 - Load conformance fixtures from `conformance/fixtures/` at the repository root (owned by #6).
 
+## Unreal
+
+These rules apply to `unreal/`; `.editorconfig` (tabs) and `unreal/.clang-format` set the layout.
+`unreal/.clang-format` only approximates the Unreal coding standard (Epic publishes no official
+configuration); review is authoritative.
+
+- **Naming.** The rules of `docs/specs/unreal.md`: `F`, `U`, `A`, `E`, `I` and `T` prefixes plus
+  `Htn` (`FHtnWorldValue`, `UHtnAgentComponent`, `EHtnTaskStatus`); booleans `bName`; PascalCase
+  everywhere; no abbreviations beyond universal ones (`Num`, `Id`; `BP` is not used in type names).
+- **Errors.** No C++ exceptions and no RTTI. Data-dependent failures return
+  `TValueOrError<T, FHtnError>` (aliases `THtnResult<T>` and `FHtnVoidResult`, #60) with the C#
+  exception's message; programming errors (null where a reference was required, an enum value out
+  of range, a lifecycle misuse) use `checkf` with that message. A function never both returns an
+  error and asserts for the same condition.
+- **Headers.** `#pragma once`; include what you use (`IWYUSupport = IWYUSupport.Full` in every
+  plugin `Build.cs`); in UObject headers the `.generated.h` include is the last include; forward
+  declare types used only by pointer or reference.
+- **UObjects.** `UPROPERTY` object references use `TObjectPtr<T>`; every `UFUNCTION` and
+  `UPROPERTY` exposed to Blueprint has a `Category` starting with `"HTN"` and a tooltip from its doc
+  comment; Blueprint-visible enums mirror the core enums and never replace them.
+- **Comments.** Every public type and member has a one-line `/** ... */` summary; `@param` and
+  `@return` only when not obvious; no comment restating code; no `TODO`.
+- **State.** No mutable static or global variables in `HtnGraphCore` and `HtnGraph` (PIE runs server
+  and clients as separate worlds in one process). Allowed: `const`/`constexpr` statics,
+  function-local `static const` values, and engine registration objects the engine requires to be
+  static, each preceded by `// Engine registration: immutable after static initialization.`
+  `unreal/Tools/check_no_mutable_statics.sh` reports violations (`file:line: mutable static`, exit 1).
+- **Randomness.** Only `FRandomStream` instances seeded per agent; never `FMath::Rand` or
+  `FMath::FRand` in `HtnGraphCore` or agent logic.
+- **Tests.** Automation Specs, one expectation per `It`, named as the mirrored C# tests
+  (`docs/specs/unreal.md`).
+
 ## Enforcement
 
 - **IDE.** Rider and Visual Studio read `.editorconfig` and report the naming, `using`
@@ -107,3 +139,26 @@ workflow itself, and publishes the "EditMode test results" check and the
   notice and succeeds; this is by design.
 - **Locally.** Run the same tests in the editor: Window → General → Test Runner, EditMode tab,
   Run All.
+
+## Unreal continuous integration
+
+The `Unreal tests` workflow (`.github/workflows/unreal-tests.yml`) runs on pull requests and pushes to
+`main` that touch `unreal/**`, `conformance/**` or the workflow, and on demand. Unreal Engine is not
+available on GitHub-hosted runners, so the build runs on a self-hosted runner and is gated:
+
+- **Gate.** Without the repository variable `UNREAL_CI_ENABLED` set to `true` (Settings → Secrets and
+  variables → Actions → Variables), only the `gate` job runs and succeeds with the notice "Unreal tests
+  skipped: no Unreal runner is configured".
+- **Runner.** Register a self-hosted runner (Settings → Actions → Runners → New self-hosted runner)
+  with the labels `self-hosted` and `unreal`, on a machine with the pinned engine (Unreal Engine 5.9,
+  installed or built from source). Set the environment variable `UE_ROOT` on the runner to the engine
+  root (the folder that contains `Engine/`).
+- **Forks.** GitHub never runs self-hosted jobs for fork pull requests without approval; keep the
+  repository setting "Require approval for all outside collaborators" so no outside code reaches the
+  runner.
+- **Steps.** The mutable-static check, the editor build, the automation run and a report check that
+  fails when `automation-report/index.json` is missing or lists a failed test (or none passed); the
+  report is uploaded as the `unreal-automation-report` artifact (14 days).
+- **Locally.** Session Frontend → Automation, filter `HtnGraph`; or the command recorded in
+  `docs/specs/unreal.md`.
+

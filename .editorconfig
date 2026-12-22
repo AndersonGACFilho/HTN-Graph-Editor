@@ -118,3 +118,16 @@ dotnet_diagnostic.IDE0051.severity = warning
 dotnet_diagnostic.IDE0052.severity = warning
 dotnet_diagnostic.IDE0060.severity = warning
 dotnet_diagnostic.CS1591.severity = warning
+
+# Unreal C++ and build scripts: the Unreal coding standard indents with tabs.
+[unreal/**.{h,cpp,inl,cs}]
+indent_style = tab
+indent_size = 4
+tab_width = 4
+end_of_line = lf
+charset = utf-8
+trim_trailing_whitespace = true
+insert_final_newline = true
+
+[unreal/**.{uproject,uplugin}]
+indent_style = tab

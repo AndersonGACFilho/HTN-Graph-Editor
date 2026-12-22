@@ -1,0 +1,110 @@
+name: Unreal tests
+
+on:
+  pull_request:
+    paths:
+      - "unreal/**"
+      - "conformance/**"
+      - ".github/workflows/unreal-tests.yml"
+  push:
+    branches: [main]
+    paths:
+      - "unreal/**"
+      - "conformance/**"
+      - ".github/workflows/unreal-tests.yml"
+  workflow_dispatch:
+
+concurrency:
+  group: unreal-tests-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  gate:
+    runs-on: ubuntu-latest
+    outputs:
+      enabled: ${{ steps.check.outputs.enabled }}
+    steps:
+      - id: check
+        env:
+          UNREAL_CI_ENABLED: ${{ vars.UNREAL_CI_ENABLED }}
+        run: |
+          if [ "$UNREAL_CI_ENABLED" = "true" ]; then
+            echo "enabled=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice::Unreal tests skipped: no Unreal runner is configured (set UNREAL_CI_ENABLED)."
+            echo "enabled=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  automation:
+    needs: gate
+    if: needs.gate.outputs.enabled == 'true'
+    runs-on: [self-hosted, unreal]
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      checks: write
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          lfs: true
+
+      - name: Mutable statics
+        shell: bash
+        run: unreal/Tools/check_no_mutable_statics.sh
+
+      - name: Build editor
+        if: runner.os != 'Windows'
+        shell: bash
+        run: |
+          "$UE_ROOT/Engine/Build/BatchFiles/Linux/Build.sh" HtnGraphHostEditor Linux Development \
+            -Project="$GITHUB_WORKSPACE/unreal/HtnGraphHost.uproject" -WaitMutex -NoHotReload
+
+      - name: Build editor (Windows)
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: >
+          "%UE_ROOT%\Engine\Build\BatchFiles\Build.bat" HtnGraphHostEditor Win64 Development
+          -Project="%GITHUB_WORKSPACE%\unreal\HtnGraphHost.uproject" -WaitMutex -NoHotReload
+
+      # The editor exits with 1 even when every spec passes (engine startup self-checks log errors in 5.9),
+      # so this step never fails on its own; "Check results" reads the report.
+      - name: Run automation
+        shell: bash
+        run: |
+          platform=Linux
+          editor="$UE_ROOT/Engine/Binaries/Linux/UnrealEditor-Cmd"
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            platform=Win64
+            editor="$UE_ROOT/Engine/Binaries/Win64/UnrealEditor-Cmd.exe"
+          fi
+          "$editor" "$GITHUB_WORKSPACE/unreal/HtnGraphHost.uproject" \
+            -ExecCmds="Automation RunTests HtnGraph" -TestExit="Automation Test Queue Empty" \
+            -unattended -nopause -nullrhi -nosplash -nosound \
+            -ReportExportPath="$GITHUB_WORKSPACE/automation-report" -log -stdout || true
+
+      - name: Check results
+        shell: bash
+        run: |
+          report="$GITHUB_WORKSPACE/automation-report/index.json"
+          if [ ! -f "$report" ]; then
+            echo "::error::No automation report: the editor crashed or the filter matched nothing."
+            exit 1
+          fi
+          python3 - "$report" <<'PY'
+          import json, sys
+          data = json.load(open(sys.argv[1], encoding="utf-8-sig"))
+          passed = data.get("succeeded", 0) + data.get("succeededWithWarnings", 0)
+          failed = data.get("failed", 0)
+          print(f"succeeded {passed}, failed {failed}, not run {data.get('notRun', 0)}")
+          for test in data.get("tests", []):
+              if test.get("state") == "Fail":  # states verified in 5.9.0: Success, Fail
+                  print(f"::error::{test.get('fullTestPath')} failed")
+          sys.exit(1 if failed > 0 or passed == 0 else 0)
+          PY
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: unreal-automation-report
+          path: automation-report
+          retention-days: 14
