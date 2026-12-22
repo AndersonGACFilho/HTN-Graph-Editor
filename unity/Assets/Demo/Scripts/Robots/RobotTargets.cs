@@ -8,7 +8,7 @@ namespace HtnGraph.Demo.Robots
     /// <summary>Target delegates of the demo's navigation actions; a missing service logs one error and gives no target.</summary>
     public static class RobotTargets
     {
-        /// <summary>Nearest free coin, which the robot then claims.</summary>
+        /// <summary>The coin the robot reserved, or the nearest free one, which it reserves; called every tick, so the lease is renewed while it walks.</summary>
         /// <param name="context">The agent's context.</param>
         /// <returns>The target, or null.</returns>
         public static Vector3? ClaimedCoin(AgentContext context)
@@ -19,6 +19,11 @@ namespace HtnGraph.Demo.Robots
             }
 
             var coin = sensor.NearestFreeCoin(services.Coins, services.transform.position);
+            if (coin != null && !services.Coins.TryReserve(coin, services.gameObject, Time.time))
+            {
+                coin = null;
+            }
+
             if (context.TryGet<RobotSocial>(out var social))
             {
                 social.Claim = coin;
@@ -59,7 +64,7 @@ namespace HtnGraph.Demo.Robots
         public static Vector3? SafePoint(AgentContext context)
         {
             return Services(context, out var services) && services.SafePoints != null
-                ? services.SafePoints.FarthestFromEnemies(services.Enemies)
+                ? services.SafePoints.FarthestFromEnemies(services.Enemies, services.transform.position)
                 : Missing(context, "SafePoints");
         }
 

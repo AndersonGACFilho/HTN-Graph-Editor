@@ -78,6 +78,9 @@ MonoBehaviour:
   _catchRadius: 1.1
   _restSeconds: 4
   _scanSeconds: 0.25
+  _maxChaseSeconds: 6
+  _leashRadius: 14
+  _ignoreSeconds: 10
   _waypointReachDistance: 0.5
 --- !u!1001 &7208705668778106456
 PrefabInstance:

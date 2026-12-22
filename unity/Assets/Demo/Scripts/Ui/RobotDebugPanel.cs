@@ -102,7 +102,9 @@ namespace HtnGraph.Demo.Ui
                 return;
             }
 
-            GUILayout.BeginArea(new Rect(Screen.width - 432f, 12f, 420f, Screen.height - 60f));
+            GUI.depth = 0;
+            var width = Mathf.Min(420f, Screen.width * 0.45f);
+            GUILayout.BeginArea(new Rect(Screen.width - width - 12f, 12f, width, Screen.height - 60f));
             GUILayout.BeginVertical(_skin.Panel);
             GUILayout.BeginHorizontal();
             GUILayout.Label(Selected.name, _skin.Title);

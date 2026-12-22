@@ -34,7 +34,7 @@ namespace HtnGraph.Demo.Robots
             var position = transform.position;
             var coins = _services != null ? _services.Coins : null;
             var target = coins != null ? NearestFreeCoin(coins, position) : null;
-            blackboard.Set(RobotFacts.CoinsRemaining, coins != null ? coins.ActiveCount : 0);
+            blackboard.Set(RobotFacts.CoinsRemaining, coins != null ? coins.FreeCount(gameObject, Time.time) : 0);
             blackboard.Set(RobotFacts.TargetCoinOnIsland, target != null && _services.Island != null && _services.Island.Contains(target.transform.position));
             blackboard.Set(RobotFacts.PlatformsStable, PlatformsStable());
             blackboard.Set(RobotFacts.EnemyNear, _services != null && _services.Enemies != null && _services.Enemies.IsThreatNear(position));
@@ -64,13 +64,22 @@ namespace HtnGraph.Demo.Robots
             }
         }
 
-        /// <summary>Nearest active coin by path that no robot this one met is walking to.</summary>
+        /// <summary>
+        /// The coin this robot holds a reservation on; otherwise the nearest coin nobody reserved, preferring one no
+        /// robot this one met is walking to.
+        /// </summary>
         /// <param name="coins">The coin field.</param>
         /// <param name="from">Start of the paths.</param>
         /// <returns>The coin, or null.</returns>
         public Coin NearestFreeCoin(CoinField coins, Vector3 from)
         {
-            var nearest = coins.FindNearest(from);
+            var held = coins.ReservedBy(gameObject, Time.time);
+            if (held != null)
+            {
+                return held;
+            }
+
+            var nearest = coins.FindNearestFree(from, gameObject, Time.time);
             if (nearest == null || _social == null || !_social.IsClaimedByOthers(nearest))
             {
                 return nearest;
@@ -80,7 +89,7 @@ namespace HtnGraph.Demo.Robots
             var bestDistance = float.PositiveInfinity;
             foreach (var coin in coins.Coins)
             {
-                if (coin != null && coin.IsActive && !_social.IsClaimedByOthers(coin))
+                if (coins.IsFreeFor(coin, gameObject, Time.time) && !_social.IsClaimedByOthers(coin))
                 {
                     var distance = Vector3.Distance(from, coin.transform.position);
                     if (distance < bestDistance)

@@ -22,6 +22,7 @@ GameObject:
   - component: {fileID: 2506807043474465917}
   - component: {fileID: 8416150086868511856}
   - component: {fileID: 3678482542861673047}
+  - component: {fileID: 9083211673682002779}
   m_Layer: 0
   m_Name: Robot
   m_TagString: Untagged
@@ -253,7 +254,7 @@ MonoBehaviour:
   _rootTaskIds:
   - patrol
   _strategy:
-    rid: 8749300517819121664
+    rid: 8749300518749208576
   _seed: -1181912878
   _maxDepth: 64
   _stallLimit: 5
@@ -267,9 +268,22 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300517819121664
+    - rid: 8749300518749208576
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
+--- !u!114 &9083211673682002779
+MonoBehaviour:
+  m_ObjectHideFlags: 0
+  m_CorrespondingSourceObject: {fileID: 0}
+  m_PrefabInstance: {fileID: 0}
+  m_PrefabAsset: {fileID: 0}
+  m_GameObject: {fileID: 4597981968473060797}
+  m_Enabled: 1
+  m_EditorHideFlags: 0
+  m_Script: {fileID: 11500000, guid: 6f25247d30b17aa98bd60999bbf4dcb9, type: 3}
+  m_Name: 
+  m_EditorClassIdentifier: HtnGraph.Demo::HtnGraph.Demo.Robots.StopRecovery
+  _resumeSeconds: 1.5
 --- !u!1001 &6451773478091791661
 PrefabInstance:
   m_ObjectHideFlags: 0

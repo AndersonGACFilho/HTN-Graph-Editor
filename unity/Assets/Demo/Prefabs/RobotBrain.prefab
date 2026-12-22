@@ -286,7 +286,7 @@ MonoBehaviour:
   _rootTaskIds:
   - collect_coins
   _strategy:
-    rid: 8749300517819121668
+    rid: 8749300518749208580
   _seed: 1533310174
   _maxDepth: 64
   _stallLimit: 5
@@ -300,7 +300,7 @@ MonoBehaviour:
   references:
     version: 2
     RefIds:
-    - rid: 8749300517819121668
+    - rid: 8749300518749208580
       type: {class: DepthFirstOption, ns: HtnGraph.Unity, asm: HtnGraph.Unity}
       data: 
 --- !u!1001 &7337182934283792675

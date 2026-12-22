@@ -6,7 +6,7 @@ namespace HtnGraph.Demo.Ui
 
     /// <summary>
     /// Help card at the top left (what the scene shows and its controls), open at start; H toggles it. While it is
-    /// closed, key prompts sit at the bottom right.
+    /// closed, or while the robot panel shows a robot, key prompts sit at the bottom right instead.
     /// </summary>
     public sealed class DemoHelpOverlay : MonoBehaviour
     {
@@ -15,7 +15,9 @@ namespace HtnGraph.Demo.Ui
             ("Click", "lock the mouse to look around (Esc frees it)"),
             ("WASD", "move"),
             ("Space", "jump"),
-            ("Tab", "follow the next robot (Esc: back to first person)"),
+            ("Tab", "possess the next robot: isometric view"),
+            ("Right drag", "rotate and tilt that view (A/D or arrows rotate, wheel zooms)"),
+            ("Q", "back to your own body (Esc works too)"),
         };
 
         private static readonly (string Key, string Action)[] DebugKeys =
@@ -39,6 +41,9 @@ namespace HtnGraph.Demo.Ui
         [SerializeField]
         private bool _debugKeys;
 
+        [SerializeField]
+        private RobotDebugPanel _panel;
+
         private DemoUiSkin _skin;
 
         /// <summary>Whether the help card is shown.</summary>
@@ -48,11 +53,13 @@ namespace HtnGraph.Demo.Ui
         /// <param name="title">Scene title.</param>
         /// <param name="summary">What the scene shows.</param>
         /// <param name="debugKeys">Whether the F1-F7 debug keys exist in this scene.</param>
-        public void Configure(string title, string summary, bool debugKeys)
+        /// <param name="panel">The robot panel the card makes room for, or null.</param>
+        public void Configure(string title, string summary, bool debugKeys, RobotDebugPanel panel)
         {
             _title = title;
             _summary = summary;
             _debugKeys = debugKeys;
+            _panel = panel;
         }
 
         /// <summary>Every key the card lists, in order.</summary>
@@ -62,7 +69,7 @@ namespace HtnGraph.Demo.Ui
             var controls = new List<(string Key, string Action)>(MoveKeys);
             if (_debugKeys)
             {
-                controls.Add(("5 m", "walk up to a robot (or follow it) to open its panel"));
+                controls.Add(("5 m", "walk up to a robot (or possess it) to open its panel"));
                 controls.AddRange(DebugKeys);
             }
 
@@ -87,13 +94,14 @@ namespace HtnGraph.Demo.Ui
         private void OnGUI()
         {
             _skin ??= new DemoUiSkin();
-            if (!Visible)
+            GUI.depth = 1;
+            if (!Visible || (_panel != null && _panel.Visible && _panel.Selected != null))
             {
                 DrawPrompts();
                 return;
             }
 
-            GUILayout.BeginArea(new Rect(12f, 12f, 400f, Screen.height - 24f));
+            GUILayout.BeginArea(new Rect(12f, 12f, Mathf.Min(400f, Screen.width * 0.4f), Screen.height - 24f));
             GUILayout.BeginVertical(_skin.Panel);
             GUILayout.Label(_title, _skin.Title);
             if (!string.IsNullOrEmpty(_summary))
@@ -119,7 +127,7 @@ namespace HtnGraph.Demo.Ui
 
         private void DrawPrompts()
         {
-            var prompts = _debugKeys ? new[] { ("H", "Help"), ("Tab", "Follow robot"), ("F1", "Panel") } : new[] { ("H", "Help"), ("Tab", "Follow robot") };
+            var prompts = _debugKeys ? new[] { ("H", "Help"), ("Tab", "Possess robot"), ("Q", "Back"), ("F1", "Panel") } : new[] { ("H", "Help"), ("Tab", "Possess robot"), ("Q", "Back") };
             var x = Screen.width - 12f;
             for (var i = prompts.Length - 1; i >= 0; i--)
             {

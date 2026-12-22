@@ -21,7 +21,7 @@ namespace HtnGraph.Demo.Tests
         public void Controls_WithDebugKeys_ListsF7()
         {
             var help = _objects.Add<DemoHelpOverlay>("Camera");
-            help.Configure("Demo", "Summary", true);
+            help.Configure("Demo", "Summary", true, null);
 
             Assert.That(help.Controls().Select(c => c.Key), Does.Contain("F7"));
         }
@@ -31,7 +31,7 @@ namespace HtnGraph.Demo.Tests
         public void Controls_WithoutDebugKeys_OmitsF1()
         {
             var help = _objects.Add<DemoHelpOverlay>("Camera");
-            help.Configure("Demo", "Summary", false);
+            help.Configure("Demo", "Summary", false, null);
 
             Assert.That(help.Controls().Select(c => c.Key), Does.Not.Contain("F1"));
         }
