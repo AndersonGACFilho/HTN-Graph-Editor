@@ -59,12 +59,12 @@ namespace HtnGraph.Demo.Tests
             Assert.That(Ids(Plan("collect_coins", state)).First(), Is.EqualTo("flee_from_enemy"));
         }
 
-        /// <summary>A raised alarm is investigated first.</summary>
+        /// <summary>An alarm to check is investigated first.</summary>
         [Test]
         public void Plan_AlarmRaised_InvestigatesAlarm()
         {
             var state = State(coins: 2);
-            state.Set("alarm_raised", true);
+            state.Set(RobotFacts.AlarmToCheck, true);
 
             Assert.That(Ids(Plan("collect_coins", state)), Is.EqualTo(new[] { "go_to_alarm_point", "look_around" }));
         }
@@ -124,11 +124,11 @@ namespace HtnGraph.Demo.Tests
             Assert.That(ViolatedMethod(state, "platforms_stable", false), Is.EqualTo("go_to_coin.platforms"));
         }
 
-        /// <summary>Scenario 5: the alarm raised on an opened plan unjustifies collect_coins.next.</summary>
+        /// <summary>Scenario 5: an alarm to check on an opened plan unjustifies collect_coins.next.</summary>
         [Test]
         public void Validate_AlarmRaisedOnOpenedPlan_ReportsUnjustifiedCollectNext()
         {
-            Assert.That(ViolatedMethod(State(coins: 2), "alarm_raised", true), Is.EqualTo("collect_coins.next"));
+            Assert.That(ViolatedMethod(State(coins: 2), RobotFacts.AlarmToCheck, true), Is.EqualTo("collect_coins.next"));
         }
 
         /// <summary>Live: an enemy nearby comes before everything else.</summary>
@@ -191,7 +191,7 @@ namespace HtnGraph.Demo.Tests
             state.Set("battery_full", true);
             state.Set("docked", false);
             state.Set("waypoint_count", 6);
-            state.Set("alarm_raised", false);
+            state.Set(RobotFacts.AlarmToCheck, false);
             state.Set("player_near", false);
             state.Set("robot_near", false);
             return state;
