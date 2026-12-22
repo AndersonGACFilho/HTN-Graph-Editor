@@ -1,0 +1,22 @@
+<Project Sdk="Microsoft.NET.Sdk">
+  <PropertyGroup>
+    <OutputType>Exe</OutputType>
+    <TargetFramework>net10.0</TargetFramework>
+    <Configuration Condition="'$(Configuration)' == ''">Release</Configuration>
+    <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
+    <LangVersion>latest</LangVersion>
+    <Nullable>disable</Nullable>
+    <ImplicitUsings>disable</ImplicitUsings>
+    <TieredPGO>true</TieredPGO>
+    <ServerGarbageCollector>false</ServerGarbageCollector>
+    <NoWarn>$(NoWarn);CS1591</NoWarn>
+    <CoreRoot>$(MSBuildThisFileDirectory)../../../../unity/Packages/com.andersongacfilho.htn-graph/Runtime/Core</CoreRoot>
+  </PropertyGroup>
+  <ItemGroup>
+    <!-- The real engine-agnostic C# core, linked (never copied). -->
+    <Compile Include="$(CoreRoot)/**/*.cs" Link="Core/%(RecursiveDir)%(Filename)%(Extension)" />
+  </ItemGroup>
+  <ItemGroup>
+    <None Include="../native/libhtnspike.so" CopyToOutputDirectory="PreserveNewest" Link="libhtnspike.so" />
+  </ItemGroup>
+</Project>

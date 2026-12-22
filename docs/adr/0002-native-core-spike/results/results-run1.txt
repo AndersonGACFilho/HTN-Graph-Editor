@@ -1,0 +1,21 @@
+.NET 10.0.14, Arch Linux X64, iterations=200000, best of 5 after >=1.5 s warm-up
+[C# core data] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[C# core data] ns/plan=1466,7 bytes/plan=3256,0
+[C# core callback-one] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[C# core callback-one] ns/plan=1460,7 bytes/plan=3256,0
+[C# core callback-all] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[C# core callback-all] ns/plan=1418,7 bytes/plan=3256,0
+[P/Invoke data] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal equalsCSharp=True
+[P/Invoke data] ns/plan=128,1 managedBytes/plan=0,0 totalCallbacks=0
+[P/Invoke callback-one] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal equalsCSharp=True
+[P/Invoke callback-one] ns/plan=143,1 managedBytes/plan=0,0 totalCallbacks=11405000
+[P/Invoke callback-all] plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal equalsCSharp=True
+[P/Invoke callback-all] ns/plan=201,8 managedBytes/plan=0,0 totalCallbacks=50802000
+[P/Invoke callback-one] callbacks/plan=1,00
+[P/Invoke callback-all] callbacks/plan=6,00
+[micro] harness baseline (delegate call, no interop) ns=1,43
+[micro] empty P/Invoke round trip ns=6,18
+[micro] P/Invoke + one empty reverse callback ns=11,87
+[micro] empty reverse callback (native->managed->native) ns=5,28
+[micro] reverse callback doing 2 htn_state_get_bool P/Invokes ns=18,21
+PLAN EQUALITY: all plans equal the C# core and the fixture

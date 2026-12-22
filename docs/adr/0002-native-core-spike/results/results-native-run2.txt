@@ -1,0 +1,6 @@
+[data] status=0 plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[data] native ns/plan (best of 5 x 2000000): 115.8  callbacks/plan: 0.00
+[callback-one] status=0 plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[callback-one] native ns/plan (best of 5 x 2000000): 120.1  callbacks/plan: 1.00
+[callback-all] status=0 plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal
+[callback-all] native ns/plan (best of 5 x 2000000): 131.0  callbacks/plan: 6.00
