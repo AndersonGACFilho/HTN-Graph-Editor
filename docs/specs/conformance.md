@@ -3,9 +3,9 @@
 ## Scope
 
 The scenario format shared by every engine, the replay rules a harness follows, and the Unity
-runner that loads the fixtures and compares a harness's result with the expectation. The
-harness that runs a scenario against the plugin and the twelve cases arrive with #27; this
-file describes the format and the plumbing (#6).
+runner that loads the fixtures and compares a harness's result with the expectation (#6); the
+harness that runs a scenario against the plugin and the fixtures of the guideline's cases 1 to
+12 (#27). Partial replanning cases come with #39.
 
 ## Concepts
 
@@ -168,6 +168,56 @@ file describes the format and the plumbing (#6).
     ignored; otherwise each aspect of the result (end, plans, plan counters, cost, tick log,
     returns) is compared as canonical JSON, one test per aspect.
 
+### Plugin harness
+
+22. The harness builds the plugin domain from the fixture: each primitive gets the action id
+    `conformance.<id>`, one precondition constraint and one `PlanOnly` effect set (each omitted
+    when empty); each compound gets its methods in file order, with one precondition and one
+    invariant constraint (each omitted when empty); one object per task id is shared by every
+    subtask and root naming it.
+23. The strategy is depth-first or the declared heuristic with constant or state-key scores; the
+    planner uses the fixture's `maxDepth` when present. Each primitive's script is one queue
+    shared by every instance of its action, so a primitive planned twice consumes one script; an
+    empty script returns `success`.
+24. The blackboard starts from `state`, then update `0` of `changes`. The agent runs with the
+    fixture's stall limit, no goal, no queue and local authority: the goal and terminal are the
+    harness's, as the spec's world.
+25. **Replay loop.** Before the loop the goal and terminal are evaluated. Each iteration counts a
+    tick and ticks the agent. A tick that replans to an empty plan ends the episode with
+    `no_plan` and no tick record. Otherwise the tick's changes are applied, the goal and terminal
+    are evaluated, the tick record is appended, and a `Stalled` stop ends the episode.
+26. **Goal before terminal.** The goal holding means done with success; otherwise the terminal
+    holding means done without success. A missing key fails a condition. The end is `goal`,
+    `failure`, `no_plan`, `stall` or, when the tick budget ran out, `budget`.
+27. **Returns segmentation** (scenarios with rewards). A plan change closes the open segment,
+    with reason `violation` when it carries a violation and `replan` otherwise, then opens one
+    for the new plan when it has tasks. A successful task appends its reward (0 when absent); a
+    failing task closes the segment with reason `failure`. After the loop an open segment closes
+    with reason `end`. Each record reached by the rewards returns
+    `Σ 0.99^(i-start) · reward[i]` over its executed part, its step count as duration, and whether
+    its span ended within the rewards.
+28. Plugin-only checks, outside the fixtures: case 3 aborts `take_detour` once on tick 2; case 5
+    stops with `NoPlan` at depth limits 8 and 1024 without overflowing the stack; every case gives
+    identical results when run twice, and the spec's tick log when validating on every tick.
+
+### Cases 1 to 12
+
+| Fixture | What it proves | Guideline case |
+|---|---|---|
+| `01-key-door-single-plan` | The key-door domain reaches the goal with one plan and no replan. | 1 |
+| `02-opened-method-without-invariants` | An opened method without invariants is never unjustified, even when its own task falsifies its precondition. | 2 |
+| `03-safe-route-invariant` | An invariant that turns false while the method runs makes it unjustified and replans. | 3 |
+| `04-reused-primitive-target` | An infeasible primitive used in two methods targets the compound of the occurrence at the cursor. | 4 |
+| `05-recursion-depth-limit` | A recursive compound without a stop condition fails at the depth limit (hand-written). | 5 |
+| `06-durative-first-primitive` | A running first primitive opens its method, so falsifying the method's precondition is no violation. | 6 |
+| `07-empty-method-at-cursor` | An empty method at the cursor is not opened and keeps its preconditions. | 7 |
+| `08-single-feasible-not-decision` | A compound with one feasible method is not counted as a decision. | 8 |
+| `09-declared-heuristic-ties` | The declared heuristic keeps port order on equal scores. | 9 |
+| `10-unjustified-targets-own-compound` | An unjustified method redecomposes its own compound, not the inner one at the position. | 10 |
+| `11-terminal-failure` | A terminal condition ends the episode without success. | 11 |
+| `11-budget-truncation` | The tick budget truncates the episode without success. | 11 |
+| `12-cut-spans-incomplete` | Spans cut by a failure or a violation report incomplete returns; a finished plan reports complete ones. | 12 |
+
 ### Generator (optional)
 
 21. `conformance/generator/generate.py` (development only; needs a local checkout of the
@@ -193,8 +243,10 @@ file describes the format and the plumbing (#6).
 
 ## Divergences
 
-None. The format records the spec's observable behavior; plugin-only behavior is written as a
-`handWritten` expectation with a rationale.
+None in the format: it records the spec's observable behavior, and plugin-only behavior is a
+`handWritten` expectation with a rationale. Case 5 is the only hand-written fixture (the spec has
+no depth limit; see [D-C10-1](divergences.md)). Aborts are
+plugin-only and checked outside the fixtures (rule 28).
 
 ## Engine notes
 
@@ -223,3 +275,6 @@ None. The format records the spec's observable behavior; plugin-only behavior is
   `null` included, floats rounded with `Math.Round(value, 6, MidpointRounding.ToEven)` in the
   invariant culture, indented with two spaces and LF line ends, so equal results give
   identical text on any machine culture.
+- The plugin harness is `PluginConformanceHarness` (with `HarnessObservations`), built on
+  `ScenarioDomainFactory`, `ScriptedAction` and `SpanReturnCalculator`; plugin-only checks are in
+  `ConformancePluginOnlyTests`. Every case of the fourteen fixtures runs; none is ignored.

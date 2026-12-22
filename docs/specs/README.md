@@ -21,7 +21,7 @@ record.
 | [`networking.md`](networking.md) | Authority, no static state, reconstructible blackboard, worlds | [#24](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/24) | complete |
 | [`diagnostics.md`](diagnostics.md) | Logging | [#25](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/25) | complete |
 | [`unity.md`](unity.md) | Unity integration and Domain asset (engine-specific) | [#26](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/26), [#42](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/42) | partial |
-| [`conformance.md`](conformance.md) | Fixture format and runner | [#6](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/6), [#27](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/27), [#39](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/39) | partial |
+| [`conformance.md`](conformance.md) | Fixture format and runner | [#6](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/6), [#27](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/27), [#39](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/39) | complete for v0.1 |
 | `cost.md` | Objectives, vector cost, scalarization | [#30](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/30), [#31](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/31) | planned |
 | `preferences.md` | Preference sources | [#32](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/32) | planned |
 | `hddl.md` | HDDL export and import | [#37](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/37), [#38](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/38) | planned |
@@ -29,7 +29,7 @@ record.
 | `debugger.md` | Runtime debugger | [#48](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/48), [#49](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/49), [#50](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/50), [#51](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/51), [#52](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/52), [#53](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/53) | planned |
 | [`divergences.md`](divergences.md) | Divergences from the executable spec | every issue with a divergence | complete |
 
-Status is `planned` until the first owner issue merges, then `partial` or `complete`.
+Status is `planned` until the first owner issue merges, then `partial` or `complete` (or `complete for v0.1` when later owner issues extend the file).
 
 ## Structure of an area file
 
