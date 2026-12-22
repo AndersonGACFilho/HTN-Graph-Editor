@@ -184,8 +184,8 @@ Each tick of a running agent goes through these steps in order:
     even when every root planned to a method without subtasks.
 41. Executing rents an instance by the primitive's action ID when none runs. `Running` marks the
     current task started. `Success` applies only the primitive's `PlanAndExecute` effect sets to the
-    blackboard, returns the instance and advances the plan. `Failure` returns the instance, empties
-    the plan and replans on the next tick.
+    blackboard, returns the instance and advances the plan. `Failure` returns the instance and replans on the next tick:
+    in `Full` mode the plan is emptied, in `Partial` mode it is kept for the repair (replanning.md).
 42. `Failure` increments the consecutive-failure counter; `Running` and `Success` reset it; ticks
     that execute nothing leave it. Reaching `StallLimit` (5 by default) stops with `Stalled` after
     the tick's result is built.
