@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Builds the native core for the Unity package and copies the binaries into its Plugins folder:
-#   Plugins/Linux/x86_64/libhtncore.so   (host gcc, Release, stripped, static libstdc++)
+#   Plugins/Linux/x86_64/libhtncore.so   (build_linux_release.sh: gcc in the manylinux_2_28
+#                                         container, glibc 2.28, Release, stripped, static libstdc++)
 #   Plugins/Android/arm64-v8a/libhtncore.so (the NDK bundled with the Unity editor, Release,
 #                                         stripped, static libc++, 16 KB pages)
 #   Plugins/WebGL/libhtncore.a           (the Emscripten bundled with the Unity editor)
@@ -22,11 +23,8 @@ plugins="$root/unity/Packages/com.andersongacfilho.htn-graph/Plugins"
 emsdk="$editor/Data/PlaybackEngines/WebGLSupport/BuildTools/Emscripten"
 ndk="$editor/Data/PlaybackEngines/AndroidPlayer/NDK"
 
-cmake -S "$native" -B "$build/linux" -DCMAKE_BUILD_TYPE=Release -DCMAKE_C_COMPILER=gcc -DCMAKE_CXX_COMPILER=g++ \
-    -DHTN_BUILD_TESTS=OFF -DHTN_WARNINGS_AS_ERRORS=ON
-cmake --build "$build/linux" --target htncore -j
-mkdir -p "$plugins/Linux/x86_64"
-strip --strip-unneeded -o "$plugins/Linux/x86_64/libhtncore.so" "$build/linux/libhtncore.so"
+# Not the host compiler: a binary built on a recent distribution needs that distribution's glibc.
+"$native/tools/build_linux_release.sh" --output "$plugins/Linux/x86_64/libhtncore.so"
 
 if [[ -f "$ndk/build/cmake/android.toolchain.cmake" ]]; then
     # c++_static: libc++ is linked into libhtncore.so (its symbols hidden), so the APK needs no
