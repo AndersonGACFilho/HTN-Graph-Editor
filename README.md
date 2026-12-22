@@ -67,11 +67,11 @@ preference sources, the debugger data interface and the experience log.
 | v0.1 · Core | Planner with backtracking, two-level plan validation, declared heuristic, events and logging, in Unity and Unreal |
 | v0.2 · Complete in code | Partial replanning, replan policy, HDDL import and export, vector cost, optimal search, preference sources |
 | v1.0 · Editor | Graph editor, code to graph, runtime debugger with explanations, planning profiler |
-| v1.1 · Learning module | Learned method selection conditioned on preferences (private module) |
-| v1.2 · Multi-agent | Cooperative, competitive and mixed groups (private module) |
 | v2.0 · Godot | Godot 4 .NET integration over the C# core |
 | v2.1 · Multiplayer | Planning on the authoritative instance in Unity and Unreal |
 | v3.0 · Roblox | Luau port and Studio plugin |
+| v3.1 · Learning module | Learned method selection conditioned on preferences (private module) |
+| v3.2 · Multi-agent | Cooperative, competitive and mixed groups (private module) |
 
 ## How the work is organized
 
