@@ -2,7 +2,7 @@ namespace HtnGraph.Native
 {
     using System.Runtime.InteropServices;
 
-    /// <summary>Blittable mirror of <c>htn_error</c> (48 bytes): details of the last native failure.</summary>
+    /// <summary>Blittable mirror of <c>htn_error</c> (64 bytes): details of the last native failure.</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct HtnNativeError
     {
@@ -30,10 +30,25 @@ namespace HtnGraph.Native
         /// <summary>Kind of the right operand of a type error, or -1.</summary>
         public int RightKind;
 
-        /// <summary>Left operand of an overflow, or the code a callback returned.</summary>
+        /// <summary>Constraint or effect set id involved, or -1.</summary>
+        public int Group;
+
+        /// <summary>0 none, 1 constraint, 2 effect set (for a duplicate name: the library).</summary>
+        public int GroupKind;
+
+        /// <summary>Which argument an Argument failure is about (<c>HTN_ARG_*</c>), or 0.</summary>
+        public int Argument;
+
+        /// <summary>Padding; always 0.</summary>
+        public int Reserved;
+
+        /// <summary>
+        /// Left operand of an overflow; the code a callback returned, an effect set type or a source
+        /// line; the trial depth before a free-logic effect set.
+        /// </summary>
         public long A;
 
-        /// <summary>Right operand of an overflow.</summary>
+        /// <summary>Right operand of an overflow, or the trial depth after a free-logic effect set.</summary>
         public long B;
     }
 }

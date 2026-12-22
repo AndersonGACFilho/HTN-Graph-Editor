@@ -1,22 +1,30 @@
 namespace HtnGraph.Native
 {
     using System;
+    using System.Collections.Generic;
+    using System.Runtime.ExceptionServices;
+    using System.Runtime.InteropServices;
     using HtnGraph.Conditions;
     using HtnGraph.Effects;
     using HtnGraph.World;
 
     /// <summary>
     /// A world state in the native core, one slot per key of its domain, every key missing at first.
-    /// Strings the domain did not intern go to the state's own pool. Creating it freezes the domain.
+    /// Strings the domain did not intern go to the state's own pool. It evaluates the domain's
+    /// constraints and applies its effect sets in the native core. Creating it freezes the domain.
     /// Single owner; dispose it before its domain.
     /// </summary>
     public sealed class NativeWorldState : IDisposable
     {
         private const int LastConditionOperator = (int)ConditionOperator.LessOrEqual;
         private const int LastEffectOperator = (int)EffectOperator.Not;
+        private const int InitialIdCapacity = 4;
 
         private readonly NativeDomain _domain;
+        private readonly PlanCallSink _sink = new PlanCallSink();
+        private GCHandle _sinkHandle;
         private IntPtr _handle;
+        private int[] _ids = new int[InitialIdCapacity];
 
         /// <summary>Creates an empty state for <paramref name="domain"/>.</summary>
         /// <param name="domain">The domain whose keys the state holds.</param>
@@ -34,6 +42,8 @@ namespace HtnGraph.Native
                 domain.Release();
                 throw new OutOfMemoryException("The native HTN core is out of memory.");
             }
+
+            _sinkHandle = GCHandle.Alloc(_sink);
         }
 
         /// <summary>Number of keys present.</summary>
@@ -159,6 +169,100 @@ namespace HtnGraph.Native
                 => HtnNative.StateTextUtf8(handle, buffer, capacity, out length));
         }
 
+        /// <summary>
+        /// Whether the constraint holds (the equivalent of <c>Constraint.IsSatisfied</c>): conditions in
+        /// order, stopping at the first that fails; free logic through its function. An exception the
+        /// free logic throws is rethrown unchanged.
+        /// </summary>
+        /// <param name="constraint">Constraint id of the state's domain.</param>
+        /// <returns>Whether it holds.</returns>
+        /// <exception cref="WorldValueException">A present key holds a value the operator cannot compare.</exception>
+        /// <exception cref="InvalidOperationException">Free logic wrote the state.</exception>
+        public bool IsSatisfied(int constraint)
+        {
+            Ids(constraint);
+            return Satisfied(1);
+        }
+
+        /// <summary>
+        /// Whether every constraint holds (the equivalent of <c>ConstraintEvaluation.AreSatisfied</c>):
+        /// in order, stopping at the first failure; true for none.
+        /// </summary>
+        /// <param name="constraints">Constraint ids of the state's domain, in evaluation order.</param>
+        /// <returns>Whether all hold.</returns>
+        public bool AreSatisfied(IReadOnlyList<int> constraints)
+        {
+            return Satisfied(Ids(constraints));
+        }
+
+        /// <summary>
+        /// Every failing condition, constraints and conditions in declaration order, without
+        /// short-circuit; one entry per failing free-logic constraint (the equivalent of
+        /// <c>ConstraintEvaluation.FindUnsatisfied</c>).
+        /// </summary>
+        /// <param name="constraints">Constraint ids of the state's domain.</param>
+        /// <returns>The entries; empty when everything holds.</returns>
+        public IReadOnlyList<NativeUnsatisfiedCondition> FindUnsatisfied(IReadOnlyList<int> constraints)
+        {
+            var count = Ids(constraints);
+            var domain = _domain.Handle;
+            var handle = Handle;
+            var entries = new HtnNativeUnsatisfied[ReportCapacity(count)];
+            var status = HtnNative.ConstraintsFindUnsatisfied(domain, handle, _ids, count, Context, entries, entries.Length, out var found);
+            ThrowIfFailed(status, _sink.Take());
+            var report = new List<NativeUnsatisfiedCondition>(found);
+            for (var i = 0; i < found; i++)
+            {
+                var entry = entries[i];
+                var text = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                    => HtnNative.UnsatisfiedTextUtf8(domain, handle, ref entry, buffer, capacity, out length));
+                report.Add(new NativeUnsatisfiedCondition(
+                    entry.Constraint,
+                    entry.Condition,
+                    entry.Key >= 0 ? _domain.KeyName(entry.Key) : null,
+                    entry.HasActual == 1 ? NativeValues.FromNative(entry.Actual, handle) : (WorldValue?)null,
+                    text));
+            }
+
+            return report;
+        }
+
+        /// <summary>
+        /// Keys of the failing conditions, distinct, in order of first appearance; free logic adds none
+        /// (the equivalent of <c>ConstraintEvaluation.FindUnsatisfiedKeys</c>).
+        /// </summary>
+        /// <param name="constraints">Constraint ids of the state's domain.</param>
+        /// <returns>The keys.</returns>
+        public IReadOnlyList<string> FindUnsatisfiedKeys(IReadOnlyList<int> constraints)
+        {
+            var count = Ids(constraints);
+            var keys = new int[ReportCapacity(count)];
+            var status = HtnNative.ConstraintsFindUnsatisfiedKeys(_domain.Handle, Handle, _ids, count, Context, keys, keys.Length, out var found);
+            ThrowIfFailed(status, _sink.Take());
+            var names = new List<string>(found);
+            for (var i = 0; i < found; i++)
+            {
+                names.Add(_domain.KeyName(keys[i]));
+            }
+
+            return names;
+        }
+
+        /// <summary>
+        /// Applies an effect set's effects in order (the equivalent of <c>EffectSet.Apply</c>); not
+        /// atomic: effects before a failing one stay written, so apply it inside a trial for
+        /// atomicity. An exception free logic throws is rethrown unchanged.
+        /// </summary>
+        /// <param name="effectSet">Effect set id of the state's domain.</param>
+        /// <exception cref="MissingWorldKeyException">Arithmetic on a missing key without a default.</exception>
+        /// <exception cref="WorldValueException">The current value has a kind the operator rejects.</exception>
+        /// <exception cref="InvalidOperationException">Free logic opened or closed a trial.</exception>
+        public void ApplyEffectSet(int effectSet)
+        {
+            var status = HtnNative.EffectSetApply(_domain.Handle, Handle, effectSet, Context);
+            ThrowIfFailed(status, _sink.Take());
+        }
+
         /// <summary>Destroys the native state.</summary>
         public void Dispose()
         {
@@ -169,10 +273,19 @@ namespace HtnGraph.Native
 
             HtnNative.StateDestroy(_handle);
             _handle = IntPtr.Zero;
+            _sinkHandle.Free();
             _domain.Release();
         }
 
         internal void ThrowIfFailed(int status)
+        {
+            ThrowIfFailed(status, null);
+        }
+
+        private IntPtr Context => GCHandle.ToIntPtr(_sinkHandle);
+
+        // Throws for a failed call; an exception free logic threw is rethrown with its original stack.
+        private void ThrowIfFailed(int status, Exception captured)
         {
             if (status >= 0)
             {
@@ -183,7 +296,60 @@ namespace HtnGraph.Native
             HtnNative.StateLastError(handle, out var error);
             var message = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
                 => HtnNative.StateLastErrorMessage(handle, buffer, capacity, out length));
-            throw NativeErrors.ForStatus(status, error, message, _domain, null);
+            var exception = NativeErrors.ForStatus(status, error, message, _domain, captured);
+            if (exception == captured)
+            {
+                ExceptionDispatchInfo.Capture(captured).Throw();
+            }
+
+            throw exception;
+        }
+
+        private void Ids(int constraint)
+        {
+            _ids[0] = constraint;
+        }
+
+        private int Ids(IReadOnlyList<int> constraints)
+        {
+            if (constraints == null)
+            {
+                throw new ArgumentNullException(nameof(constraints));
+            }
+
+            if (_ids.Length < constraints.Count)
+            {
+                _ids = new int[constraints.Count];
+            }
+
+            for (var i = 0; i < constraints.Count; i++)
+            {
+                _ids[i] = constraints[i];
+            }
+
+            return constraints.Count;
+        }
+
+        private bool Satisfied(int count)
+        {
+            var status = HtnNative.ConstraintsSatisfied(_domain.Handle, Handle, _ids, count, Context, out var result);
+            ThrowIfFailed(status, _sink.Take());
+            return result != 0;
+        }
+
+        // A report buffer that always suffices: every condition, one entry per free-logic constraint.
+        private int ReportCapacity(int count)
+        {
+            var capacity = 0;
+            for (var i = 0; i < count; i++)
+            {
+                if (HtnNative.ConstraintInfo(_domain.Handle, _ids[i], out var info) == (int)HtnNativeStatus.Ok)
+                {
+                    capacity += Math.Max(info.Count, info.Opaque);
+                }
+            }
+
+            return capacity;
         }
 
         private int SetValue(int key, WorldValue value)

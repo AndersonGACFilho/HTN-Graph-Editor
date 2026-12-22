@@ -1,18 +1,32 @@
 namespace HtnGraph.Native
 {
     using System;
+    using System.Collections.Generic;
     using System.Globalization;
+    using HtnGraph.Conditions;
     using HtnGraph.Effects;
 
     /// <summary>
-    /// Turns native status codes into the exceptions of the C# core. World value, world state and
-    /// missing-key failures carry the message the native core formats (worded as the C# core words
-    /// it); the adapter builds the text only of the failures the core leaves unworded.
+    /// Turns native status codes into the exceptions of the C# core. Failures the native core words
+    /// (world values, world state, missing keys, conditions, effects, constraints, effect sets,
+    /// libraries, free logic) carry its message, and argument failures the C# core's parameter name;
+    /// the adapter builds the text only of the failures the core leaves unworded.
     /// </summary>
     internal static class NativeErrors
     {
         private const int ElementTask = 1;
         private const int ElementMethod = 2;
+        private const int GroupConstraint = 1;
+        private const int GroupEffectSet = 2;
+        private const int OperatorCondition = 1;
+        private const int ArgumentName = 1;
+        private const int ArgumentOperator = 2;
+        private const int ArgumentValue = 3;
+        private const int ArgumentDefault = 4;
+        private const int ArgumentType = 5;
+        private const int ArgumentSourceLine = 6;
+        private const int ArgumentLogic = 7;
+        private const int ArgumentLibrary = 8;
 
         /// <summary>The C# core's message for a change after the domain was built.</summary>
         public const string FrozenMessage = "The builder has already built its domain";
@@ -47,7 +61,7 @@ namespace HtnGraph.Native
         /// <param name="status">The status.</param>
         /// <param name="error">Details from the last-error call of the failing handle.</param>
         /// <param name="message">The message from the last-error message call of the failing handle.</param>
-        /// <param name="domain">The domain, for key, task and method names.</param>
+        /// <param name="domain">The domain, for key, task, method, constraint and effect set names; null when the failure names none.</param>
         /// <param name="captured">The exception a free-logic callback caught, if any.</param>
         /// <returns>The exception to throw, or null.</returns>
         public static Exception ForStatus(int status, HtnNativeError error, string message, NativeDomain domain, Exception captured)
@@ -72,10 +86,12 @@ namespace HtnGraph.Native
                     return new DivideByZeroException(message);
                 case HtnNativeStatus.InvalidOperation:
                     return new InvalidOperationException(message);
+                case HtnNativeStatus.NotFound:
+                    return new KeyNotFoundException(message);
                 case HtnNativeStatus.Callback:
-                    return captured ?? new InvalidOperationException("Free logic of method '"
-                        + Element(error, domain) + "' failed with code "
-                        + error.A.ToString(CultureInfo.InvariantCulture) + ".");
+                    return captured ?? new InvalidOperationException(FreeLogicFailure(error, domain));
+                case HtnNativeStatus.Argument:
+                    return ForArgument(error, message);
                 case HtnNativeStatus.OutOfMemory:
                     return new OutOfMemoryException("The native HTN core is out of memory.");
                 case HtnNativeStatus.Unsupported:
@@ -87,16 +103,64 @@ namespace HtnGraph.Native
             }
         }
 
+        // The C# core's exception for an invalid argument: its parameter name and, for an
+        // out-of-range value, the value itself.
+        private static Exception ForArgument(HtnNativeError error, string message)
+        {
+            switch (error.Argument)
+            {
+                case ArgumentOperator:
+                    return error.OperatorKind == OperatorCondition
+                        ? new ArgumentOutOfRangeException("op", (ConditionOperator)error.Operator, message)
+                        : new ArgumentOutOfRangeException("op", (EffectOperator)error.Operator, message);
+                case ArgumentType:
+                    return new ArgumentOutOfRangeException("type", (EffectType)(int)error.A, message);
+                case ArgumentSourceLine:
+                    return new ArgumentOutOfRangeException("sourceLine", (int)error.A, message);
+                case ArgumentName:
+                    return new ArgumentException(message, "name");
+                case ArgumentValue:
+                    return new ArgumentException(message, "value");
+                case ArgumentDefault:
+                    return new ArgumentException(message, "defaultValue");
+                case ArgumentLogic:
+                    return new ArgumentException(message, "logic");
+                case ArgumentLibrary:
+                    return new ArgumentException(message, error.GroupKind == GroupEffectSet ? "effectSets" : "constraints");
+                default:
+                    return new ArgumentException(string.IsNullOrEmpty(message)
+                        ? "Native HTN call failed with status " + HtnNativeStatus.Argument + "."
+                        : message);
+            }
+        }
+
+        // A raw callback (not the adapter's) returned a negative code.
+        private static string FreeLogicFailure(HtnNativeError error, NativeDomain domain)
+        {
+            var code = error.A.ToString(CultureInfo.InvariantCulture);
+            if (domain != null && error.Group >= 0 && error.GroupKind == GroupConstraint)
+            {
+                return "Free-logic constraint '" + domain.ConstraintAt(error.Group).Name + "' failed with code " + code + ".";
+            }
+
+            if (domain != null && error.Group >= 0 && error.GroupKind == GroupEffectSet)
+            {
+                return "Free-logic effect set '" + domain.EffectSetAt(error.Group).Name + "' failed with code " + code + ".";
+            }
+
+            return "Free logic of " + Element(error, domain) + " failed with code " + code + ".";
+        }
+
         private static string Element(HtnNativeError error, NativeDomain domain)
         {
             switch (error.ElementKind)
             {
-                case ElementMethod:
-                    return domain.MethodId(error.Element);
-                case ElementTask:
-                    return domain.TaskId(error.Element);
+                case ElementMethod when domain != null:
+                    return "method '" + domain.MethodId(error.Element) + "'";
+                case ElementTask when domain != null:
+                    return "task '" + domain.TaskId(error.Element) + "'";
                 default:
-                    return string.Empty;
+                    return "a native call";
             }
         }
     }

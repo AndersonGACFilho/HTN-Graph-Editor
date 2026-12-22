@@ -3,14 +3,14 @@ namespace HtnGraph.Tests.Native
     using System;
     using System.Collections.Generic;
     using System.Linq;
-    using HtnGraph.Conditions;
     using HtnGraph.Effects;
     using HtnGraph.Native;
     using HtnGraph.World;
 
     /// <summary>
     /// Conformance fixture 01-key-door-single-plan built through the native adapter: domain and
-    /// expected plan transcribed from <c>conformance/fixtures/01-key-door-single-plan.json</c>.
+    /// expected plan transcribed from <c>conformance/fixtures/01-key-door-single-plan.json</c>, each
+    /// precondition list a constraint and each effect list an effect set referenced by its task.
     /// </summary>
     internal sealed class KeyDoorNativeFixture : IDisposable
     {
@@ -116,36 +116,35 @@ namespace HtnGraph.Tests.Native
         {
             var task = Domain.AddPrimitive(id);
             _tasks[id] = task;
-            foreach (var (key, value) in pre)
+            Domain.AddPrimitiveConstraint(task, Facts(id + " pre", pre));
+            Domain.AddPrimitiveEffectSet(task, Domain.AddEffectSet(id + " eff", EffectType.PlanOnly, e =>
             {
-                Domain.AddPrimitiveCondition(task, _keys[key], ConditionOperator.Equal, WorldValue.FromBool(value));
-            }
-
-            foreach (var (key, value) in eff)
-            {
-                Domain.AddPrimitiveEffect(task, _keys[key], EffectOperator.Set, WorldValue.FromBool(value));
-            }
+                foreach (var (key, value) in eff)
+                {
+                    e.Set(key, WorldValue.FromBool(value));
+                }
+            }));
         }
 
         private void Method(string id, (string Key, bool Value)[] pre, Func<NativeStateView, bool> freeLogic, params string[] subtasks)
         {
             var method = Domain.AddMethod(_tasks[id.Substring(0, id.IndexOf('.'))], id);
-            if (freeLogic != null)
-            {
-                Domain.AddMethodFreeLogic(method, freeLogic);
-            }
-            else
-            {
-                foreach (var (key, value) in pre)
-                {
-                    Domain.AddMethodCondition(method, _keys[key], ConditionOperator.Equal, WorldValue.FromBool(value));
-                }
-            }
-
+            Domain.AddMethodConstraint(method, freeLogic != null ? Domain.AddCustomConstraint(id + " pre", freeLogic) : Facts(id + " pre", pre));
             foreach (var subtask in subtasks)
             {
                 Domain.AddSubtask(method, _tasks[subtask]);
             }
+        }
+
+        private int Facts(string name, (string Key, bool Value)[] facts)
+        {
+            return Domain.AddConstraint(name, c =>
+            {
+                foreach (var (key, value) in facts)
+                {
+                    c.Is(key, WorldValue.FromBool(value));
+                }
+            });
         }
     }
 }

@@ -2,23 +2,30 @@ namespace HtnGraph.Native
 {
     using System;
     using System.Collections.Generic;
+    using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
     using HtnGraph.Conditions;
     using HtnGraph.Effects;
     using HtnGraph.World;
 
     /// <summary>
-    /// A domain in the native core: build it with the Add methods, then create states and planners,
-    /// which freeze it. Owns native memory: dispose it after every state and planner made from it.
-    /// Single owner while building; read-only and shareable once frozen.
+    /// A domain in the native core: build it with the Add methods (keys, String literals, its
+    /// constraint and effect set libraries, tasks and methods, which reference constraints and effect
+    /// sets by id), then create states and planners, which freeze it. Owns native memory: dispose it
+    /// after every state and planner made from it. Single owner while building; read-only and
+    /// shareable once frozen.
     /// </summary>
     public sealed class NativeDomain : IDisposable
     {
         private const string Primitive = "primitive";
         private const string Compound = "compound";
         private const string MethodKind = "method";
+        private const int LogicLambda = 0;
+        private const int LogicClass = 1;
 
         private readonly List<string> _keys = new List<string>();
+        private readonly Dictionary<string, int> _keyIds = new Dictionary<string, int>(StringComparer.Ordinal);
+        private readonly List<string> _strings = new List<string>();
         private readonly List<string> _taskIds = new List<string>();
         private readonly List<string> _methodIds = new List<string>();
         private readonly List<GCHandle> _freeLogic = new List<GCHandle>();
@@ -40,16 +47,32 @@ namespace HtnGraph.Native
 
         internal IntPtr Handle { get; private set; }
 
-        /// <summary>Interns a world state key and returns its id; the same name gives the same id.</summary>
+        /// <summary>Number of constraints in the domain's library.</summary>
+        public int ConstraintCount => HtnNative.DomainConstraintCount(Live());
+
+        /// <summary>Number of effect sets in the domain's library.</summary>
+        public int EffectSetCount => HtnNative.DomainEffectSetCount(Live());
+
+        /// <summary>
+        /// Interns a world state key and returns its id; the same name gives the same id, also after
+        /// the domain froze (a new name then throws).
+        /// </summary>
         /// <param name="name">Key name.</param>
         /// <returns>The key id.</returns>
         public int InternKey(string name)
         {
+            if (name != null && _keyIds.TryGetValue(name, out var known))
+            {
+                Live();
+                return known;
+            }
+
             var status = HtnNative.DomainInternKey(Live(), NativeValues.Utf8(name), out var key);
             ThrowIfFailed(status);
             if (key == _keys.Count)
             {
                 _keys.Add(name);
+                _keyIds.Add(name, key);
             }
 
             return key;
@@ -65,6 +88,11 @@ namespace HtnGraph.Native
         {
             var status = HtnNative.DomainInternString(Live(), NativeValues.Utf8(text), out var id);
             ThrowIfFailed(status);
+            if (id == _strings.Count)
+            {
+                _strings.Add(text);
+            }
+
             return id;
         }
 
@@ -103,76 +131,270 @@ namespace HtnGraph.Native
             return method;
         }
 
-        /// <summary>Appends a precondition to a primitive.</summary>
-        /// <param name="primitive">Primitive task id.</param>
-        /// <param name="key">Key id.</param>
-        /// <param name="op">Condition operator.</param>
-        /// <param name="value">Expected value.</param>
-        public void AddPrimitiveCondition(int primitive, int key, ConditionOperator op, WorldValue value)
+        /// <summary>
+        /// Adds a data constraint to the library (the equivalent of <c>Constraint.Named</c>): the
+        /// native core checks the conditions in order (the first faulty call wins, later calls are
+        /// ignored), then the name (trimmed, not blank), then that no constraint has it. Nothing is
+        /// added on failure.
+        /// </summary>
+        /// <param name="name">Free-text name.</param>
+        /// <param name="define">Called once with a new builder.</param>
+        /// <returns>The constraint id.</returns>
+        /// <exception cref="ArgumentNullException">define is null.</exception>
+        /// <exception cref="WorldValueException">An ordering operator gets a non-numeric expected value.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">An operator is not defined.</exception>
+        /// <exception cref="ArgumentException">The name is blank or already in the library.</exception>
+        public int AddConstraint(string name, Action<NativeConditionListBuilder> define)
         {
-            var native = ToNative(value);
-            ThrowIfFailed(HtnNative.PrimitiveAddCondition(Live(), primitive, key, (int)op, ref native));
-        }
+            if (define == null)
+            {
+                throw new ArgumentNullException(nameof(define));
+            }
 
-        /// <summary>Appends an effect to a primitive; arithmetic on a missing key fails when planning.</summary>
-        /// <param name="primitive">Primitive task id.</param>
-        /// <param name="key">Key id.</param>
-        /// <param name="op">Effect operator.</param>
-        /// <param name="operand">Operand.</param>
-        public void AddPrimitiveEffect(int primitive, int key, EffectOperator op, WorldValue operand)
-        {
-            var native = ToNative(operand);
-            ThrowIfFailed(HtnNative.PrimitiveAddEffect(Live(), primitive, key, (int)op, ref native, IntPtr.Zero));
-        }
-
-        /// <summary>Appends an effect whose arithmetic on a missing key starts from <paramref name="defaultValue"/>.</summary>
-        /// <param name="primitive">Primitive task id.</param>
-        /// <param name="key">Key id.</param>
-        /// <param name="op">Effect operator.</param>
-        /// <param name="operand">Operand.</param>
-        /// <param name="defaultValue">Starting value for a missing key.</param>
-        public void AddPrimitiveEffect(int primitive, int key, EffectOperator op, WorldValue operand, WorldValue defaultValue)
-        {
-            var native = ToNative(operand);
-            var nativeDefault = ToNative(defaultValue);
-            ThrowIfFailed(HtnNative.PrimitiveAddEffectWithDefault(
-                Live(), primitive, key, (int)op, ref native, ref nativeDefault));
-        }
-
-        /// <summary>Appends a data precondition to a method.</summary>
-        /// <param name="method">Method id.</param>
-        /// <param name="key">Key id.</param>
-        /// <param name="op">Condition operator.</param>
-        /// <param name="value">Expected value.</param>
-        public void AddMethodCondition(int method, int key, ConditionOperator op, WorldValue value)
-        {
-            var native = ToNative(value);
-            ThrowIfFailed(HtnNative.MethodAddCondition(Live(), method, key, (int)op, ref native));
+            var handle = Live();
+            var builder = new NativeConditionListBuilder(this);
+            define(builder);
+            var conditions = builder.ToArray();
+            ThrowIfFailed(HtnNative.DomainAddConstraint(handle, Name(name), conditions, conditions.Length, out var id));
+            return id;
         }
 
         /// <summary>
-        /// Appends a free-logic precondition to a method, evaluated in declaration order with the
-        /// data preconditions. An exception it throws aborts the plan call and is rethrown from
-        /// <see cref="NativePlanner.Plan"/>.
+        /// Adds a free-logic constraint from a function (the equivalent of <c>Constraint.Custom</c>,
+        /// form 5), capturing where it was written. An exception it throws during an evaluation or a
+        /// plan call is rethrown, unchanged, when the native call returns.
         /// </summary>
-        /// <param name="method">Method id.</param>
-        /// <param name="check">Reads the simulated state; returns true when satisfied.</param>
-        public void AddMethodFreeLogic(int method, Func<NativeStateView, bool> check)
+        /// <param name="name">Free-text name.</param>
+        /// <param name="check">Reads the state it receives and tells whether the constraint holds; must not write.</param>
+        /// <param name="sourceFile">Filled by the compiler with the caller's file.</param>
+        /// <param name="sourceLine">Filled by the compiler with the caller's line.</param>
+        /// <returns>The constraint id.</returns>
+        /// <exception cref="ArgumentNullException">check is null.</exception>
+        public int AddCustomConstraint(
+            string name, Func<NativeStateView, bool> check, [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
         {
             if (check == null)
             {
                 throw new ArgumentNullException(nameof(check));
             }
 
-            var handle = GCHandle.Alloc(new FreeLogicRegistration(check));
-            var status = HtnNative.MethodAddCallback(Live(), method, FreeLogicCallbacks.Pointer, GCHandle.ToIntPtr(handle));
-            if (status < 0)
+            return AddConstraintCallback(name, check, LogicLambda, sourceFile ?? string.Empty, sourceLine);
+        }
+
+        /// <summary>
+        /// Adds a free-logic constraint written as a class (the equivalent of <c>Constraint.FromClass</c>,
+        /// form 6); its name is <c>logic.Name</c>, read once.
+        /// </summary>
+        /// <param name="logic">The instance.</param>
+        /// <returns>The constraint id.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public int AddConstraintClass(NativeConstraintBase logic)
+        {
+            if (logic == null)
             {
-                handle.Free();
-                ThrowIfFailed(status);
+                throw new ArgumentNullException(nameof(logic));
             }
 
-            _freeLogic.Add(handle);
+            return AddConstraintCallback(logic.Name, logic.IsSatisfied, LogicClass, logic.GetType().FullName, 0);
+        }
+
+        /// <summary>
+        /// Adds a data effect set to the library (the equivalent of <c>EffectSet.Named</c>): the native
+        /// core checks the effects in order (the first faulty call wins), then the name, then the type,
+        /// then that no effect set has the name. Nothing is added on failure.
+        /// </summary>
+        /// <param name="name">Free-text name.</param>
+        /// <param name="type">When the set applies.</param>
+        /// <param name="define">Called once with a new builder.</param>
+        /// <returns>The effect set id.</returns>
+        /// <exception cref="ArgumentNullException">define is null.</exception>
+        public int AddEffectSet(string name, EffectType type, Action<NativeEffectListBuilder> define)
+        {
+            if (define == null)
+            {
+                throw new ArgumentNullException(nameof(define));
+            }
+
+            var handle = Live();
+            var builder = new NativeEffectListBuilder(this);
+            define(builder);
+            var effects = builder.ToArray();
+            ThrowIfFailed(HtnNative.DomainAddEffectSet(handle, Name(name), (int)type, effects, effects.Length, out var id));
+            return id;
+        }
+
+        /// <summary>
+        /// Adds a free-logic effect set from a function (the equivalent of <c>EffectSet.Custom</c>,
+        /// form 5), capturing where it was written. Its writes go through the state's only write path,
+        /// so a trial undoes them; an exception it throws is rethrown when the native call returns.
+        /// </summary>
+        /// <param name="name">Free-text name.</param>
+        /// <param name="type">When the set applies.</param>
+        /// <param name="apply">Changes the state through the writer; must not open or close trials.</param>
+        /// <param name="sourceFile">Filled by the compiler with the caller's file.</param>
+        /// <param name="sourceLine">Filled by the compiler with the caller's line.</param>
+        /// <returns>The effect set id.</returns>
+        /// <exception cref="ArgumentNullException">apply is null.</exception>
+        public int AddCustomEffectSet(
+            string name, EffectType type, Action<NativeStateWriter> apply, [CallerFilePath] string sourceFile = "", [CallerLineNumber] int sourceLine = 0)
+        {
+            if (apply == null)
+            {
+                throw new ArgumentNullException(nameof(apply));
+            }
+
+            return AddEffectSetCallback(name, type, apply, LogicLambda, sourceFile ?? string.Empty, sourceLine);
+        }
+
+        /// <summary>
+        /// Adds a free-logic effect set written as a class (the equivalent of <c>EffectSet.FromClass</c>,
+        /// form 6); its name and type are read once.
+        /// </summary>
+        /// <param name="logic">The instance.</param>
+        /// <returns>The effect set id.</returns>
+        /// <exception cref="ArgumentNullException">logic is null.</exception>
+        public int AddEffectSetClass(NativeEffectBase logic)
+        {
+            if (logic == null)
+            {
+                throw new ArgumentNullException(nameof(logic));
+            }
+
+            var name = logic.Name;
+            var type = logic.Type;
+            return AddEffectSetCallback(name, type, logic.Apply, LogicClass, logic.GetType().FullName, 0);
+        }
+
+        /// <summary>Appends a precondition constraint, by reference, to a primitive.</summary>
+        /// <param name="primitive">Primitive task id.</param>
+        /// <param name="constraint">Constraint id.</param>
+        public void AddPrimitiveConstraint(int primitive, int constraint)
+        {
+            ThrowIfFailed(HtnNative.PrimitiveAddConstraint(Live(), primitive, constraint));
+        }
+
+        /// <summary>Appends an effect set, by reference, to a primitive; planning applies every set in order.</summary>
+        /// <param name="primitive">Primitive task id.</param>
+        /// <param name="effectSet">Effect set id.</param>
+        public void AddPrimitiveEffectSet(int primitive, int effectSet)
+        {
+            ThrowIfFailed(HtnNative.PrimitiveAddEffectSet(Live(), primitive, effectSet));
+        }
+
+        /// <summary>Appends a precondition constraint, by reference, to a method.</summary>
+        /// <param name="method">Method id.</param>
+        /// <param name="constraint">Constraint id.</param>
+        public void AddMethodConstraint(int method, int constraint)
+        {
+            ThrowIfFailed(HtnNative.MethodAddConstraint(Live(), method, constraint));
+        }
+
+        /// <summary>Finds a constraint by name (ordinal).</summary>
+        /// <param name="name">The name.</param>
+        /// <param name="constraint">The constraint id, or -1.</param>
+        /// <returns>Whether the library has it.</returns>
+        public bool TryGetConstraint(string name, out int constraint)
+        {
+            if (HtnNative.DomainFindConstraint(Live(), NativeValues.Utf8(name), out constraint) == 1)
+            {
+                return true;
+            }
+
+            constraint = -1;
+            return false;
+        }
+
+        /// <summary>Gets a constraint by name (ordinal).</summary>
+        /// <param name="name">The name.</param>
+        /// <returns>The constraint id.</returns>
+        /// <exception cref="KeyNotFoundException">No constraint has this name.</exception>
+        public int GetConstraint(string name)
+        {
+            var handle = Live();
+            var bytes = NativeValues.Utf8(name);
+            var id = -1;
+            var message = NativeValues.ReadMessage((byte[] buffer, int capacity, out int length)
+                => HtnNative.DomainGetConstraint(handle, bytes, out id, buffer, capacity, out length));
+            return message == null ? id : throw new KeyNotFoundException(message);
+        }
+
+        /// <summary>Finds an effect set by name (ordinal).</summary>
+        /// <param name="name">The name.</param>
+        /// <param name="effectSet">The effect set id, or -1.</param>
+        /// <returns>Whether the library has it.</returns>
+        public bool TryGetEffectSet(string name, out int effectSet)
+        {
+            if (HtnNative.DomainFindEffectSet(Live(), NativeValues.Utf8(name), out effectSet) == 1)
+            {
+                return true;
+            }
+
+            effectSet = -1;
+            return false;
+        }
+
+        /// <summary>Gets an effect set by name (ordinal).</summary>
+        /// <param name="name">The name.</param>
+        /// <returns>The effect set id.</returns>
+        /// <exception cref="KeyNotFoundException">No effect set has this name.</exception>
+        public int GetEffectSet(string name)
+        {
+            var handle = Live();
+            var bytes = NativeValues.Utf8(name);
+            var id = -1;
+            var message = NativeValues.ReadMessage((byte[] buffer, int capacity, out int length)
+                => HtnNative.DomainGetEffectSet(handle, bytes, out id, buffer, capacity, out length));
+            return message == null ? id : throw new KeyNotFoundException(message);
+        }
+
+        /// <summary>Reads a constraint of the library: name, free logic and origin, conditions.</summary>
+        /// <param name="constraint">Constraint id.</param>
+        /// <returns>The constraint.</returns>
+        public NativeConstraint ConstraintAt(int constraint)
+        {
+            var handle = Live();
+            ThrowIfFailed(HtnNative.ConstraintInfo(handle, constraint, out var info));
+            var name = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.ConstraintNameUtf8(handle, constraint, buffer, capacity, out length));
+            var conditions = new Condition[info.Count];
+            for (var i = 0; i < conditions.Length; i++)
+            {
+                ThrowIfFailed(HtnNative.ConstraintCondition(handle, constraint, i, out var condition));
+                conditions[i] = new Condition(_keys[condition.Key], (ConditionOperator)condition.Operator, FromLiteral(condition.Expected));
+            }
+
+            var origin = info.Opaque == 1
+                ? NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                    => HtnNative.ConstraintOriginUtf8(handle, constraint, buffer, capacity, out length))
+                : null;
+            return new NativeConstraint(this, constraint, name, info.Opaque == 1, origin, conditions);
+        }
+
+        /// <summary>Reads an effect set of the library: name, type, free logic and origin, effects.</summary>
+        /// <param name="effectSet">Effect set id.</param>
+        /// <returns>The effect set.</returns>
+        public NativeEffectSet EffectSetAt(int effectSet)
+        {
+            var handle = Live();
+            ThrowIfFailed(HtnNative.EffectSetInfo(handle, effectSet, out var info));
+            var name = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.EffectSetNameUtf8(handle, effectSet, buffer, capacity, out length));
+            var effects = new Effect[info.Count];
+            for (var i = 0; i < effects.Length; i++)
+            {
+                ThrowIfFailed(HtnNative.EffectSetEffect(handle, effectSet, i, out var effect));
+                effects[i] = new Effect(
+                    _keys[effect.Key],
+                    (EffectOperator)effect.Operator,
+                    FromLiteral(effect.Operand),
+                    effect.HasDefault == 1 ? FromLiteral(effect.Default) : (WorldValue?)null);
+            }
+
+            var origin = info.Opaque == 1
+                ? NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                    => HtnNative.EffectSetOriginUtf8(handle, effectSet, buffer, capacity, out length))
+                : null;
+            return new NativeEffectSet(this, effectSet, name, (EffectType)info.Type, info.Opaque == 1, origin, effects);
         }
 
         /// <summary>Appends a subtask (a primitive or compound task id) to a method.</summary>
@@ -243,6 +465,26 @@ namespace HtnGraph.Native
             _dependents--;
         }
 
+        internal string ConditionText(int constraint, int index)
+        {
+            var handle = Live();
+            return NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.ConstraintConditionTextUtf8(handle, constraint, index, buffer, capacity, out length));
+        }
+
+        internal string EffectText(int effectSet, int index)
+        {
+            var handle = Live();
+            return NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.EffectSetEffectTextUtf8(handle, effectSet, index, buffer, capacity, out length));
+        }
+
+        /// <summary>A value for a condition or effect: a String becomes a literal of the domain.</summary>
+        internal HtnNativeValue ToNativeLiteral(WorldValue value)
+        {
+            return NativeValues.ToNative(value, value.Kind == WorldValueKind.String ? InternString(value.AsString()) : -1);
+        }
+
         internal Exception LastError(int status)
         {
             var handle = Handle;
@@ -252,9 +494,46 @@ namespace HtnGraph.Native
             return NativeErrors.ForStatus(status, error, message, this, null);
         }
 
-        private HtnNativeValue ToNative(WorldValue value)
+        private static byte[] Name(string name)
         {
-            return NativeValues.ToNative(value, value.Kind == WorldValueKind.String ? InternString(value.AsString()) : -1);
+            // A null name is blank, as string.IsNullOrWhiteSpace sees it in the C# core.
+            return NativeValues.Utf8(name ?? string.Empty);
+        }
+
+        private WorldValue FromLiteral(HtnNativeValue value)
+        {
+            return value.Kind == (int)WorldValueKind.String
+                ? WorldValue.FromString(_strings[(int)value.Int])
+                : NativeValues.FromNative(value, IntPtr.Zero);
+        }
+
+        private int AddConstraintCallback(string name, Func<NativeStateView, bool> check, int originKind, string origin, int sourceLine)
+        {
+            var handle = GCHandle.Alloc(new FreeLogicRegistration(check));
+            var status = HtnNative.DomainAddConstraintCallback(
+                Live(), Name(name), originKind, NativeValues.Utf8(origin), sourceLine, FreeLogicCallbacks.Pointer, GCHandle.ToIntPtr(handle), out var id);
+            return Registered(handle, status, id);
+        }
+
+        private int AddEffectSetCallback(string name, EffectType type, Action<NativeStateWriter> apply, int originKind, string origin, int sourceLine)
+        {
+            var handle = GCHandle.Alloc(new EffectLogicRegistration(apply));
+            var status = HtnNative.DomainAddEffectSetCallback(
+                Live(), Name(name), (int)type, originKind, NativeValues.Utf8(origin), sourceLine, FreeLogicCallbacks.ApplyPointer, GCHandle.ToIntPtr(handle), out var id);
+            return Registered(handle, status, id);
+        }
+
+        // Keeps the registration alive with the domain, or frees it when the native call failed.
+        private int Registered(GCHandle handle, int status, int id)
+        {
+            if (status < 0)
+            {
+                handle.Free();
+                ThrowIfFailed(status);
+            }
+
+            _freeLogic.Add(handle);
+            return id;
         }
 
         private int AddTask(string id, string kind)
