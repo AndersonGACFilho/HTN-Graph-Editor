@@ -100,7 +100,12 @@ namespace HtnGraph.Execution
         /// <summary>Whether the agent is waiting in its planning queue or holds a plan not yet adopted.</summary>
         public bool IsWaitingForPlanning => _storedResult != null || (Queue != null && Queue.IsQueued(this));
 
+        /// <summary>Whether the last tick had authority; true before the first tick.</summary>
+        public bool HadAuthority { get; private set; } = true;
+
         internal bool IsDisposed => _disposed;
+
+        internal IAuthority Authority => _options.Authority;
 
         private PlanningQueue Queue => _options.PlanningQueue;
 
@@ -129,6 +134,18 @@ namespace HtnGraph.Execution
 
             TickCount++;
             Context.TickIndex = TickCount;
+            if (!Authority.HasAuthority)
+            {
+                HadAuthority = false;
+                return Finish(SkipWithoutAuthority());
+            }
+
+            if (!HadAuthority)
+            {
+                HadAuthority = true;
+                _pendingRequest = ReplanTrigger.AuthorityGained;
+            }
+
             var changed = Observe();
             var actionEnded = _actionEnded;
             _actionEnded = false;
@@ -411,6 +428,18 @@ namespace HtnGraph.Execution
             }
 
             return true;
+        }
+
+        private AgentTickResult SkipWithoutAuthority()
+        {
+            var aborted = AbortCurrent();
+            Plan = ExecutablePlan.Empty;
+            Queue?.Remove(this);
+            _storedResult = null;
+            _cutPlan = null;
+            _failedPlan = null;
+            return new AgentTickResult(
+                TickCount, null, null, null, null, Plan.RemainingTasks, null, aborted, null, null, skippedWithoutAuthority: true);
         }
 
         private AgentTickResult Waiting(PrimitiveTask abortedTask)

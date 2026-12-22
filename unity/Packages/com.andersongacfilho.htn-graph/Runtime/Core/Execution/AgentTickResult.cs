@@ -18,7 +18,8 @@ namespace HtnGraph.Execution
             PrimitiveTask abortedTask,
             AgentStopReason? stopReason,
             string message,
-            bool waitingForPlanning = false)
+            bool waitingForPlanning = false,
+            bool skippedWithoutAuthority = false)
         {
             TickIndex = tickIndex;
             Task = task;
@@ -31,6 +32,7 @@ namespace HtnGraph.Execution
             StopReason = stopReason;
             Message = message;
             WaitingForPlanning = waitingForPlanning;
+            SkippedWithoutAuthority = skippedWithoutAuthority;
         }
 
         /// <summary>Number of the tick, starting at 1.</summary>
@@ -68,5 +70,8 @@ namespace HtnGraph.Execution
 
         /// <summary>True when the tick needed a plan and is waiting for the planning queue.</summary>
         public bool WaitingForPlanning { get; }
+
+        /// <summary>True when the tick did nothing because the instance lacks authority.</summary>
+        public bool SkippedWithoutAuthority { get; }
     }
 }
