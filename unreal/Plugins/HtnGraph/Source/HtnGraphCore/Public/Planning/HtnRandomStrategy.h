@@ -1,5 +1,6 @@
 #pragma once
 
+#include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "Planning/HtnMethodSelectionStrategy.h"
 #include "Templates/Function.h"
@@ -25,6 +26,7 @@ public:
 
 	virtual FHtnVoidResult OrderMethods(const FHtnNativeDomain& Domain, int32 Compound, TConstArrayView<int32> FeasibleMethods,
 	                                    int32 Depth, const FHtnNativeWorldStateView& State, TArray<int32>& OutOrdered) override;
+	virtual FString GetDebugName() const override { return TEXT("RandomStrategy"); }
 	/** Draws of the last call, one per method in input order; diagnostics for the debugger, never used for ordering. */
 	TConstArrayView<double> GetLastDraws() const;
 

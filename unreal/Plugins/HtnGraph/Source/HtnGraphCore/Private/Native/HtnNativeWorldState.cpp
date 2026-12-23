@@ -142,21 +142,7 @@ THtnResult<TArray<FHtnNativeUnsatisfiedCondition>> FHtnNativeWorldState::FindUns
 	Result.Reserve(static_cast<int32>(Entries.size()));
 	for (const htn::Unsatisfied& Entry : Entries)
 	{
-		const htn::Constraint& Constraint = Domain.constraints().at(Entry.constraint);
-		FHtnNativeUnsatisfiedCondition& Item = Result.AddDefaulted_GetRef();
-		Item.Constraint = Entry.constraint;
-		Item.Condition = Entry.condition;
-		if (!Entry.is_opaque())
-		{
-			Item.Key = Keys.GetName(Constraint.conditions()[static_cast<std::size_t>(Entry.condition)].key);
-		}
-		if (Entry.has_actual)
-		{
-			Item.Actual = FromNative(Entry.actual, State);
-		}
-		std::string Text;
-		htn::append_text(Text, Entry, Constraint, State);
-		Item.Text = FromUtf8(Text);
+		Result.Add(FNativeAccess::Unsatisfied(Entry, Domain, State, Keys));
 	}
 	return MakeValue(MoveTemp(Result));
 }

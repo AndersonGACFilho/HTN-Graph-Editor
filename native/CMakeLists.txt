@@ -68,6 +68,7 @@ set(HTN_CORE_SOURCES
     core/src/free_logic.cpp
     core/src/operators.cpp
     core/src/planner.cpp
+    core/src/planning_cost.cpp
     core/src/stable_id.cpp
     core/src/strategies.cpp
     core/src/string_pool.cpp
@@ -153,6 +154,11 @@ if(HTN_BUILD_TESTS)
         tests/validation_issue_tests.cpp
         tests/validation_report_tests.cpp
         tests/planner_tests.cpp
+        tests/planner_options_tests.cpp
+        tests/method_decomposition_tests.cpp
+        tests/planner_events_tests.cpp
+        tests/planning_trace_tests.cpp
+        tests/planning_cost_recorder_tests.cpp
         tests/event_tests.cpp
         tests/system_random_tests.cpp
         tests/depth_first_strategy_tests.cpp
@@ -162,6 +168,7 @@ if(HTN_BUILD_TESTS)
         tests/callback_strategy_tests.cpp
         tests/capi_tests.cpp
         tests/capi_strategy_tests.cpp
+        tests/capi_planner_tests.cpp
         tests/c_header_check.c)
     # The event tests start threads (glibc before 2.34 needs libpthread for them).
     find_package(Threads REQUIRED)

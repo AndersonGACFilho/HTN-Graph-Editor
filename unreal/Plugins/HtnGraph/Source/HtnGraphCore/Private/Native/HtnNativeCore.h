@@ -14,6 +14,7 @@
 #include "htn/free_logic.hpp"
 #include "htn/operators.hpp"
 #include "htn/planner.hpp"
+#include "htn/planning_cost.hpp"
 #include "htn/stable_id.hpp"
 #include "htn/status.hpp"
 #include "htn/strategies.hpp"

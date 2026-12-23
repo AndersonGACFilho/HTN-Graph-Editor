@@ -6,12 +6,15 @@ namespace HtnGraph.Native
     using System.Runtime.InteropServices;
 
     /// <summary>
-    /// Depth-first planner in the native core. Creating it builds the domain when it is not built yet.
-    /// Single owner: one plan call at a time; its buffers are reused between calls.
+    /// The native core's planner on native indices (#65): it orders methods with a native strategy
+    /// (depth-first by default) and keeps each record's candidates and failed methods. Creating it builds
+    /// the domain when it is not built yet. Single owner: one plan call at a time; its buffers are reused
+    /// between calls. <see cref="NativeCorePlanner"/> offers the C# core's Planner API over it.
     /// </summary>
     public sealed class NativePlanner : IDisposable
     {
         private const int InitialRootCapacity = 4;
+        private const int InitialCandidateCapacity = 32;
 
         private readonly NativeDomain _domain;
         private readonly PlanCallSink _sink = new PlanCallSink();
@@ -22,19 +25,31 @@ namespace HtnGraph.Native
         private HtnNativeTaskRef[] _roots = new HtnNativeTaskRef[InitialRootCapacity];
         private int[] _taskBuffer = new int[32];
         private HtnNativeRecord[] _recordBuffer = new HtnNativeRecord[16];
+        private int[] _candidateBuffer = new int[InitialCandidateCapacity];
+        private bool _planning;
 
         /// <summary>Creates a planner for <paramref name="domain"/>.</summary>
         /// <param name="domain">The domain to plan in.</param>
         /// <param name="maxDepth">Depth limit in [1, 1024]; compounds at this depth or deeper fail.</param>
         public NativePlanner(NativeDomain domain, int maxDepth = HtnNative.DefaultMaxDepth)
+            : this(domain, null, maxDepth)
+        {
+        }
+
+        /// <summary>Creates a planner for <paramref name="domain"/> ordering methods with <paramref name="strategy"/>.</summary>
+        /// <param name="domain">The domain to plan in.</param>
+        /// <param name="strategy">The strategy, or null for depth-first; it must outlive the planner and serve it alone.</param>
+        /// <param name="maxDepth">Depth limit in [1, 1024]; compounds at this depth or deeper fail.</param>
+        public NativePlanner(NativeDomain domain, NativeStrategy strategy, int maxDepth = HtnNative.DefaultMaxDepth)
         {
             _domain = domain ?? throw new ArgumentNullException(nameof(domain));
             if (maxDepth < 1 || maxDepth > 1024)
             {
-                throw new ArgumentOutOfRangeException(nameof(maxDepth), maxDepth, "The depth limit lies in [1, 1024].");
+                throw new ArgumentOutOfRangeException(nameof(maxDepth), maxDepth, "MaxDepth must lie in [1, 1024], got " + maxDepth + ".");
             }
 
-            _handle = HtnNative.PlannerCreate(domain.Retain(), maxDepth);
+            Strategy = strategy;
+            _handle = HtnNative.PlannerCreate(domain.Retain(), strategy == null ? IntPtr.Zero : strategy.Handle, maxDepth);
             if (_handle == IntPtr.Zero)
             {
                 domain.Release();
@@ -53,6 +68,18 @@ namespace HtnGraph.Native
         /// <summary>Number of roots the last plan call planned.</summary>
         public int PlannedRoots { get; private set; }
 
+        /// <summary>The strategy that orders methods; null for depth-first.</summary>
+        public NativeStrategy Strategy { get; }
+
+        /// <summary>The domain the planner plans in.</summary>
+        public NativeDomain Domain => _domain;
+
+        /// <summary>The native handle.</summary>
+        internal IntPtr Handle => Live();
+
+        /// <summary>The call context of this planner's plan calls (its sink), passed to every callback.</summary>
+        internal IntPtr Context => GCHandle.ToIntPtr(_sinkHandle);
+
         /// <summary>
         /// Plans <paramref name="roots"/> in order from a copy of <paramref name="state"/>, which is
         /// never written. When a root fails, planning stops and the result keeps the planned prefix.
@@ -67,47 +94,17 @@ namespace HtnGraph.Native
         /// <remarks>An exception thrown by free logic is rethrown unchanged.</remarks>
         public bool Plan(NativeWorldState state, IReadOnlyList<NativeTaskRef> roots)
         {
-            if (state == null)
+            var status = PlanCore(state, roots, out var failure);
+            if (status == (int)HtnNativeStatus.UnknownTaskType)
             {
-                throw new ArgumentNullException(nameof(state));
+                throw new ArgumentException("Root " + PlannedRoots + " is neither a primitive nor a compound of the domain.", nameof(roots));
             }
 
-            if (roots == null)
+            if (failure != null)
             {
-                throw new ArgumentNullException(nameof(roots));
+                ExceptionDispatchInfo.Capture(failure).Throw();
             }
 
-            var handle = Live();
-            if (_roots.Length < roots.Count)
-            {
-                _roots = new HtnNativeTaskRef[roots.Count];
-            }
-
-            for (var i = 0; i < roots.Count; i++)
-            {
-                _roots[i] = roots[i].ToNative();
-            }
-
-            var status = HtnNative.Plan(handle, state.Handle, _roots, roots.Count, GCHandle.ToIntPtr(_sinkHandle));
-            var captured = _sink.Take();
-            if (status < 0)
-            {
-                _tasks.Clear();
-                _records.Clear();
-                PlannedRoots = 0;
-                HtnNative.PlannerLastError(handle, out var error);
-                var message = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
-                    => HtnNative.PlannerLastErrorMessage(handle, buffer, capacity, out length));
-                var exception = NativeErrors.ForStatus(status, error, message, _domain, captured);
-                if (exception == captured)
-                {
-                    ExceptionDispatchInfo.Capture(captured).Throw();
-                }
-
-                throw exception;
-            }
-
-            ReadResult(handle);
             return status == (int)HtnNativeStatus.Ok;
         }
 
@@ -123,6 +120,79 @@ namespace HtnGraph.Native
             _handle = IntPtr.Zero;
             _sinkHandle.Free();
             _domain.Release();
+        }
+
+        /// <summary>
+        /// Plans and returns the native status: on success the result is read; on failure the result is
+        /// emptied (PlannedRoots keeps the position of the root the call failed in) and
+        /// <paramref name="failure"/> is the exception to throw (the one a callback caught, unchanged), except
+        /// for UnknownTaskType, which the caller words.
+        /// </summary>
+        internal int PlanCore(NativeWorldState state, IReadOnlyList<NativeTaskRef> roots, out Exception failure, HtnGraph.World.IReadOnlyWorldState outside = null)
+        {
+            if (state == null)
+            {
+                throw new ArgumentNullException(nameof(state));
+            }
+
+            if (roots == null)
+            {
+                throw new ArgumentNullException(nameof(roots));
+            }
+
+            failure = null;
+            var handle = Live();
+            if (_planning)
+            {
+                // Checked before the buffers below, which the running call still uses.
+                throw new InvalidOperationException(NativeErrors.ReentrantMessage);
+            }
+
+            if (_roots.Length < roots.Count)
+            {
+                _roots = new HtnNativeTaskRef[roots.Count];
+            }
+
+            for (var i = 0; i < roots.Count; i++)
+            {
+                _roots[i] = roots[i].ToNative();
+            }
+
+            int status;
+            _sink.Domain = _domain;
+            _sink.Outside = outside;
+            _planning = true;
+            try
+            {
+                status = HtnNative.Plan(handle, state.Handle, _roots, roots.Count, GCHandle.ToIntPtr(_sinkHandle));
+            }
+            finally
+            {
+                _sink.Domain = null;
+                _sink.Outside = null;
+                _planning = false;
+            }
+
+            var captured = _sink.Take();
+            if (status >= 0)
+            {
+                ReadResult(handle);
+                return status;
+            }
+
+            _tasks.Clear();
+            _records.Clear();
+            PlannedRoots = HtnNative.PlannerPlannedRoots(handle);
+            if (status == (int)HtnNativeStatus.UnknownTaskType)
+            {
+                return status;
+            }
+
+            HtnNative.PlannerLastError(handle, out var error);
+            var message = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
+                => HtnNative.PlannerLastErrorMessage(handle, buffer, capacity, out length));
+            failure = NativeErrors.ForStatus(status, error, message, _domain, captured);
+            return status;
         }
 
         private void ReadResult(IntPtr handle)
@@ -145,11 +215,19 @@ namespace HtnGraph.Native
                 _recordBuffer = new HtnNativeRecord[count];
             }
 
+            var recordCount = count;
+            while (HtnNative.PlannerCandidates(handle, _candidateBuffer, _candidateBuffer.Length, out count) == (int)HtnNativeStatus.Capacity)
+            {
+                _candidateBuffer = new int[count];
+            }
+
             _records.Clear();
-            for (var i = 0; i < count; i++)
+            for (var i = 0; i < recordCount; i++)
             {
                 var r = _recordBuffer[i];
-                _records.Add(new NativeDecomposition(r.Method, r.Compound, r.Start, r.End, r.Depth));
+                var candidates = new int[r.CandidateCount];
+                Array.Copy(_candidateBuffer, r.CandidateStart, candidates, 0, r.CandidateCount);
+                _records.Add(new NativeDecomposition(r.Method, r.Compound, r.Start, r.End, r.Depth, candidates, r.FailedCount));
             }
         }
 

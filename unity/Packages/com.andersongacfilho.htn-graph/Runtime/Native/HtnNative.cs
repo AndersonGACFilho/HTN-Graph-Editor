@@ -12,7 +12,7 @@ namespace HtnGraph.Native
     public static class HtnNative
     {
         /// <summary>The ABI version these bindings were written for (<c>HTN_ABI_VERSION</c>).</summary>
-        public const int AbiVersion = 5;
+        public const int AbiVersion = 6;
 
         /// <summary>Default planner depth limit, as in the C# core.</summary>
         public const int DefaultMaxDepth = 64;
@@ -77,6 +77,20 @@ namespace HtnGraph.Native
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int OrderFunction(
             IntPtr domain, IntPtr state, int compound, IntPtr feasible, int count, int depth, IntPtr order, IntPtr user, IntPtr context);
+
+        /// <summary>
+        /// A planner event handler, called by the native core during a plan call with the payload of
+        /// <paramref name="kind"/> (<see cref="HtnNativePlanningStats"/>, <see cref="HtnNativePlanDecision"/> or
+        /// <see cref="HtnNativeTraceEntry"/>), valid during the call only. Returns 0, or a negative value to
+        /// abort the plan call. It must never let an exception escape.
+        /// </summary>
+        /// <param name="kind">The event kind (0 plan built, 1 plan decided, 2 trace recorded).</param>
+        /// <param name="payload">The payload view.</param>
+        /// <param name="user">The pointer registered with <see cref="PlannerSubscribe"/>.</param>
+        /// <param name="context">The pointer passed to the plan call.</param>
+        /// <returns>0, or a negative failure code.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int EventFunction(int kind, IntPtr payload, IntPtr user, IntPtr context);
 
         /// <summary>Returns the ABI version of the loaded library.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_abi_version")]
@@ -559,9 +573,12 @@ namespace HtnGraph.Native
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_effect_set_apply")]
         public static extern int EffectSetApply(IntPtr domain, IntPtr state, int effectSet, IntPtr context);
 
-        /// <summary>Creates a planner of a built domain with a depth limit in [1, 1024].</summary>
+        /// <summary>
+        /// Creates a planner of a built domain ordering methods with a strategy (depth-first for IntPtr.Zero)
+        /// and a depth limit in [1, 1024]; IntPtr.Zero for an invalid argument or when out of memory.
+        /// </summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_create")]
-        public static extern IntPtr PlannerCreate(IntPtr domain, int maxDepth);
+        public static extern IntPtr PlannerCreate(IntPtr domain, IntPtr strategy, int maxDepth);
 
         /// <summary>Destroys a planner.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_destroy")]
@@ -579,9 +596,25 @@ namespace HtnGraph.Native
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_records")]
         public static extern int PlannerRecords(IntPtr planner, [Out] HtnNativeRecord[] records, int capacity, out int count);
 
-        /// <summary>Returns the number of roots the last plan call planned.</summary>
+        /// <summary>Copies the candidate pool of the last plan's records into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_candidates")]
+        public static extern int PlannerCandidates(IntPtr planner, [Out] int[] candidates, int capacity, out int count);
+
+        /// <summary>Returns the number of roots the last plan call planned (after an error, the position of the failing root).</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_planned_roots")]
         public static extern int PlannerPlannedRoots(IntPtr planner);
+
+        /// <summary>Returns the simulated state after the last plan call, read-only, valid until the next call.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_state")]
+        public static extern IntPtr PlannerState(IntPtr planner);
+
+        /// <summary>Subscribes an <see cref="EventFunction"/> to a planner event; the id goes to <paramref name="subscription"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_subscribe")]
+        public static extern int PlannerSubscribe(IntPtr planner, int kind, IntPtr handler, IntPtr user, out long subscription);
+
+        /// <summary>Removes a planner event subscription; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_unsubscribe")]
+        public static extern int PlannerUnsubscribe(IntPtr planner, long subscription);
 
         /// <summary>Copies the details of the planner's last failure.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_last_error")]
@@ -655,5 +688,33 @@ namespace HtnGraph.Native
         /// <summary>Copies the message of the strategy's last failure.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_last_error_message")]
         public static extern int StrategyLastErrorMessage(IntPtr strategy, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates a planning cost recorder; IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_create")]
+        public static extern IntPtr CostRecorderCreate();
+
+        /// <summary>Destroys a cost recorder, detaching it from every planner.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_destroy")]
+        public static extern void CostRecorderDestroy(IntPtr recorder);
+
+        /// <summary>Attaches a cost recorder to a planner; the attachment id goes to <paramref name="attachment"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_attach")]
+        public static extern int CostRecorderAttach(IntPtr recorder, IntPtr planner, out long attachment);
+
+        /// <summary>Removes an attachment; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_detach")]
+        public static extern int CostRecorderDetach(IntPtr recorder, long attachment);
+
+        /// <summary>Forgets everything a cost recorder recorded.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_reset")]
+        public static extern int CostRecorderReset(IntPtr recorder);
+
+        /// <summary>Copies the cost a recorder summed so far.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_cost_recorder_snapshot")]
+        public static extern int CostRecorderSnapshot(IntPtr recorder, out HtnNativePlanningCost cost);
+
+        /// <summary>Copies the C# core's text of a planning cost.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planning_cost_text_utf8")]
+        public static extern int PlanningCostTextUtf8(ref HtnNativePlanningCost cost, [Out] byte[] buffer, int capacity, out int length);
     }
 }

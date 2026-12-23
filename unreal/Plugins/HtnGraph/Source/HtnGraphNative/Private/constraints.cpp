@@ -244,6 +244,11 @@ Status are_satisfied(const ConstraintLibrary& library, std::span<const Constrain
 Status find_unsatisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids, const WorldState& state,
                         void* context, std::vector<Unsatisfied>& out, ErrorInfo& error) {
     out.clear();
+    return append_unsatisfied(library, ids, state, context, out, error);
+}
+
+Status append_unsatisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids, const WorldState& state,
+                          void* context, std::vector<Unsatisfied>& out, ErrorInfo& error) {
     for (const ConstraintId id : ids) {
         if (!library.contains(id)) {
             return unknown_constraint(id, error);

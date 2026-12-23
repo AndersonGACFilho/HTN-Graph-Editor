@@ -138,7 +138,7 @@ namespace HtnGraph.NativeProof
                 HtnNative.BuilderBuild(builder, out domain);
                 HtnNative.DomainFindMethod(domain, Utf8("r.fallback"), out var fallback);
                 var state = HtnNative.StateCreate(domain);
-                var planner = HtnNative.PlannerCreate(domain, HtnNative.DefaultMaxDepth);
+                var planner = HtnNative.PlannerCreate(domain, IntPtr.Zero, HtnNative.DefaultMaxDepth);
                 HtnNative.Plan(planner, state, new[] { new HtnNativeTaskRef { Kind = 1, Index = 0 } }, 1, IntPtr.Zero);
                 var records = new HtnNativeRecord[4];
                 HtnNative.PlannerRecords(planner, records, records.Length, out var count);

@@ -29,7 +29,7 @@ namespace HtnGraph.Native
             try
             {
                 var registration = (ScoreRegistration)GCHandle.FromIntPtr(user).Target;
-                score = registration.Evaluate(DomainOf(context), state);
+                score = registration.Evaluate(DomainOf(context), state, SinkOf(context)?.Outside);
                 return 0;
             }
             catch (Exception exception)
@@ -45,7 +45,7 @@ namespace HtnGraph.Native
             try
             {
                 var registration = (StrategyRegistration)GCHandle.FromIntPtr(user).Target;
-                return registration.Order(DomainOf(context), state, compound, feasible, count, depth, order);
+                return registration.Order(DomainOf(context), state, compound, feasible, count, depth, order, SinkOf(context)?.Outside);
             }
             catch (Exception exception)
             {
@@ -54,9 +54,14 @@ namespace HtnGraph.Native
             }
         }
 
+        private static PlanCallSink SinkOf(IntPtr context)
+        {
+            return context == IntPtr.Zero ? null : GCHandle.FromIntPtr(context).Target as PlanCallSink;
+        }
+
         private static NativeDomain DomainOf(IntPtr context)
         {
-            var domain = context == IntPtr.Zero ? null : (GCHandle.FromIntPtr(context).Target as PlanCallSink)?.Domain;
+            var domain = SinkOf(context)?.Domain;
             return domain ?? throw new InvalidOperationException("A managed strategy or score runs only inside NativeStrategy.OrderMethods.");
         }
     }

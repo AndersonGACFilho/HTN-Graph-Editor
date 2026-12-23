@@ -2,7 +2,7 @@ namespace HtnGraph.Native
 {
     using System.Runtime.InteropServices;
 
-    /// <summary>Blittable mirror of <c>htn_record</c> (24 bytes): one decomposition of the last plan.</summary>
+    /// <summary>Blittable mirror of <c>htn_record</c> (32 bytes): one decomposition of the last plan.</summary>
     [StructLayout(LayoutKind.Sequential)]
     public struct HtnNativeRecord
     {
@@ -21,7 +21,13 @@ namespace HtnGraph.Native
         /// <summary>Depth of the compound (roots are 0).</summary>
         public int Depth;
 
-        /// <summary>Padding; always 0.</summary>
-        public int Reserved;
+        /// <summary>First candidate in the planner's candidate pool.</summary>
+        public int CandidateStart;
+
+        /// <summary>Number of candidates (the strategy's order).</summary>
+        public int CandidateCount;
+
+        /// <summary>Number of failed methods: the first <see cref="FailedCount"/> candidates.</summary>
+        public int FailedCount;
     }
 }

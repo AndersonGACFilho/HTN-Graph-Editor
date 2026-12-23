@@ -3,6 +3,8 @@
     "rootNamespace": "HtnGraph.Tests.Conformance",
     "references": [
         "HtnGraph.Runtime",
+        "HtnGraph.Native",
+        "HtnGraph.Tests.Support",
         "UnityEngine.TestRunner",
         "UnityEditor.TestRunner"
     ],

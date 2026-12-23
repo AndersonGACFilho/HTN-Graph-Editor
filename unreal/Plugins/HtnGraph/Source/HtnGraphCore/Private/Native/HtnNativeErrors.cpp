@@ -17,7 +17,7 @@ namespace UE::HtnGraph::Private::NativeErrors
 		return static_cast<int32>(Adapter) == static_cast<int32>(Core);
 	}
 
-	static_assert(SameValue(EHtnNativeStatus::Ok, htn::Status::Ok) && SameValue(EHtnNativeStatus::NoPlan, htn::Status::NoPlan) && SameValue(EHtnNativeStatus::Argument, htn::Status::Argument) && SameValue(EHtnNativeStatus::Capacity, htn::Status::Capacity) && SameValue(EHtnNativeStatus::InvalidId, htn::Status::InvalidId) && SameValue(EHtnNativeStatus::DuplicateId, htn::Status::DuplicateId) && SameValue(EHtnNativeStatus::Type, htn::Status::Type) && SameValue(EHtnNativeStatus::MissingKey, htn::Status::MissingKey) && SameValue(EHtnNativeStatus::Overflow, htn::Status::Overflow) && SameValue(EHtnNativeStatus::Callback, htn::Status::Callback) && SameValue(EHtnNativeStatus::OutOfMemory, htn::Status::OutOfMemory) && SameValue(EHtnNativeStatus::Frozen, htn::Status::Frozen) && SameValue(EHtnNativeStatus::Unsupported, htn::Status::Unsupported) && SameValue(EHtnNativeStatus::Reentrant, htn::Status::Reentrant) && SameValue(EHtnNativeStatus::DivideByZero, htn::Status::DivideByZero) && SameValue(EHtnNativeStatus::InvalidOperation, htn::Status::InvalidOperation) && SameValue(EHtnNativeStatus::NotFound, htn::Status::NotFound) && SameValue(EHtnNativeStatus::Definition, htn::Status::Definition) && SameValue(EHtnNativeStatus::MethodOrdering, htn::Status::MethodOrdering),
+	static_assert(SameValue(EHtnNativeStatus::Ok, htn::Status::Ok) && SameValue(EHtnNativeStatus::NoPlan, htn::Status::NoPlan) && SameValue(EHtnNativeStatus::Argument, htn::Status::Argument) && SameValue(EHtnNativeStatus::Capacity, htn::Status::Capacity) && SameValue(EHtnNativeStatus::InvalidId, htn::Status::InvalidId) && SameValue(EHtnNativeStatus::DuplicateId, htn::Status::DuplicateId) && SameValue(EHtnNativeStatus::Type, htn::Status::Type) && SameValue(EHtnNativeStatus::MissingKey, htn::Status::MissingKey) && SameValue(EHtnNativeStatus::Overflow, htn::Status::Overflow) && SameValue(EHtnNativeStatus::Callback, htn::Status::Callback) && SameValue(EHtnNativeStatus::OutOfMemory, htn::Status::OutOfMemory) && SameValue(EHtnNativeStatus::Frozen, htn::Status::Frozen) && SameValue(EHtnNativeStatus::Unsupported, htn::Status::Unsupported) && SameValue(EHtnNativeStatus::Reentrant, htn::Status::Reentrant) && SameValue(EHtnNativeStatus::DivideByZero, htn::Status::DivideByZero) && SameValue(EHtnNativeStatus::InvalidOperation, htn::Status::InvalidOperation) && SameValue(EHtnNativeStatus::NotFound, htn::Status::NotFound) && SameValue(EHtnNativeStatus::Definition, htn::Status::Definition) && SameValue(EHtnNativeStatus::MethodOrdering, htn::Status::MethodOrdering) && SameValue(EHtnNativeStatus::UnknownTaskType, htn::Status::UnknownTaskType),
 	              "EHtnNativeStatus must equal htn::Status");
 	static_assert(SameValue(EHtnWorldValueKind::Bool, htn::ValueKind::Bool) && SameValue(EHtnWorldValueKind::Int, htn::ValueKind::Int) && SameValue(EHtnWorldValueKind::Float, htn::ValueKind::Float) && SameValue(EHtnWorldValueKind::String, htn::ValueKind::String),
 	              "EHtnWorldValueKind must equal htn::ValueKind");
@@ -70,6 +70,8 @@ EHtnErrorKind FHtnNativeErrors::KindOf(const EHtnNativeStatus Status)
 		return EHtnErrorKind::DomainDefinition;
 	case EHtnNativeStatus::MethodOrdering:
 		return EHtnErrorKind::MethodOrdering;
+	case EHtnNativeStatus::UnknownTaskType:
+		return EHtnErrorKind::UnknownTaskType;
 	case EHtnNativeStatus::Ok:
 	case EHtnNativeStatus::NoPlan:
 		break;

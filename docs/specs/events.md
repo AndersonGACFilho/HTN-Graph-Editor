@@ -126,6 +126,24 @@ the core uses no exceptions.
   `HandleOutlivesEvent_ResetDoesNotCrash`. `ResetDuringEventDestruction_ConcurrentThreads_DoesNotCrash`
   resets a handle on one thread while its event is destroyed on another, 10,000 times;
   `HTN_SANITIZE_THREAD=ON` builds the tests with ThreadSanitizer ([native](native.md) rule 4).
+- **Planner events (#65).** The native planner publishes the three planner events of the table above
+  through `htn::Event`: `plan_built()`, `plan_decided()` and `trace_recorded()` ([planning](planning.md),
+  "Native planner"). It reads `has_subscribers()` of each at the start of a plan call and builds a
+  payload only for those that had subscribers then; payloads are views valid during the invocation.
+  Because the core has no exceptions, a handler that must stop the call (a C# handler that throws)
+  calls `Planner::abort_plan(code)`: the plan call fails with `Status::Callback` after that
+  invocation and raises nothing more.
+- **C ABI (ABI 6).** `htn_planner_subscribe(planner, event_kind, fn, user, &id)` adds a C handler
+  (`htn_event_fn(kind, payload, user, context)`, the payload an `htn_planning_stats`,
+  `htn_plan_decision` or `htn_trace_entry` view built in buffers the planner handle reuses) and
+  `htn_planner_unsubscribe(planner, id)` removes it; a negative return aborts the plan call
+  ([native](native.md) rules 21b and 22).
+- **Unity bridge.** `NativeCorePlanner` subscribes a native planner event only while its C#
+  `HtnEvent<T>` has subscribers, checked at the start of each plan call (the moment both planners
+  read subscriber presence), through one static `[MonoPInvokeCallback]` entry point; the C# event is
+  raised from the converted payload, and a handler's exception aborts the native call and is rethrown
+  unchanged. `PlanDecided` is raised by the adapter from the returned result (no native subscription
+  needed). `PlannerParityTests` compares the event sequences with the C# planner's.
 
 ### Unreal
 
@@ -151,7 +169,13 @@ the core uses no exceptions.
 6. **Payload type.** Handlers are `TFunction<void(const PayloadType&)>` and receive the payload by
    const reference; publishers pass immutable values or shared pointers to immutable data (for
    example `TSharedRef<const FHtnPlanningStats>`).
-7. **Blueprint bridge.** Blueprint never sees `THtnEvent`; the `HtnGraph` module exposes
+7. **Planner events (#65).** `FHtnPlanner::OnPlanBuilt()`, `OnPlanDecided()` and `OnTraceRecorded()`
+   carry `FHtnPlanningStats`, `TArray<FHtnMethodDecomposition>` and `FHtnPlanningTraceEntry` by const
+   reference. The planner subscribes the core's events only while the engine events have subscribers
+   (read at the start of `Plan`) and converts the payload in that handler; `OnPlanDecided` is raised
+   with the result's own `Decompositions` before the result is returned ([planning](planning.md),
+   Unreal rules 8 to 16).
+8. **Blueprint bridge.** Blueprint never sees `THtnEvent`; the `HtnGraph` module exposes
    `DECLARE_DYNAMIC_MULTICAST_DELEGATE_*` properties and broadcasts them from a core-event handler
    only while the dynamic delegate `IsBound()` (#69), whose order is not guaranteed.
 

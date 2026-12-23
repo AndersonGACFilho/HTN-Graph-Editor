@@ -10,6 +10,7 @@
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
 #include "logic_support.hpp"
+#include "planning_support.hpp"
 #include "test_framework.hpp"
 
 using htn::DomainBuilder;
@@ -314,4 +315,394 @@ HTN_TEST(Planner_ConstraintWritingTheState_FailsWithTheCoreMessage) {
               && planner.last_error().message
                      == "Free-logic constraint 'Sneaky' (class Game.Sneaky) changed the world state; constraints must "
                         "only read it.");
+}
+
+// #16: every test of the C# PlannerTests, on the same domains built with the builder.
+namespace {
+
+using htn_test::PlanDomain;
+
+htn::Status plan_root(htn::Planner& planner, const PlanDomain& d, std::string_view root) {
+    const TaskRef roots[] = {d.task(root)};
+    return planner.plan(*d.state, roots);
+}
+
+struct KeyDoorPlan {
+    PlanDomain d = htn_test::key_door();
+    Planner planner{*d.domain, Planner::kDefaultDepth};
+    Status status = plan_root(planner, d, "escape");
+};
+
+// A domain of compounds with a builder callback, planned from an empty state at its first compound.
+struct RootPlan {
+    PlanDomain d;
+    Planner planner;
+    Status status;
+
+    RootPlan(PlanDomain domain, std::string_view root, htn::MethodSelectionStrategy* strategy = nullptr)
+        : d(std::move(domain)), planner(*d.domain, strategy), status(plan_root(planner, d, root)) {}
+};
+
+const htn::Decomposition* root_record(const Planner& planner) {
+    for (const htn::Decomposition& record : planner.records()) {
+        if (record.depth == 0) {
+            return &record;
+        }
+    }
+    return nullptr;
+}
+
+bool has(const PlanDomain& d, const htn::WorldState& state, std::string_view key) {
+    return state.has(d.domain->symbols().keys.find(key));
+}
+
+PlanDomain arm_and_fire() {
+    DomainBuilder b("Test", "test");
+    b.key("armed");
+    auto go = b.compound("attack", "attack").method("attack.go", "attack.go");
+    auto arm = go.action("arm", "arm");
+    htn_test::set(arm, b, "armed", htn_test::yes(), "True", htn::EffectType::PlanAndExecute);
+    auto fire = go.action("fire", "fire");
+    htn_test::is(fire, b, "armed", htn_test::yes(), "True");
+    return PlanDomain(b);
+}
+
+PlanDomain outer_inner() {
+    DomainBuilder b("Test", "test");
+    b.key("marked");
+    b.key("open");
+    auto outer = b.compound("outer", "outer");
+    auto risky = outer.method("outer.risky", "outer.risky");
+    risky.call("inner");
+    auto blocked = risky.action("blocked", "blocked");
+    htn_test::is(blocked, b, "open", htn_test::yes(), "True");
+    outer.method("outer.safe", "outer.safe").action("safe", "safe");
+    auto mark = b.compound("inner", "inner").method("inner.go", "inner.go").action("mark", "mark");
+    htn_test::set(mark, b, "marked", htn_test::yes(), "True");
+    return PlanDomain(b);
+}
+
+PlanDomain blocked_and_free(bool invariant) {
+    DomainBuilder b("Test", "test");
+    b.key(invariant ? "safe" : "open");
+    auto pick = b.compound("pick", "pick");
+    auto first = pick.method(invariant ? "Guarded" : "pick.blocked", invariant ? "pick.guarded" : "pick.blocked");
+    if (invariant) {
+        const htn::KeyId safe = b.key("safe");
+        first.invariant("safe is True", [safe](htn::ConditionListBuilder& c) { c.is(safe, htn_test::yes()); });
+    } else {
+        htn_test::is(first, b, "open", htn_test::yes(), "True");
+    }
+    first.action("a", "a");
+    pick.method("pick.free", "pick.free").action("b", "b");
+    return PlanDomain(b);
+}
+
+PlanDomain single_method(std::string_view key) {
+    DomainBuilder b("Test", "test");
+    b.key(key);
+    auto blocked = b.compound("pick", "pick").method("pick.blocked", "pick.blocked");
+    htn_test::is(blocked, b, key, htn_test::yes(), "True");
+    blocked.action("a", "a");
+    return PlanDomain(b);
+}
+
+PlanDomain nested() {
+    DomainBuilder b("Test", "test");
+    b.compound("outer", "outer").method("outer.go", "outer.go").call("inner");
+    b.compound("inner", "inner").method("inner.go", "inner.go").action("a", "a");
+    return PlanDomain(b);
+}
+
+PlanDomain flip_number() {
+    DomainBuilder b("Test", "test");
+    const htn::KeyId count = b.key("count");
+    b.compound("flip_all", "flip_all")
+        .method("flip_all.go", "flip_all.go")
+        .action("flip", "flip")
+        .effect("Flip", htn::EffectType::PlanOnly, [count](htn::EffectListBuilder& e) { e.negate(count); });
+    PlanDomain d(b);
+    d.set("count", htn_test::num(1));
+    return d;
+}
+
+std::vector<std::string> three_root_tasks(htn_test::RecordingStrategy& strategy, Status* status = nullptr,
+                                          int32_t* planned = nullptr) {
+    PlanDomain d = htn_test::three_roots();
+    Planner planner(*d.domain, &strategy);
+    const TaskRef roots[] = {d.task("r1"), d.task("r2"), d.task("r3")};
+    const Status result = planner.plan(*d.state, roots);
+    if (status != nullptr) {
+        *status = result;
+    }
+    if (planned != nullptr) {
+        *planned = planner.planned_roots();
+    }
+    return htn_test::task_ids(*d.domain, planner);
+}
+
+}  // namespace
+
+HTN_TEST(Plan_KeyDoorDomain_ReturnsFivePrimitivesInOrder) {
+    KeyDoorPlan p;
+    HTN_CHECK(htn_test::task_ids(*p.d.domain, p.planner)
+              == (std::vector<std::string>{"go_to_key", "pickup_key", "go_to_door", "open_door", "go_to_goal"}));
+}
+
+HTN_TEST(Plan_KeyDoorDomain_RecordsChildrenBeforeParent) {
+    KeyDoorPlan p;
+    HTN_CHECK(htn_test::record_texts(*p.d.domain, p.planner.records())
+              == (std::vector<std::string>{"ensure_has_key.acquire_key [0,2) depth 1",
+                                           "ensure_door_open.open_door [2,4) depth 1",
+                                           "escape.prepare_and_exit [0,5) depth 0"}));
+}
+
+HTN_TEST(Plan_KeyDoorDomain_RootRecordSpansWholePlan) {
+    KeyDoorPlan p;
+    HTN_CHECK(htn_test::record_text(*p.d.domain, p.planner.records().back())
+              == "escape.prepare_and_exit [0,5) depth 0");
+}
+
+HTN_TEST(Plan_AnyDomain_LeavesInputStateUnchanged) {
+    PlanDomain d = htn_test::key_door();
+    const auto snapshot = d.copy();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    plan_root(planner, d, "escape");
+    HTN_CHECK(d.state->content_equals(*snapshot));
+}
+
+HTN_TEST(Plan_PrimitiveEffects_AppearInFinalState) {
+    KeyDoorPlan p;
+    const htn::Value* at_goal = p.planner.simulated().find(p.d.domain->symbols().keys.find("at_goal"));
+    HTN_CHECK(at_goal != nullptr && at_goal->strict_equals(htn_test::yes()));
+}
+
+HTN_TEST(Plan_PlanAndExecuteEffect_IsAppliedDuringPlanning) {
+    RootPlan p(arm_and_fire(), "attack");
+    HTN_CHECK(htn_test::task_ids(*p.d.domain, p.planner) == (std::vector<std::string>{"arm", "fire"}));
+}
+
+HTN_TEST(Plan_FirstMethodFails_ChoosesSecondMethod) {
+    RootPlan p(htn_test::backtracking(), "gather");
+    const htn::Decomposition* record = root_record(p.planner);
+    HTN_CHECK(record != nullptr && p.d.domain->method(record->method).id == "gather.berries");
+}
+
+HTN_TEST(Plan_SecondMethodSucceedsAfterFirstFails_RecordsFirstAsFailed) {
+    RootPlan p(htn_test::backtracking(), "gather");
+    const htn::Decomposition* record = root_record(p.planner);
+    HTN_CHECK(record != nullptr
+              && htn_test::method_ids(*p.d.domain, p.planner.failed(*record))
+                     == std::vector<std::string>{"gather.water"});
+}
+
+HTN_TEST(Plan_FailedMethod_RollsBackItsEffects) {
+    RootPlan p(htn_test::backtracking(), "gather");
+    HTN_CHECK(!has(p.d, p.planner.simulated(), "wet"));
+}
+
+HTN_TEST(Plan_FailedOuterMethod_RollsBackCommittedInnerMethod) {
+    RootPlan p(outer_inner(), "outer");
+    HTN_CHECK(p.status == Status::Ok && !has(p.d, p.planner.simulated(), "marked"));
+}
+
+HTN_TEST(Plan_FailedMethod_RemovesItsTasks) {
+    RootPlan p(htn_test::backtracking(), "gather");
+    HTN_CHECK(htn_test::task_ids(*p.d.domain, p.planner) == std::vector<std::string>{"pick_berries"});
+}
+
+HTN_TEST(Plan_FailedMethod_RemovesNestedRecords) {
+    RootPlan p(htn_test::backtracking(), "gather");
+    HTN_CHECK(htn_test::record_texts(*p.d.domain, p.planner.records())
+              == std::vector<std::string>{"gather.berries [0,1) depth 0"});
+}
+
+HTN_TEST(Plan_CandidatesFollowStrategyOrder) {
+    htn_test::ReverseStrategy strategy;
+    RootPlan p(htn_test::pick(3), "pick", &strategy);
+    HTN_CHECK(p.planner.records().size() == 1
+              && htn_test::method_ids(*p.d.domain, p.planner.candidates(p.planner.records()[0]))
+                     == (std::vector<std::string>{"pick.m2", "pick.m1", "pick.m0"}));
+}
+
+HTN_TEST(Plan_EmptyMethod_KeepsEmptySpanRecord) {
+    RootPlan p(htn_test::done(), "done");
+    HTN_CHECK(p.planner.records().size() == 1 && p.planner.records()[0].start == p.planner.records()[0].end);
+}
+
+HTN_TEST(Plan_InfeasibleMethod_IsNotOffered) {
+    htn_test::RecordingStrategy strategy;
+    RootPlan p(blocked_and_free(false), "pick", &strategy);
+    HTN_CHECK(strategy.calls.size() == 1 && strategy.calls[0].feasible == std::vector<std::string>{"pick.free"});
+}
+
+HTN_TEST(Plan_InvariantFails_MethodIsNotFeasible) {
+    htn_test::RecordingStrategy strategy;
+    PlanDomain d = blocked_and_free(true);
+    d.set("safe", htn_test::no());
+    RootPlan p(std::move(d), "pick", &strategy);
+    HTN_CHECK(strategy.calls.size() == 1 && strategy.calls[0].feasible == std::vector<std::string>{"pick.free"});
+}
+
+HTN_TEST(Plan_MissingKey_FailsCondition) {
+    RootPlan p(single_method("absent"), "pick");
+    HTN_CHECK(p.status == Status::NoPlan && p.planner.tasks().empty());
+}
+
+HTN_TEST(Plan_StrategyReceivesDepth) {
+    htn_test::RecordingStrategy strategy;
+    RootPlan p(nested(), "outer", &strategy);
+    HTN_CHECK(strategy.calls.size() == 2 && strategy.calls[1].task == "inner" && strategy.calls[1].depth == 1);
+}
+
+HTN_TEST(Plan_StrategyCalledWithNoFeasibleMethods_ReceivesEmptyList) {
+    htn_test::RecordingStrategy strategy;
+    RootPlan p(single_method("open"), "pick", &strategy);
+    HTN_CHECK(strategy.calls.size() == 1 && strategy.calls[0].feasible.empty());
+}
+
+HTN_TEST(Plan_SecondRootFails_ReturnsFirstRootPrefix) {
+    htn_test::RecordingStrategy strategy;
+    HTN_CHECK(three_root_tasks(strategy) == std::vector<std::string>{"a"});
+}
+
+HTN_TEST(Plan_SecondRootFails_ReportsItAndLaterRootsAsUnplanned) {
+    htn_test::RecordingStrategy strategy;
+    Status status = Status::Ok;
+    int32_t planned = -1;
+    three_root_tasks(strategy, &status, &planned);
+    // Roots from planned_roots() on are unplanned: r2 and r3.
+    HTN_CHECK(status == Status::NoPlan && planned == 1);
+}
+
+HTN_TEST(Plan_SecondRootFails_DoesNotAttemptThirdRoot) {
+    htn_test::RecordingStrategy strategy;
+    three_root_tasks(strategy);
+    HTN_CHECK(strategy.calls.size() == 2 && strategy.calls[0].task == "r1" && strategy.calls[1].task == "r2");
+}
+
+HTN_TEST(Plan_AllRootsEmptyMethods_HasPlanIsFalse) {
+    RootPlan p(htn_test::done(), "done");
+    HTN_CHECK(p.status == Status::Ok && p.planner.tasks().empty() && p.planner.planned_roots() == 1);
+}
+
+HTN_TEST(Plan_EmptyRootList_HasPlanIsFalse) {
+    PlanDomain d = htn_test::key_door();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    HTN_CHECK(planner.plan(*d.state, {}) == Status::Ok && planner.tasks().empty() && planner.planned_roots() == 0);
+}
+
+HTN_TEST(Plan_PrimitiveRoot_IsPlanned) {
+    PlanDomain d = htn_test::loop();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    plan_root(planner, d, "step");
+    HTN_CHECK(htn_test::task_ids(*d.domain, planner) == std::vector<std::string>{"step"});
+}
+
+HTN_TEST(Plan_RecursiveLoopWithMaxDepthEight_ReturnsNoPlan) {
+    PlanDomain d = htn_test::loop();
+    Planner planner(*d.domain, 8);
+    HTN_CHECK(plan_root(planner, d, "loop") == Status::NoPlan && planner.tasks().empty());
+}
+
+HTN_TEST(Plan_RecursiveLoopAtMaxSupportedDepth_DoesNotOverflowStack) {
+    PlanDomain d = htn_test::loop();
+    Planner planner(*d.domain, htn::PlannerOptions::kMaxSupportedDepth);
+    HTN_CHECK(plan_root(planner, d, "loop") == Status::NoPlan && planner.tasks().empty());
+}
+
+HTN_TEST(Plan_RecursionWithStopCondition_PlansEveryLevel) {
+    PlanDomain d = htn_test::counter_loop();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    plan_root(planner, d, "count");
+    HTN_CHECK(planner.tasks().size() == 5);
+}
+
+HTN_TEST(Plan_StrategyDropsMethod_ThrowsMethodOrderingException) {
+    htn_test::DropFirstStrategy strategy;
+    RootPlan p(htn_test::pick(2), "pick", &strategy);
+    HTN_CHECK(p.status == Status::MethodOrdering &&
+              p.planner.last_error().message ==
+                  "Strategy DropFirstStrategy returned an invalid order for task 'pick': expected a permutation of "
+                  "[pick.m0, pick.m1], got [pick.m1].");
+}
+
+HTN_TEST(Plan_StrategyDuplicatesMethod_ThrowsMethodOrderingException) {
+    htn_test::DuplicateFirstStrategy strategy;
+    RootPlan p(htn_test::pick(2), "pick", &strategy);
+    HTN_CHECK(p.status == Status::MethodOrdering &&
+              p.planner.last_error().message ==
+                  "Strategy DuplicateFirstStrategy returned an invalid order for task 'pick': expected a permutation "
+                  "of [pick.m0, pick.m1], got [pick.m0, pick.m0].");
+}
+
+HTN_TEST(Plan_UnknownTaskType_ThrowsUnknownTaskTypeException) {
+    PlanDomain d = htn_test::loop();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    const TaskRef roots[] = {d.task("step"), TaskRef{}};
+    HTN_CHECK(planner.plan(*d.state, roots) == Status::UnknownTaskType && planner.planned_roots() == 1
+              && planner.tasks().empty());
+}
+
+HTN_TEST(Plan_EffectThrows_PropagatesException) {
+    PlanDomain d = flip_number();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    HTN_CHECK(plan_root(planner, d, "flip_all") == Status::Type && planner.last_error().message.starts_with("Effect '")
+              && planner.last_error().message.ends_with("': Operator 'not' requires a Bool value. Got Int.")
+              && planner.last_error().element_kind == htn::ElementKind::Primitive);
+}
+
+HTN_TEST(Plan_EffectThrows_LeavesInputStateUnchanged) {
+    PlanDomain d = flip_number();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    plan_root(planner, d, "flip_all");
+    HTN_CHECK(d.state->to_string() == "WorldState(count: 1)");
+}
+
+HTN_TEST(Plan_ReentrantCall_ThrowsInvalidOperationException) {
+    PlanDomain d = htn_test::pick(1);
+    htn_test::RecordingStrategy strategy;
+    Planner planner(*d.domain, &strategy);
+    strategy.on_call = [&]() { return plan_root(planner, d, "pick"); };
+    HTN_CHECK(plan_root(planner, d, "pick") == Status::Reentrant);
+}
+
+HTN_TEST(Plan_SameInputsTwice_ReturnsEqualResults) {
+    PlanDomain d = htn_test::key_door();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    plan_root(planner, d, "escape");
+    const std::vector<std::string> first = htn_test::record_texts(*d.domain, planner.records());
+    const std::vector<int32_t> candidates = planner.candidates();
+    plan_root(planner, d, "escape");
+    HTN_CHECK(htn_test::record_texts(*d.domain, planner.records()) == first && planner.candidates() == candidates);
+}
+
+HTN_TEST(Planner_WarmPlanOfDataOnlyDomain_DoesNotAllocate) {
+    PlanDomain d = htn_test::key_door();
+    htn_test::ReverseStrategy strategy;
+    Planner planner(*d.domain, &strategy);
+    plan_root(planner, d, "escape");
+    const int64_t before = htn_test::allocation_count();
+    for (int i = 0; i < 100; ++i) {
+        plan_root(planner, d, "escape");
+    }
+    HTN_CHECK(htn_test::allocation_count() == before);
+}
+
+HTN_TEST(Planner_WarmPlanWithNonAllocatingSubscribers_DoesNotAllocate) {
+    PlanDomain d = htn_test::backtracking();
+    Planner planner(*d.domain, Planner::kDefaultDepth);
+    int64_t seen = 0;
+    const auto built = planner.plan_built().subscribe(
+        [&](const htn::PlanningStats& s) { seen += static_cast<int64_t>(s.feasible_methods.size()); });
+    const auto decided = planner.plan_decided().subscribe(
+        [&](const htn::PlanDecision& p) { seen += static_cast<int64_t>(p.records.size()); });
+    const auto traced = planner.trace_recorded().subscribe(
+        [&](const htn::PlanningTraceEntry& e) { seen += static_cast<int64_t>(e.conditions.size()); });
+    plan_root(planner, d, "gather");
+    const int64_t before = htn_test::allocation_count();
+    for (int i = 0; i < 100; ++i) {
+        plan_root(planner, d, "gather");
+    }
+    HTN_CHECK(htn_test::allocation_count() == before && seen > 0);
 }
