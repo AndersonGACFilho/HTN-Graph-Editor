@@ -17,6 +17,7 @@
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
 #include "htn/stable_id.hpp"
+#include "htn/strategies.hpp"
 #include "htn/validation.hpp"
 #include "htn/world_state.hpp"
 
@@ -361,6 +362,104 @@ int32_t find_index(const htn_domain* domain, const char* id, int32_t* out, Find 
 }
 
 bool is_index(int32_t index, std::size_t count) { return index >= 0 && static_cast<std::size_t>(index) < count; }
+
+// Free logic of a method score implemented by a C function pointer.
+class CallbackScoreLogic final : public htn::ScoreLogic {
+public:
+    CallbackScoreLogic(htn_score_fn function, void* user) : function_(function), user_(user) {}
+
+    int32_t score(const htn::WorldState& state, void* context, double& out) const override {
+        return function_(reinterpret_cast<const htn_state*>(&state), user_, context, &out);
+    }
+
+private:
+    htn_score_fn function_;
+    void* user_;
+};
+
+// A strategy implemented by a C function pointer; the core checks its orders.
+class CStrategy final : public htn::CallbackStrategy {
+public:
+    CStrategy(std::string_view name, htn_strategy_fn function, void* user)
+        : htn::CallbackStrategy(name), function_(function), user_(user) {}
+
+private:
+    int32_t order_external(const htn::Domain& domain, int32_t compound, std::span<const int32_t> feasible,
+                           int32_t depth, const htn::WorldState& state, void* context,
+                           std::span<int32_t> out) override {
+        return function_(reinterpret_cast<const htn_domain*>(&domain), reinterpret_cast<const htn_state*>(&state),
+                         compound, feasible.data(), static_cast<int32_t>(feasible.size()), depth, out.data(), user_,
+                         context);
+    }
+
+    htn_strategy_fn function_;
+    void* user_;
+};
+
+// The object behind an htn_strategy: the core strategy, typed views of the built-in kinds with
+// diagnostics, and the handle's last error.
+struct StrategyHandle {
+    std::unique_ptr<htn::MethodSelectionStrategy> strategy;
+    htn::RandomStrategy* random = nullptr;
+    htn::DeclaredHeuristicStrategy* heuristic = nullptr;
+    htn::ErrorInfo error;
+};
+
+StrategyHandle* to_core(htn_strategy* s) { return reinterpret_cast<StrategyHandle*>(s); }
+const StrategyHandle* to_core(const htn_strategy* s) { return reinterpret_cast<const StrategyHandle*>(s); }
+
+// Wraps a new core strategy in a handle; NULL when out of memory.
+template <typename Make>
+htn_strategy* new_strategy(Make make) {
+#if defined(__cpp_exceptions)
+    try {
+        auto handle = std::make_unique<StrategyHandle>();
+        make(*handle);
+        return reinterpret_cast<htn_strategy*>(handle.release());
+    } catch (...) {
+        return nullptr;
+    }
+#else
+    auto handle = std::make_unique<StrategyHandle>();
+    make(*handle);
+    return reinterpret_cast<htn_strategy*>(handle.release());
+#endif
+}
+
+// Declares a score on a declared heuristic; failures land in the handle's last error.
+template <typename MakeScore>
+int32_t add_score(htn_strategy* strategy, const char* method_id, MakeScore make_score) {
+    if (strategy == nullptr || method_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    StrategyHandle& handle = *to_core(strategy);
+    if (handle.heuristic == nullptr) {
+        handle.error = htn::ErrorInfo{};
+        handle.error.code = htn::Status::Argument;
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        htn::MethodScore score;
+        htn::Status status = make_score(score, handle.error);
+        if (status == htn::Status::Ok) {
+            status = handle.heuristic->add(method_id, std::move(score), handle.error);
+        }
+        return code(status);
+    });
+}
+
+// Copies a strategy's diagnostics (the full count always; Capacity when the buffer is smaller).
+int32_t copy_doubles(std::span<const double> values, double* out, int32_t capacity, int32_t* out_count) {
+    if (out_count == nullptr || capacity < 0 || (capacity > 0 && out == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_count = static_cast<int32_t>(values.size());
+    if (values.size() > static_cast<std::size_t>(capacity)) {
+        return HTN_ERR_CAPACITY;
+    }
+    std::copy(values.begin(), values.end(), out);
+    return HTN_OK;
+}
 
 }  // namespace
 
@@ -1543,6 +1642,152 @@ int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer,
         return HTN_ERR_ARGUMENT;
     }
     return copy_text(to_core(planner)->last_error().message, buffer, capacity, out_length);
+}
+
+htn_strategy* htn_strategy_create_depth_first(void) {
+    return new_strategy([](StrategyHandle& handle) { handle.strategy = std::make_unique<htn::DepthFirstStrategy>(); });
+}
+
+htn_strategy* htn_strategy_create_random(int32_t seed) {
+    return new_strategy([seed](StrategyHandle& handle) {
+        auto random = std::make_unique<htn::RandomStrategy>(seed);
+        handle.random = random.get();
+        handle.strategy = std::move(random);
+    });
+}
+
+htn_strategy* htn_strategy_create_declared_heuristic(void) {
+    return new_strategy([](StrategyHandle& handle) {
+        auto heuristic = std::make_unique<htn::DeclaredHeuristicStrategy>();
+        handle.heuristic = heuristic.get();
+        handle.strategy = std::move(heuristic);
+    });
+}
+
+int32_t htn_heuristic_add_constant(htn_strategy* strategy, const char* method_id, double value) {
+    return add_score(strategy, method_id, [value](htn::MethodScore& score, htn::ErrorInfo&) {
+        score = htn::MethodScore::constant(value);
+        return htn::Status::Ok;
+    });
+}
+
+int32_t htn_heuristic_add_key(htn_strategy* strategy, const char* method_id, const char* key) {
+    if (key == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return add_score(strategy, method_id, [key](htn::MethodScore& score, htn::ErrorInfo& error) {
+        return htn::MethodScore::from_key(key, score, error);
+    });
+}
+
+int32_t htn_heuristic_add_callback(htn_strategy* strategy, const char* method_id, htn_score_fn score_fn, void* user) {
+    return add_score(strategy, method_id, [score_fn, user](htn::MethodScore& score, htn::ErrorInfo&) {
+        score = htn::MethodScore::from_logic(
+            score_fn == nullptr ? nullptr : std::make_shared<CallbackScoreLogic>(score_fn, user));
+        return htn::Status::Ok;
+    });
+}
+
+int32_t htn_heuristic_scored_count(const htn_strategy* strategy) {
+    if (strategy == nullptr || to_core(strategy)->heuristic == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return static_cast<int32_t>(to_core(strategy)->heuristic->scored_method_ids().size());
+}
+
+int32_t htn_heuristic_scored_id_utf8(const htn_strategy* strategy, int32_t index, char* buffer, int32_t capacity,
+                                     int32_t* out_length) {
+    if (strategy == nullptr || to_core(strategy)->heuristic == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const auto ids = to_core(strategy)->heuristic->scored_method_ids();
+    if (!is_index(index, ids.size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(ids[static_cast<std::size_t>(index)], buffer, capacity, out_length);
+}
+
+int32_t htn_heuristic_find_unknown_method_ids(const htn_strategy* strategy, const htn_domain* domain, char* buffer,
+                                              int32_t capacity, int32_t* out_length, int32_t* out_count) {
+    if (strategy == nullptr || to_core(strategy)->heuristic == nullptr || domain == nullptr || out_length == nullptr
+        || out_count == nullptr || capacity < 0 || (capacity > 0 && buffer == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        std::vector<std::string> ids;
+        to_core(strategy)->heuristic->find_unknown_method_ids(*to_core(domain), ids);
+        std::string packed;
+        for (const std::string& id : ids) {
+            packed.append(id).push_back('\0');
+        }
+        if (packed.size() > static_cast<std::size_t>(std::numeric_limits<int32_t>::max())) {
+            return HTN_ERR_CAPACITY;
+        }
+        *out_length = static_cast<int32_t>(packed.size());
+        *out_count = static_cast<int32_t>(ids.size());
+        if (packed.size() > static_cast<std::size_t>(capacity)) {
+            return HTN_ERR_CAPACITY;
+        }
+        if (!packed.empty()) {
+            std::memcpy(buffer, packed.data(), packed.size());
+        }
+        return HTN_OK;
+    });
+}
+
+htn_strategy* htn_strategy_create_callback(const char* name, htn_strategy_fn order, void* user) {
+    if (name == nullptr || order == nullptr) {
+        return nullptr;
+    }
+    return new_strategy(
+        [&](StrategyHandle& handle) { handle.strategy = std::make_unique<CStrategy>(name, order, user); });
+}
+
+void htn_strategy_destroy(htn_strategy* strategy) { delete to_core(strategy); }
+
+int32_t htn_strategy_order(htn_strategy* strategy, const htn_domain* domain, const htn_state* state, int32_t compound,
+                           const int32_t* feasible, int32_t count, int32_t depth, void* context, int32_t* out_order) {
+    if (strategy == nullptr || !is_domain_state(domain, state) || !is_list(feasible, count)
+        || (count > 0 && out_order == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        StrategyHandle& handle = *to_core(strategy);
+        const auto size = static_cast<std::size_t>(count);
+        return code(handle.strategy->order_methods(*to_core(domain), compound, std::span<const int32_t>(feasible, size),
+                                                   depth, *to_core(state), context, std::span<int32_t>(out_order, size),
+                                                   handle.error));
+    });
+}
+
+int32_t htn_strategy_last_draws(const htn_strategy* strategy, double* out, int32_t capacity, int32_t* out_count) {
+    if (strategy == nullptr || to_core(strategy)->random == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_doubles(to_core(strategy)->random->last_draws(), out, capacity, out_count);
+}
+
+int32_t htn_strategy_last_scores(const htn_strategy* strategy, double* out, int32_t capacity, int32_t* out_count) {
+    if (strategy == nullptr || to_core(strategy)->heuristic == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_doubles(to_core(strategy)->heuristic->last_scores(), out, capacity, out_count);
+}
+
+int32_t htn_strategy_last_error(const htn_strategy* strategy, htn_error* out) {
+    if (strategy == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(strategy)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_strategy_last_error_message(const htn_strategy* strategy, char* buffer, int32_t capacity,
+                                        int32_t* out_length) {
+    if (strategy == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(strategy)->error.message, buffer, capacity, out_length);
 }
 
 }  // extern "C"

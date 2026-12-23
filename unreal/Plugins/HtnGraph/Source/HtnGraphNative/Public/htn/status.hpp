@@ -29,6 +29,8 @@ enum class Status : int32_t {
     NotFound = -15,
     /** A domain definition with problems (C# DomainDefinitionException); the list is the builder's. */
     Definition = -16,
+    /** A strategy's order is not a permutation of the feasible methods (C# MethodOrderingException). */
+    MethodOrdering = -17,
 };
 
 /** What ErrorInfo::element refers to. Values equal the C ABI's HTN_ELEMENT_* codes. */
@@ -100,6 +102,10 @@ enum class ArgumentKind : int32_t {
     /** A builder element (compound, method or primitive declaration) or a constraint or effect set object that does not
        exist. */
     Element = 20,
+    /** A method's score: a repeated method ID or a missing score (C# `scores`). */
+    Scores = 21,
+    /** The key of MethodScores.FromKey (C# `key`). */
+    ScoreKey = 22,
 };
 
 /** Details of the last failure; fields that do not apply are -1 or 0. */

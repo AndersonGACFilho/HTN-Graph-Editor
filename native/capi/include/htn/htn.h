@@ -5,8 +5,8 @@
  * int32_t status (HTN_OK, HTN_NO_PLAN or a negative HTN_ERR_* code) and never lets a C++
  * exception escape. Handles are opaque. A builder has one owner and builds one domain; a domain is
  * immutable once built and may be shared read-only by any number of threads (no function writes
- * it). Builders, states, planners and reports have a single owner; a domain must outlive the states,
- * planners and reports made from it.
+ * it). Builders, states, planners, reports and strategies have a single owner; a domain must outlive
+ * the states, planners and reports made from it.
  *
  * Text is UTF-8. Functions that return text copy it into a caller buffer of `capacity` bytes:
  * *out_length is always the text's length in bytes (without terminator); the text and a
@@ -35,13 +35,14 @@ extern "C" {
 #endif
 
 /** Version of this ABI; bumped on every incompatible change. */
-#define HTN_ABI_VERSION 4
+#define HTN_ABI_VERSION 5
 
 typedef struct htn_builder htn_builder;
 typedef struct htn_domain htn_domain;
 typedef struct htn_state htn_state;
 typedef struct htn_planner htn_planner;
 typedef struct htn_report htn_report;
+typedef struct htn_strategy htn_strategy;
 
 /** Status codes. */
 enum {
@@ -62,7 +63,8 @@ enum {
     HTN_ERR_DIVIDE_BY_ZERO = -13,
     HTN_ERR_INVALID_OPERATION = -14,
     HTN_ERR_NOT_FOUND = -15,
-    HTN_ERR_DEFINITION = -16 /* a build with problems: htn_builder_problem_count, htn_builder_problem_utf8 */
+    HTN_ERR_DEFINITION = -16, /* a build with problems: htn_builder_problem_count, htn_builder_problem_utf8 */
+    HTN_ERR_METHOD_ORDERING = -17 /* a strategy's order is not a permutation of the feasible methods */
 };
 
 /** Value kinds. */
@@ -121,7 +123,9 @@ enum {
     HTN_ARG_ACTION_ID = 14,          /* an action ID (C# actionId) */
     HTN_ARG_PREFIX = 15,             /* the qualifier of htn_stable_id_qualify (C# prefix) */
     HTN_ARG_ID = 16,                 /* the ID of htn_stable_id_qualify (C# id) */
-    HTN_ARG_ELEMENT = 20             /* a declaration index or object id the builder does not know */
+    HTN_ARG_ELEMENT = 20,            /* a declaration index or object id the builder does not know */
+    HTN_ARG_SCORES = 21,             /* a method score: a repeated method ID or no score (C# scores) */
+    HTN_ARG_SCORE_KEY = 22           /* the key of a key score (C# key) */
 };
 
 /** Task kinds of htn_task_ref. */
@@ -261,6 +265,23 @@ typedef int32_t (*htn_check_fn)(const htn_state* state, void* user, void* contex
  * negative value to abort the call with HTN_ERR_CALLBACK. Must not unwind. `state` is valid only
  * during the call. */
 typedef int32_t (*htn_apply_fn)(htn_state* state, void* user, void* context);
+
+/** Free logic of a method score (C# MethodScore). Writes the score to *out_score and returns 0, or a
+ * negative value to abort the call with HTN_ERR_CALLBACK. Must only read `state`, must not unwind, and
+ * receives the `user` pointer given at registration and the `context` given to the ordering call.
+ * `state` is valid only during the call. */
+typedef int32_t (*htn_score_fn)(const htn_state* state, void* user, void* context, double* out_score);
+
+/** A method selection strategy written in an engine's language (C# IMethodSelectionStrategy). Called with
+ * the `count` feasible methods of compound `compound` at `depth` (method indices of `domain`, in port
+ * order), it writes its order to `out_order` (room for `count` entries) and returns the length of its
+ * order (entries past `count` are not written; any length other than `count` is an invalid order), or a
+ * negative value to abort the call with HTN_ERR_CALLBACK. The core then checks that the order is a
+ * permutation of the input (HTN_ERR_METHOD_ORDERING otherwise). Must only read `state`, must not unwind.
+ * `domain`, `state` and `feasible` are valid only during the call. */
+typedef int32_t (*htn_strategy_fn)(const htn_domain* domain, const htn_state* state, int32_t compound,
+                                   const int32_t* feasible, int32_t count, int32_t depth, int32_t* out_order,
+                                   void* user, void* context);
 
 /** Returns HTN_ABI_VERSION of the loaded library. */
 HTN_API int32_t htn_abi_version(void);
@@ -574,6 +595,64 @@ HTN_API int32_t htn_planner_last_error(const htn_planner* planner, htn_error* ou
 /** Copies the message of the planner's last failure (empty when the core words none). */
 HTN_API int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer, int32_t capacity,
                                                int32_t* out_length);
+
+/* Method selection strategies (C# IMethodSelectionStrategy, #15 and #17; single owner). A strategy is
+ * not bound to a domain: htn_strategy_order names the domain of each call. Its last error, and the last
+ * draws or scores, belong to the handle. Every create function returns NULL when out of memory. */
+/** Port order (C# DepthFirstStrategy). */
+HTN_API htn_strategy* htn_strategy_create_depth_first(void);
+/** One draw per method from .NET's seeded System.Random (`new Random(seed)`), sorted ascending, ties in port
+ * order (C# RandomStrategy): the same orders as the C# core for the same seed. */
+HTN_API htn_strategy* htn_strategy_create_random(int32_t seed);
+/** Scores declared per method ID (C# DeclaredHeuristicStrategy), none yet; add them before ordering. */
+HTN_API htn_strategy* htn_strategy_create_declared_heuristic(void);
+/** Declares a constant score (C# MethodScores.Constant). HTN_ERR_ARGUMENT (HTN_ARG_SCORES) for an ID that
+ * already has a score, or a strategy that is not a declared heuristic (HTN_ARG_NONE). */
+HTN_API int32_t htn_heuristic_add_constant(htn_strategy* strategy, const char* method_id, double value);
+/** Declares a score reading a numeric key (C# MethodScores.FromKey); a blank key is HTN_ERR_ARGUMENT
+ * (HTN_ARG_SCORE_KEY, "The score key must not be blank"). */
+HTN_API int32_t htn_heuristic_add_key(htn_strategy* strategy, const char* method_id, const char* key);
+/** Declares a score computed by `score` (a C# MethodScore delegate); a NULL function is HTN_ERR_ARGUMENT
+ * (HTN_ARG_SCORES, "Score of method '<id>' is null."). */
+HTN_API int32_t htn_heuristic_add_callback(htn_strategy* strategy, const char* method_id, htn_score_fn score,
+                                           void* user);
+/** Number of declared scores of a declared heuristic, or an error. */
+HTN_API int32_t htn_heuristic_scored_count(const htn_strategy* strategy);
+/** Copies the method ID of the declared score at `index` (declaration order). */
+HTN_API int32_t htn_heuristic_scored_id_utf8(const htn_strategy* strategy, int32_t index, char* buffer,
+                                             int32_t capacity, int32_t* out_length);
+/** The declared IDs that name no method of `domain`, in ordinal order (C# FindUnknownMethodIds): each
+ * NUL-terminated, back to back. *out_count is the number of IDs and *out_length the byte count with every
+ * terminator; nothing is written and HTN_ERR_CAPACITY is returned when `capacity` is smaller. */
+HTN_API int32_t htn_heuristic_find_unknown_method_ids(const htn_strategy* strategy, const htn_domain* domain,
+                                                      char* buffer, int32_t capacity, int32_t* out_length,
+                                                      int32_t* out_count);
+/** A strategy written in an engine's language, called through `order` with `user`; `name` (the C# type
+ * name) is shown in the method-ordering message. NULL when `order` or `name` is NULL. */
+HTN_API htn_strategy* htn_strategy_create_callback(const char* name, htn_strategy_fn order, void* user);
+HTN_API void htn_strategy_destroy(htn_strategy* strategy);
+/** Orders the `count` feasible methods (method indices of `domain`, port order) of compound `compound` at
+ * `depth` on `state` (a state of `domain`, never written) into `out_order` (room for `count` entries);
+ * `context` reaches every callback. HTN_OK, or an error (details in htn_strategy_last_error): a score's
+ * HTN_ERR_MISSING_KEY, HTN_ERR_TYPE or HTN_ERR_CALLBACK (htn_error.element the method), a NaN score
+ * (HTN_ERR_INVALID_OPERATION), a callback strategy's HTN_ERR_CALLBACK or HTN_ERR_METHOD_ORDERING
+ * (htn_error.element the compound). The planner calls strategies itself from #65 on. */
+HTN_API int32_t htn_strategy_order(htn_strategy* strategy, const htn_domain* domain, const htn_state* state,
+                                   int32_t compound, const int32_t* feasible, int32_t count, int32_t depth,
+                                   void* context, int32_t* out_order);
+/** Copies the draws of a random strategy's last call, one per method in input order (diagnostics);
+ * *out_count is always the full count, HTN_ERR_CAPACITY when `capacity` is smaller; HTN_ERR_ARGUMENT for
+ * another kind of strategy. */
+HTN_API int32_t htn_strategy_last_draws(const htn_strategy* strategy, double* out, int32_t capacity,
+                                        int32_t* out_count);
+/** Copies the scores of a declared heuristic's last call, one per method in returned order (diagnostics;
+ * none after a failed call), as htn_strategy_last_draws. */
+HTN_API int32_t htn_strategy_last_scores(const htn_strategy* strategy, double* out, int32_t capacity,
+                                         int32_t* out_count);
+HTN_API int32_t htn_strategy_last_error(const htn_strategy* strategy, htn_error* out);
+/** Copies the message of the strategy's last failure (empty when the core words none). */
+HTN_API int32_t htn_strategy_last_error_message(const htn_strategy* strategy, char* buffer, int32_t capacity,
+                                                int32_t* out_length);
 
 #ifdef __cplusplus
 }
