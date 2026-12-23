@@ -5,7 +5,7 @@
 #include "Conformance/HtnScenario.h"
 #include "Templates/UniquePtr.h"
 
-/** Runs a scenario against the port; implemented by the conformance cases issue. */
+/** Runs a scenario against the port. */
 class IHtnConformanceHarness
 {
 public:
@@ -16,9 +16,12 @@ public:
 
 	/** Runs the scenario and returns its result in the fixture shape. */
 	virtual FHtnScenarioResult Run(const FHtnScenario& Scenario) = 0;
+
+	/** Why the harness cannot run a scenario whose features it has (an unsupported mode); empty when it can. */
+	virtual FString GetDisabledReason(const FHtnScenario& Scenario) const { return FString(); }
 };
 
-/** Returns the harness, or nullptr while none exists. Defined in HtnConformanceHarnessFactory.cpp. */
+/** Returns the harness (the native path through FHtnAgent). Defined in HtnConformanceHarnessFactory.cpp. */
 TUniquePtr<IHtnConformanceHarness> CreateConformanceHarness();
 
 /** Feature names a scenario can require. */

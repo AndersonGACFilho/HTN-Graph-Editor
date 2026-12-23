@@ -78,7 +78,7 @@ namespace UE::HtnGraph::Private::ConformanceSpec
 				Missing += (Missing.IsEmpty() ? TEXT("") : TEXT(", ")) + Feature;
 			}
 		}
-		return Missing.IsEmpty() ? FString() : TEXT("The harness lacks the features: ") + Missing;
+		return Missing.IsEmpty() ? Harness->GetDisabledReason(Scenario) : TEXT("The harness lacks the features: ") + Missing;
 	}
 } // namespace UE::HtnGraph::Private::ConformanceSpec
 
