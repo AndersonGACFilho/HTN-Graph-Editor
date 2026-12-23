@@ -16,6 +16,7 @@
 #include "htn/planner.hpp"
 #include "htn/stable_id.hpp"
 #include "htn/status.hpp"
+#include "htn/strategies.hpp"
 #include "htn/string_pool.hpp"
 #include "htn/text.hpp"
 #include "htn/validation.hpp"
