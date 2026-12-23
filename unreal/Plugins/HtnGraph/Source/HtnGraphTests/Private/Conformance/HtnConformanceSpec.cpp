@@ -1,4 +1,5 @@
 #include "Conformance/HtnConformanceHarness.h"
+#include "Conformance/HtnConformanceNativePath.h"
 #include "Conformance/HtnScenarioLoader.h"
 #include "Conformance/HtnScenarioResultSerializer.h"
 #include "Dom/JsonObject.h"
@@ -148,6 +149,24 @@ void FHtnConformanceSpec::Define()
 		if (!Reason.IsEmpty())
 		{
 			Reasons.Add(FString::Printf(TEXT("%s: %s; disabled: %s"), *Scenario->Id, *Reason, *FString::Join(DisabledCases, TEXT(", "))));
+		}
+
+		// Native path (#150): the first plan through the native core's adapter, one case per fixture.
+		const FString NativeReason = FHtnConformanceNativePath::DisabledReason(*Scenario);
+		auto CompareNative = [this, Scenario]()
+		{
+			const FString Actual = FHtnConformanceNativePath::Run(*Scenario);
+			AddInfo(Actual);
+			TestEqual(*FString::Printf(TEXT("Native plan of %s"), *Scenario->Id), Actual, FHtnConformanceNativePath::Expected(*Scenario));
+		};
+		if (NativeReason.IsEmpty())
+		{
+			It(Scenario->Id, CompareNative);
+		}
+		else
+		{
+			xIt(Scenario->Id, CompareNative);
+			Reasons.Add(FString::Printf(TEXT("%s: %s; disabled: %s"), *Scenario->Id, *NativeReason, *Scenario->Id));
 		}
 	}
 
