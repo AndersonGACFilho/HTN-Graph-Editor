@@ -21,12 +21,18 @@ namespace HtnGraph.Tests.Conformance
         /// <summary>Whether the agent validates only after a change (true) or on every tick.</summary>
         internal bool ValidateOnlyWhenChanged { get; set; } = true;
 
+        /// <summary>
+        /// Makes the agent's validation function from the scenario's domain, or null for the C# core's
+        /// <see cref="PlanValidator"/> (the validation parity tests observe every validation through it).
+        /// </summary>
+        internal Func<HtnGraph.Domain.Domain, Func<ExecutablePlan, IReadOnlyWorldState, PlanValidation>> ValidatorFactory { get; set; }
+
         /// <summary>Builds the domain, strategy, planner, actions and agent, replays the scenario and returns the result.</summary>
         /// <param name="scenario">The scenario.</param>
         /// <returns>The observed result, in the fixture's shape.</returns>
         public ScenarioResult Run(Scenario scenario)
         {
-            return new Episode(scenario, ValidateOnlyWhenChanged, observations => LastObservations = observations).Run();
+            return new Episode(scenario, ValidateOnlyWhenChanged, ValidatorFactory, observations => LastObservations = observations).Run();
         }
 
         private static string StatusText(TaskStatus? status)
@@ -127,7 +133,11 @@ namespace HtnGraph.Tests.Conformance
             private List<MethodDecomposition> _segmentRecords;
             private List<double> _segmentRewards;
 
-            public Episode(Scenario scenario, bool validateOnlyWhenChanged, Action<HarnessObservations> report)
+            public Episode(
+                Scenario scenario,
+                bool validateOnlyWhenChanged,
+                Func<HtnGraph.Domain.Domain, Func<ExecutablePlan, IReadOnlyWorldState, PlanValidation>> validatorFactory,
+                Action<HarnessObservations> report)
             {
                 _scenario = scenario;
                 _report = report;
@@ -158,7 +168,8 @@ namespace HtnGraph.Tests.Conformance
                     new HtnAgentOptions(
                         stallLimit: scenario.StallLimit,
                         validateOnlyWhenChanged: validateOnlyWhenChanged,
-                        replanMode: scenario.ReplanMode == "partial" ? ReplanMode.Partial : ReplanMode.Full));
+                        replanMode: scenario.ReplanMode == "partial" ? ReplanMode.Partial : ReplanMode.Full),
+                    validatorFactory == null ? new PlanValidator().Validate : validatorFactory(domain));
                 if (scenario.Rewards != null && scenario.Rewards.Count > 0)
                 {
                     _result.Returns = new List<ExpectedPlanReturns>();
