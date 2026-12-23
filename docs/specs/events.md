@@ -144,6 +144,18 @@ the core uses no exceptions.
   raised from the converted payload, and a handler's exception aborts the native call and is rethrown
   unchanged. `PlanDecided` is raised by the adapter from the returned result (no native subscription
   needed). `PlannerParityTests` compares the event sequences with the C# planner's.
+- **Agent, queue and channel events (#68).** `htn::Agent` publishes `ticked()` (`htn::AgentTickResult`),
+  `plan_changed()` (`htn::PlanChange`), `stopped()` (`htn::AgentStopReason`) and `blackboard_changed()`
+  (the snapshot, a state the agent reuses), `htn::PlanningQueue` publishes `frame_processed()` and
+  `htn::SharedFactChannel` `fact_raised()`, with the C# agent's order and presence rule (a payload is
+  built only when the event has subscribers at the moment it would be raised). A handler that must stop
+  the call calls `Agent::abort_tick(code)`, `PlanningQueue::abort_frame(code)` or
+  `SharedFactChannel::abort_raise(code)`: the call fails with `Status::Callback` after that invocation
+  (later fact subscribers are skipped), at the step where the C# exception would leave it. C ABI 8:
+  `htn_agent_subscribe`, `htn_queue_subscribe` and `htn_channel_subscribe` with the kinds
+  `HTN_AGENT_EVENT_*`, `HTN_QUEUE_EVENT_FRAME_PROCESSED` and `HTN_CHANNEL_EVENT_FACT_RAISED`, the payload
+  views `htn_tick_result`, `htn_plan_change`, `htn_queue_frame` and `htn_shared_fact`; a negative return
+  stops the call ([native](native.md) rule 21d).
 
 ### Unreal
 

@@ -12,7 +12,9 @@ behavior in [events](events.md)), and the method selection strategies with a rep
 seeded `System.Random` (#64, behavior in [planning](planning.md)), and the full planner with its strategy,
 decomposition records with candidates and failed methods, events, trace and planning cost (#65, behavior
 in [planning](planning.md) and [events](events.md)), and the executable plan with its two-level validation
-(#66, behavior in [execution](execution.md)). It covers the `native/` layout and CMake build,
+(#66, behavior in [execution](execution.md)), and the agent loop with actions driven through engine
+callbacks, shared fact channels, planning queues and authority (#68, behavior in [execution](execution.md)
+and [networking](networking.md), immediate full replanning only). It covers the `native/` layout and CMake build,
 world values of the four kinds with every condition and effect operator, interned strings, a world
 state with an undo log of nested trials, conditions and named constraints with their library,
 evaluation and unsatisfied-condition report, effects and named effect sets with their library,
@@ -23,9 +25,9 @@ method backtracking, a strategy, records, statistics, a trace and planning cost,
 with its cursor and the validation of the remaining plan, events with C ABI subscriptions, the depth-first, random and declared heuristic strategies
 and strategies written in an engine's language, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
 Unreal adapter module that compiles the core with UBT (#150, engine note below), and the
-per-platform build matrix with what was verified. The rest of the core (#67 onward: actions, the
-agent, the cost-ordered strategy and branch and bound of #73), replacing the C# core inside the agent
-(#68), and the Godot adapter are out of scope.
+per-platform build matrix with what was verified. Partial replanning and the replan policies (#74), the
+cost-ordered strategy and branch and bound (#73), replacing the C# agent inside `HtnAgentBehaviour` (after
+#74), the engine action layers (#67 for Unreal's UObject actions) and the Godot adapter are out of scope.
 
 ## Concepts
 
@@ -68,7 +70,7 @@ native/
   core/include/htn/       api.hpp status.hpp operators.hpp value.hpp text.hpp string_pool.hpp
                           world_state.hpp free_logic.hpp conditions.hpp constraints.hpp effects.hpp
                           stable_id.hpp domain.hpp builder.hpp validation.hpp planner.hpp
-                          events.hpp strategies.hpp planning_cost.hpp execution.hpp
+                          events.hpp strategies.hpp planning_cost.hpp execution.hpp agent.hpp
   core/src/               one .cpp per header except api.hpp, status.hpp and events.hpp
                           (header-only); stable_id_tables.inc (generated)
   capi/include/htn/htn.h  the C ABI
@@ -250,6 +252,21 @@ native/
     must fail the call. `htn/planning_cost.hpp` sums them in `htn::PlanningCostRecorder` and formats
     `htn::PlanningCost` with the C# text.
 
+### Agent
+
+17d. `htn/agent.hpp` has the agent loop of #22 to #24 with immediate full replanning ([execution](execution.md)
+    "Native agent"): `htn::Agent` (create, tick, roots, requests, resume, dispose, listeners, events
+    `ticked`, `plan_changed`, `stopped` and `blackboard_changed`, `abort_tick` for a handler that must fail
+    the tick), `htn::ActionRegistry` (action IDs to engine callbacks, the C# ID pattern and messages; it is
+    the validator's action catalog), `htn::ActionExecution`, `htn::SharedFactChannel`,
+    `htn::PlanningQueue` with an injectable clock, `htn::AgentOptions` and the authority as a value or a
+    callback. Actions stay in the engine: the core calls one function per action ID in the phases Rent,
+    Start, Tick, End, Abort and Return, in the order the C# `ActionExecution` and `ActionInstancePool` are
+    driven, and the engine keeps the instance pool. The agent plans with a planner it does not own and
+    reads and writes a blackboard it does not own; every callback gets the agent's call context. A tick
+    that neither replans nor changes anything allocates nothing after warm-up
+    (`Tick_WarmIdleTick_DoesNotAllocate`, `Capi_AgentTick_WarmIdleTick_DoesNotAllocate`).
+
 ### C ABI
 
 18. Every argument is blittable: integers, doubles, pointers and plain structs passed by pointer.
@@ -305,7 +322,22 @@ native/
 21. Builders, states, planners, reports, strategies, executable plans and validations are single-owner;
     a domain must outlive its states, planners, reports, executable plans and validations, and its
     free-logic user pointers must outlive every domain that includes it. `htn_abi_version` returns
-    `HTN_ABI_VERSION` (7; 6 was #65, 5 #64, 4 #62, 3 #61, 2 #60, 1 the skeleton of #146). ABI 7 (#66)
+    `HTN_ABI_VERSION` (8; 7 was #66, 6 #65, 5 #64, 4 #62, 3 #61, 2 #60, 1 the skeleton of #146). ABI 8 (#68)
+    added the agent, actions, channels and queues (rule 21d): `htn_actions_create`, `_destroy`, `_add`,
+    `_count`, `_find`, `_last_error`, `_last_error_message`; `htn_agent_create`, `_destroy`, `_dispose`,
+    `_tick`, `_result`, `_get_info`, `_plan`, `_roots`, `_set_roots`, `_request_replan`, `_resume`,
+    `_set_authority`, `_note_external_change`, `_listen`, `_stop_listening`, `_subscribe`, `_unsubscribe`,
+    `_last_error`, `_last_error_message`; `htn_channel_create`, `_destroy`, `_raise`, `_subscribe`,
+    `_unsubscribe`, `_last_error`, `_last_error_message`; `htn_queue_create`, `_destroy`, `_process_frame`,
+    `_pending_count`, `_is_queued`, `_failed_agent`, `_subscribe`, `_unsubscribe`, `_last_error`,
+    `_last_error_message`; the structs `htn_action_call` (24 bytes), `htn_agent_info` (40),
+    `htn_queue_frame` (16) and the views `htn_tick_result` (56 bytes plus 4 pointers), `htn_plan_change`
+    (16 plus 4), `htn_shared_fact` (24 plus 2) and `htn_agent_options` (8 plus 6); the callbacks
+    `htn_action_fn`, `htn_authority_fn` and `htn_clock_fn`; the codes `HTN_STATUS_*`, `HTN_EXECUTION_*`,
+    `HTN_STOP_*`, `HTN_TRIGGER_*`, `HTN_ACTION_*`, the event kinds `HTN_AGENT_EVENT_*`,
+    `HTN_QUEUE_EVENT_FRAME_PROCESSED` and `HTN_CHANNEL_EVENT_FACT_RAISED` (events reuse `htn_event_fn`),
+    and the arguments `HTN_ARG_STALL_LIMIT`, `_MAX_PLANS_PER_FRAME`, `_MAX_MILLISECONDS_PER_FRAME` and
+    `_SHARED_FACT_KEY` (30 to 33); no existing function or struct changed. ABI 7 (#66)
     added the executable plan and the plan validation (rule 21c): `htn_executable_plan_create`, `_copy`,
     `_destroy`, `_assign`, `_assign_planner`, `_advance`, `_start_current`, `_cursor`, `_tasks`,
     `_records`, `_candidates`, `_remaining_records`, `_is_opened`, `_last_error`, `_last_error_message`,
@@ -326,7 +358,7 @@ native/
     ABI 4 replaced the incremental domain (`htn_domain_create`, `_intern_*`, `_add_*`,
     `htn_primitive_add_*`, `htn_method_add_*`, `htn_domain_last_error*`, freezing by the first state
     or planner) with a builder and an immutable domain, made roots `htn_task_ref`s, and added stable
-    IDs, task queries, validation and `htn_state_find_key`. The ABI has 178 functions (153 in ABI 6, 142 in ABI 5, 126 in ABI 4):
+    IDs, task queries, validation and `htn_state_find_key`. The ABI has 221 functions (178 in ABI 7, 153 in ABI 6, 142 in ABI 5, 126 in ABI 4):
     - stable IDs: `htn_stable_id_from_name`, `htn_stable_id_qualify`;
     - builder: `htn_builder_create` (name, optional ID; NULL for a blank name), `_destroy`,
       `_intern_key`, `_intern_string`, `_add_constraint`, `_add_constraint_callback`,
@@ -363,6 +395,7 @@ native/
       indices), `_records`, `_candidates`, `_planned_roots`, `_state`, `_subscribe`, `_unsubscribe`,
       `_last_error`, `_last_error_message`;
     - executable plans and validation (ABI 7): the 25 functions above;
+    - actions, agents, channels and queues (ABI 8): the 43 functions above;
     - planning cost (ABI 6): `htn_cost_recorder_create`, `_destroy`, `_attach`, `_detach`, `_reset`,
       `_snapshot`, `htn_planning_cost_text_utf8`;
     - strategies (ABI 5): `htn_strategy_create_depth_first`, `_create_random` (seed),
@@ -415,6 +448,24 @@ native/
     `htn_validation_keys` copy the report (String actuals are ids of `htn_validation_state`, the simulated
     state reaching the violation, read-only until the next validation). A warm validation handle validates
     without allocating (`Capi_ValidatePlan_WarmedUp_DoesNotAllocate`).
+
+21d. An actions handle (`htn_actions`) holds an `htn::ActionRegistry` whose callbacks forward each call
+    (`htn_action_call`: phase, primitive, action index, terminal status, tick index) to the C function
+    given with `htn_actions_add` and its `user`, with the agent's call context; a Tick call writes the
+    status. An agent handle (`htn_agent`) holds the core agent, three `htn_validation` handles the agent
+    validates into (so a tick result's or plan change's `violation` is read with
+    `htn_validation_violation`, `_conditions`, `_keys` and `_state`), the two plan handles of the
+    plan-change payload, and its subscriptions. `htn_agent_create` takes the id, planner, actions,
+    blackboard, roots, `htn_agent_options` (stall limit, validation mode, a goal evaluated on the
+    blackboard as free logic through `htn_check_fn`, the queue, the authority function) and the call
+    context, and on failure writes the error and the core message to caller buffers. `htn_agent_result`
+    copies the view of the last tick (task, status, trigger, aborted task, stop reason, flags, planned and
+    remaining tasks, message, violation), valid until the next tick. A handler of an agent event that
+    returns a negative value stops the tick after it with `HTN_ERR_CALLBACK`, as a frame handler stops
+    `htn_queue_process_frame` and a fact handler stops `htn_channel_raise`. `htn_queue_failed_agent` names
+    the agent whose planning failed in the last frame, so an adapter rethrows from that agent's sink. A
+    queue may be destroyed before its agents (they plan immediately afterwards), a channel before its
+    listeners.
 
 ### Callbacks
 
@@ -616,8 +667,12 @@ apply), and none for the strategies (D-C9-1 to D-C9-4 and D-C11-1 to D-C11-3 app
 strategy reproduces the C# core's generator, so D-C9-2 holds for every engine alike). None for the
 planner, its records, events, trace and cost (#65: D-C10-* and D-C12-* of #16 and #18 apply as in the C#
 core; the native duration comes from the core's steady clock, a measurement, not a behavior). The core
-still lacks features the C# core has (execution and lambda actions, the agent and its events, the
-cost-ordered strategy and branch and bound); they arrive with the native-core issues from #67 onward.
+still lacks features the C# core has (lambda actions, partial replanning and the replan policies, the
+cost-ordered strategy and branch and bound); they arrive with #74 and #73. None for the agent, its actions,
+shared facts, the planning queue and authority (#68: the divergences of #21 to #24 apply as in the C#
+core; a native blackboard holds only the keys its domain interned, so an adapter whose engine blackboard
+holds other keys counts their writes as changes with `htn_agent_note_external_change` and keeps such facts
+on its side, and the queue's default clock is the core's steady clock, a measurement).
 None for the executable plan and its validation (#66: D-C13-1, D-C13-2 and D-C14-1 to D-C14-3 of #19 and
 #20 apply as in the C# core; the native core keeps the simulated state as the violation's snapshot, since
 nothing writes it after the first violation). `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its

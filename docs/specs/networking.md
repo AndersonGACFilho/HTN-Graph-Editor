@@ -67,3 +67,16 @@ libraries come with multiplayer (v2.1).
   `LocalAuthority.Instance`), `HtnAgent.HadAuthority`, `AgentTickResult.SkippedWithoutAuthority` and
   `ReplanTrigger.AuthorityGained`. The component that picks an authority from the GameObject comes
   with #26; an authority backed by Netcode for GameObjects comes with v2.1.
+
+### Native
+
+The native core's agent ([execution](execution.md) "Native agent", #68) keeps rules 1 to 9. Authority is
+a plain value the engine writes before ticks (`htn::Agent::set_authority`, true until written: the C#
+`LocalAuthority`), or an `htn::AuthorityCallback` read once per tick right after the counter and once per
+dequeued agent in `process_frame`, exactly where the C# agent and queue read `IAuthority.HasAuthority`; a
+negative answer is `Status::Callback` (rule "an authority that throws"). The core has no mutable static or
+global state (native rule 3; the Unreal copy is checked by `check_no_mutable_statics.sh`): a world is an
+`htn::SharedFactChannel`, an `htn::PlanningQueue` and the agents an engine creates over them, so two worlds
+never share anything (`TwoWorlds_*` native cases). The blackboard is the engine's `htn::WorldState`; the
+core writes it only from shared facts and `PlanAndExecute` effects, and actions write it through the engine
+(rule 8). C ABI 8: `htn_agent_set_authority`, `htn_agent_options.authority`.

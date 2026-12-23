@@ -6,7 +6,8 @@ How an agent holds and runs a plan: the executable plan with its cursor and open
 the two-level validation of the remaining plan (#20), the actions that run primitive tasks (#21),
 the agent tick loop (#22), and shared facts with the planning queue (#23). Authority (#24),
 partial replanning (#35) and the replan policy (#36) extend this file; the native core's executable
-plan and validation with their Unity and Unreal adapters (#66) are in the engine notes.
+plan and validation with their Unity and Unreal adapters (#66), and its agent, actions, shared facts and
+planning queue with their adapters (#68), are in the engine notes.
 
 ## Concepts
 
@@ -395,6 +396,69 @@ added (D-C13-1, D-C13-2 and D-C14-1 to D-C14-3 apply as in the C# core).
   validators, every plan and blackboard the agent validates while running each of the 15 conformance
   fixtures that assert `INFEASIBLE_TASK` or `UNJUSTIFIED_METHOD`. The agent (`HtnAgent`,
   `HtnAgentBehaviour`) still validates with the C# core until #68.
+
+### Native agent
+
+The native core (`native/core/include/htn/agent.hpp`, [native](native.md) rule 17d) runs the agent of
+"Actions", "Agent tick", "Shared facts" and "Planning queue" above, and the authority of
+[networking](networking.md), with immediate full replanning: the C# `HtnAgent` with `ReplanMode.Full` and
+`ImmediateReplanPolicy` (#68). Partial replanning and the replan policies stay in the C# core until #74,
+so the tick results carry no `Replan` record and no `PolicyOutcome`. Nothing here is new behavior: the
+divergences of #21 to #24 apply as in the C# core.
+
+1. **Construction.** `htn::Agent::create(id, planner, actions, blackboard, roots, options, context, ...)`
+   copies the roots and walks every compound and primitive reachable from them in the C# order (a stack
+   of the roots in order, then each compound's methods' subtasks in port order), collecting the
+   primitives whose action ID is unbound or not in the `htn::ActionRegistry`; any is
+   `Status::InvalidOperation` with `Primitive tasks [<ids>] have no action or use action ids that are not
+   registered: [<action ids>].` (an unbound action prints `none`). A stall limit below 1 is
+   `Status::Argument` (`ArgumentKind::StallLimit`, `Stall limit must be at least 1, got <value>.`). A root
+   with index -1 (a task of an unknown type) is skipped there and fails the first plan. The agent resolves
+   each reachable primitive's action index once, so ticks never look an ID up.
+2. **Tick order.** `tick` follows rules 6 to 13 of "Agent tick" step for step with the C# agent's fields
+   (pending request, failed plan, cut plan, queued trigger and violation, stored plan and version, standing
+   violation): count, authority (the callback, or the value written with `set_authority`), observe (the
+   blackboard's version plus the external changes the adapter noted; the snapshot event only with
+   subscribers, into a reused state), goal, stored plan or queue or decide (pending request, plan complete,
+   validation when due), enqueue or replan, execute one step, stall, report. A stopped agent returns its
+   stop reason and message (`Stalled after 0 failing ticks.` once stalled, as the C# agent words it)
+   without counting or raising anything.
+3. **Actions.** The core drives each execution as C# `ActionExecution` and `ActionInstancePool` are
+   driven, through the action's callback: Rent before the first tick of an execution, Start once, Tick
+   (Running, Success or Failure; another value is `Status::InvalidOperation`, `Action '<id>' returned
+   undefined status <n>.`), End with the terminal status, Abort when a running execution is interrupted
+   (an execution that never started is dropped without a call), and Return after End or Abort. On Success
+   the primitive's `PlanAndExecute` effect sets are applied to the blackboard, then the plan advances; on
+   Failure the plan is kept as the failed plan and `ActionFailed` is requested for the next tick. The
+   engine keeps the pool; the call context names the agent.
+4. **Errors.** A planner, validation, goal, effect or free-logic error, a negative callback result
+   (`Status::Callback`, the value in `ErrorInfo::a`) and a handler that called `abort_tick` return from
+   `tick` at the step where the C# agent's exception would leave it, with the same fields set, so the next
+   tick continues as the C# agent does. `tick` from inside the agent's own tick is `Status::Reentrant`;
+   any call after `dispose` is `Status::InvalidOperation`.
+5. **Violations.** The agent validates into one of three `htn::PlanValidation` buffers, never into the one
+   holding the standing or the queued violation, so a violation reported ticks after it was found (a
+   queued replan adopted later) is still intact. Tick results and plan changes point at the buffer; they
+   are valid until the next tick.
+6. **Shared facts.** `listen_to(channel, keys)` writes a fact unless the filter excludes its key, the
+   domain does not know its key, or the blackboard already holds a strictly equal value (a String compared
+   by text); a String value travels as text and is interned into each listening blackboard. Raising never
+   plans or ticks. A native blackboard holds only the keys its domain interned, so an adapter whose engine
+   blackboard holds other keys handles those facts on its side and reports the writes with
+   `note_external_change`.
+7. **Planning queue.** `htn::PlanningQueue::make(max_plans, max_milliseconds, clock)` checks the budget
+   (`Max plans per frame must be at least 1, got <value>.`, `Max milliseconds per frame must be finite and
+   non-negative, got <value>.`); `process_frame` dequeues in FIFO order (tickets, so a removed and re-added
+   agent goes to the back), drops agents stopped, disposed or without authority, plans each from its
+   current blackboard with its own call context, stops after the plan count or once the clock (100 ns
+   ticks) passed the time budget, and raises `frame_processed`; a planning error names the agent
+   (`failed_agent`) and restores its queued trigger as a pending request, as the C# queue does. A queue
+   destroyed before its agents detaches them.
+8. **Allocation.** A tick that neither replans nor changes anything allocates nothing after warm-up:
+   plans are shared values, the result is a member, the snapshot state and validation buffers are
+   reused.
+9. **C ABI 8.** `htn_actions_*`, `htn_agent_*`, `htn_channel_*` and `htn_queue_*` ([native](native.md)
+   rule 21d).
 
 ### Unreal
 
