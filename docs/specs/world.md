@@ -237,11 +237,11 @@ cores through the Unity adapter.
   a closed trial or trial id 0 returns `InvalidOperation` (`The trial is not open`), closing a trial
   that is not the innermost returns `InvalidOperation` (`Trials must be disposed in reverse order of
   creation`) and changes nothing. A `Trial` closed out of order by its destructor stays open.
-- **Keys.** A key is interned once in the domain and used as a dense id; a state has one slot per
-  domain key. Any UTF-8 text is a key, the empty one included, and keys compare byte for byte, so
+- **Keys.** A key is interned once, while the domain is built, as a dense id; a state has one slot
+  per domain key. Any UTF-8 text is a key, the empty one included, and keys compare byte for byte, so
   keys differing in case are distinct (rule 25). Entries and text order keys as C#'s ordinal
   comparison does (UTF-16 code units: characters above U+FFFF sort before U+E000 to U+FFFF).
-- **Strings.** A domain interns its String literals before it freezes (ids `0..N-1`). A state
+- **Strings.** A domain interns its String literals while it is built (ids `0..N-1`). A state
   interns any other text it receives into its own append-only overflow pool (ids `N` and up),
   looking in the domain first, so equal text has equal id within a state and String `=` is id
   equality; content equality and text compare overflow strings by text. Text is UTF-8, compared

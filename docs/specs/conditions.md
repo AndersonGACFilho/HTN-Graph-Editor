@@ -168,10 +168,9 @@ The native core (`native/core`, namespace `htn`, [native](native.md)) implements
 26 with the same results, reports and messages as the C# core (#61);
 `HtnGraph.Tests.Native.ConditionEffectParityTests` evaluates the worked examples (rules 1 to 3, 6,
 7, 12 and 21, the builder, the libraries and the errors) in both cores through the Unity adapter.
-Not yet native: the domain's merge of equal definitions under one name (rule 23's
-`Two different constraints named '<name>'`, #11) and the builder overloads and `Include` of rule 24
-(#12) arrive with the native domain builder; until then a native domain's constraint library is a
-plain library (rule 14). Rule 25 concerns the editor, HDDL and learning layers.
+The domain's merge of equal definitions under one name (rule 23's `Two different constraints named
+'<name>'`, #11) and the builder overloads and `Include` of rule 24 (#12) are native since #62
+([domain](domain.md) Native engine note). Rule 25 concerns the editor, HDDL and learning layers.
 
 - **Types.** `htn::Condition` (an interned key id, `htn::ConditionOp`, an `htn::Value` whose String
   is a literal id of the domain), made by `htn::make_condition`; `htn::ConditionListBuilder`;
@@ -179,8 +178,8 @@ plain library (rule 14). Rule 25 concerns the editor, HDDL and learning layers.
   logic); `htn::ConstraintLibrary`; `htn::Unsatisfied` (constraint id, condition index or `-1` for
   free logic, the actual value when present); `htn::are_satisfied`, `htn::find_unsatisfied`,
   `htn::find_unsatisfied_keys` over a library and a list of constraint ids; `htn::FreeLogicOrigin`
-  (`free_logic.hpp`). A domain owns one constraint library; methods and primitives reference its
-  constraints by id.
+  (`free_logic.hpp`). A built domain owns one constraint library; methods and primitives reference
+  its constraints by id.
 - **Builder.** Without exceptions, `htn::ConditionListBuilder` creates each condition at once (rule
   9), keeps the first failure and ignores every later call; `Constraint::make(name, builder)`
   reports that failure before checking the name, as `Named` propagates the faulty call's exception

@@ -351,3 +351,65 @@ report (#38) and the logs share.
 - Validation types: `DomainValidator`, `ValidationReport`, `ValidationIssue`,
   `ValidationSeverity`, `ValidationElementKind`, `ValidationCodes`, `IActionIdCatalog` and
   `IDomainValidationRule`; the built-in rules are internal classes, one per file.
+
+### Native
+
+The native core (`native/core`, namespace `htn`, [native](native.md)) implements rules 2 to 46 with
+the same IDs, order, problems, report and messages as the C# core (#62);
+`HtnGraph.Tests.Native.DomainParityTests` runs every worked example of rules 11, 12, 21 to 30 and 33
+to 39a, every builder problem and the argument errors, as one script against the C# core's
+`DomainBuilder` and against the Unity adapter's `NativeDomainBuilder`, and compares the domains
+(IDs, names, order, libraries), the exception types and messages and the validation reports. The
+native tests port every test of #11, #12 and #13 and the domain tests of #59 with the C# names.
+
+- **Model.** `htn::Domain` (`domain.hpp`) owns every element: `htn::CompoundTask`, `htn::Method`
+  and `htn::PrimitiveTask` in the orders of rule 12 (compounds, primitives and methods each indexed
+  from 0), subtasks as `htn::TaskRef` (kind and index, so reuse and recursion are indices into the
+  same domain), preconditions and invariants as constraint ids and effects as effect set ids of its
+  libraries, the action ID with a `has_action` flag (C# null). It is created whole and never
+  changes, so planners and states on any thread share it. `htn::DomainDefinition` is the C# object
+  graph with object identity as an index (a method attached to two compounds, two primitive objects
+  with one ID), and `Domain::create` applies the C# constructors' checks and rule 12 to it;
+  `get_compound`, `get_primitive` and `get_method` return `NotFound` with the C# lookup message, and
+  `primitive_preconditions_satisfied`, `apply_planning_effects`, `apply_execution_effects`,
+  `is_feasible`, `are_invariants_satisfied` and `collect_feasible_methods` are the C# task members.
+- **Stable IDs.** `htn::StableId` (`stable_id.hpp`): the grammar of rule 2, `from_name` (rule 5) and
+  `qualify` (rule 6) with the C# messages. `from_name` reads UTF-8 and reproduces .NET's
+  `Normalize(FormD)`, the removal of non-spacing marks and `ToLowerInvariant` with two generated
+  tables (`stable_id_tables.inc`, from `native/tools/generate_stable_id_tables.py`): the BMP ranges
+  of category Mn and the BMP code points whose canonical decomposition is an ASCII letter or digit
+  followed by marks only. A code point above U+FFFF reads as a separator, as its two surrogate code
+  units do in C#, and invalid UTF-8 as a separator. The tables come from Unicode 16.0; the C# core
+  uses its runtime's tables, so a mark added to Unicode after the runtime's version can read as a
+  separator there and be dropped here (no worked example is affected).
+- **Builder.** `htn::DomainRecorder` (`builder.hpp`) records declarations call by call, each call
+  returning a `Status` (the C ABI's `htn_builder` is one), and `build()` is the C# `DomainAssembler`:
+  rules 19 to 30 with the problems in the C# order, then `Domain::create`. Constraint and effect set
+  objects (`new_constraint`, `new_opaque_constraint`, ...) are the C# `Constraint` and `EffectSet`
+  instances; `register_*` is `AddConstraint`/`AddEffectSet` (an equal definition under a taken name
+  kept once, a different one a build problem), and `add_*` adds a definition as a C#
+  `ConstraintLibrary` would (a taken name is `Argument`, `Duplicate constraint name '<name>'`). The
+  library id `register_*` and `add_*` return is final: the built library starts with the registered
+  names in order of first registration (rule 29). `include` clones a built domain at once into the
+  builder's keys and literals (so the included domain need not outlive the call); free logic is
+  shared, not copied. `htn::DomainBuilder` is the fluent form for C++ code (Unreal, Godot) over the
+  same recorder (`compound(...).method(...).condition(...).action(...).do_action(...)`, inline
+  definitions as `condition(name, [&](ConditionListBuilder& c) { ... })`); since nothing throws, it
+  keeps the first failure, ignores later calls and returns that failure from `build`.
+- **Validation.** `htn::DomainValidator` (`validation.hpp`) runs rules 33 to 39a in order, then
+  additional `htn::ValidationRule`s, into an `htn::ValidationReport` (rules 42 and 43,
+  `issues_for`, `merge`, `to_string`); `htn::ValidationIssue::make` checks blank fields. The action
+  catalog is an `htn::ActionIdCatalog`; `htn::ActionIdSet` holds the registered IDs the engine
+  passes (through the C ABI, a list of IDs). Rule 39's components are found iteratively, so deep
+  recursion chains do not grow the call stack.
+- **Errors.** A build with problems is `Definition` with `problems()` in order and the formatted
+  message (`Domain definition is invalid:` and one `- <problem>` line each); argument errors carry
+  `ErrorInfo::argument` naming the C# parameter (`name`, `constraintName`, `effectSetName`,
+  `nameOrId`, `compoundNameOrId`, `actionId`, `prefix`, `id`) with `Name must not be blank`; a second
+  action is `InvalidOperation` (`Primitive '<name>' already has an action`); any call after
+  `build()` is `Frozen` (`The builder has already built its domain`). Null arguments, `Task(ITask)`
+  (prebuilt task objects), lambda actions (`Do(tick)`, with the action contract and native
+  execution) and the frozen-compound check have no native counterpart.
+- **Free logic and keys.** Free logic reads keys by id; an included domain's keys get the ids of
+  the including domain, so logic meant to be included looks its keys up by name in the state it
+  receives (`WorldState::symbols()`, `htn_state_find_key`, `NativeStateView.TryGet(string, ...)`).
