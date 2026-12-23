@@ -1,8 +1,10 @@
 namespace HtnGraph.Native
 {
     using System;
+    using System.Collections.Generic;
     using System.Runtime.CompilerServices;
     using HtnGraph.Conditions;
+    using HtnGraph.Domain;
     using HtnGraph.Effects;
 
     /// <summary>
@@ -157,6 +159,55 @@ namespace HtnGraph.Native
             return this;
         }
 
+        /// <summary>
+        /// Builds the native counterpart of a C# core domain with the same IDs, names, conditions and effects:
+        /// every compound in the domain's order with its methods, preconditions, invariants and subtasks, each
+        /// primitive declared at its first use with its action, preconditions and effect sets. The caller owns it.
+        /// </summary>
+        /// <param name="domain">The C# core domain.</param>
+        /// <returns>The native domain.</returns>
+        /// <exception cref="ArgumentNullException">domain is null.</exception>
+        /// <exception cref="NotSupportedException">The domain holds C# free logic, which cannot run in the native core.</exception>
+        public static NativeDomain BuildFrom(HtnGraph.Domain.Domain domain)
+        {
+            if (domain == null)
+            {
+                throw new ArgumentNullException(nameof(domain));
+            }
+
+            using var builder = new NativeDomainBuilder(domain.Name, domain.Id);
+            var declared = new HashSet<string>(StringComparer.Ordinal);
+            foreach (var compound in domain.Compounds)
+            {
+                var compoundBuilder = builder.Compound(compound.Name, compound.Id);
+                if (compound.IsBehavior)
+                {
+                    compoundBuilder.Behavior();
+                }
+
+                foreach (var method in compound.Methods)
+                {
+                    var methodBuilder = compoundBuilder.Method(method.Name, method.Id);
+                    foreach (var precondition in method.Preconditions)
+                    {
+                        methodBuilder.Condition(precondition);
+                    }
+
+                    foreach (var invariant in method.Invariants)
+                    {
+                        methodBuilder.Invariant(invariant);
+                    }
+
+                    foreach (var subtask in method.Subtasks)
+                    {
+                        AddSubtask(methodBuilder, subtask, declared);
+                    }
+                }
+            }
+
+            return builder.Build();
+        }
+
         /// <summary>Resolves every reference and builds the domain; the caller owns it.</summary>
         /// <returns>The domain.</returns>
         /// <exception cref="DomainDefinitionException">Any builder or domain problem, all listed.</exception>
@@ -166,6 +217,38 @@ namespace HtnGraph.Native
             Domain.Build();
             _handedOut = true;
             return Domain;
+        }
+
+        private static void AddSubtask(NativeMethodBuilder methodBuilder, ITask subtask, HashSet<string> declared)
+        {
+            if (subtask is CompoundTask compound)
+            {
+                methodBuilder.Call(compound.Id);
+                return;
+            }
+
+            var primitive = (PrimitiveTask)subtask;
+            if (!declared.Add(primitive.Id))
+            {
+                methodBuilder.UsePrimitive(primitive.Id);
+                return;
+            }
+
+            var primitiveBuilder = methodBuilder.Action(primitive.Name, primitive.Id);
+            if (primitive.ActionId != null)
+            {
+                primitiveBuilder.Do(primitive.ActionId);
+            }
+
+            foreach (var precondition in primitive.Preconditions)
+            {
+                primitiveBuilder.Condition(precondition);
+            }
+
+            foreach (var effectSet in primitive.Effects)
+            {
+                primitiveBuilder.Effect(effectSet);
+            }
         }
 
         /// <summary>Releases the native builder and its domain unless Build handed the domain out.</summary>

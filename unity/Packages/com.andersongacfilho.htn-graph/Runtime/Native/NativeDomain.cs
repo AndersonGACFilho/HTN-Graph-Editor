@@ -132,6 +132,20 @@ namespace HtnGraph.Native
             return key;
         }
 
+        /// <summary>Looks a world state key up by name, without interning it.</summary>
+        /// <param name="name">Key name.</param>
+        /// <param name="key">The key id when found.</param>
+        /// <returns>Whether the domain knows the key.</returns>
+        public bool TryGetKey(string name, out int key)
+        {
+            if (name == null)
+            {
+                throw new ArgumentNullException(nameof(name));
+            }
+
+            return _keyIds.TryGetValue(name, out key);
+        }
+
         /// <summary>
         /// Interns a String literal and returns its id (0 to N-1 in interning order); the same text
         /// gives the same id. String values passed to the Add methods are interned this way.

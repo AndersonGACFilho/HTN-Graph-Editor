@@ -6,6 +6,7 @@ namespace HtnGraph.Native
     using System.Runtime.InteropServices;
     using HtnGraph.Domain;
     using HtnGraph.Planning;
+    using HtnGraph.World;
 
     /// <summary>
     /// A managed strategy registered as a native callback strategy: native indices become the managed
@@ -28,7 +29,7 @@ namespace HtnGraph.Native
         }
 
         /// <summary>Runs the managed strategy and writes its order; returns the order's length.</summary>
-        public int Order(NativeDomain domain, IntPtr state, int compound, IntPtr feasible, int count, int depth, IntPtr order)
+        public int Order(NativeDomain domain, IntPtr state, int compound, IntPtr feasible, int count, int depth, IntPtr order, IReadOnlyWorldState outside)
         {
             if (_input.Length < count)
             {
@@ -49,7 +50,7 @@ namespace HtnGraph.Native
             }
 
             IReadOnlyList<Method> ordered;
-            var view = new NativeReadOnlyWorldState(domain, state);
+            var view = new NativeReadOnlyWorldState(domain, state, outside);
             try
             {
                 ordered = _strategy.OrderMethods(task, _feasible.ToArray(), depth, view);

@@ -14,9 +14,9 @@ namespace HtnGraph.Native
         }
 
         /// <summary>Runs the score on a read-only view of the native state, valid only during the call.</summary>
-        public double Evaluate(NativeDomain domain, IntPtr state)
+        public double Evaluate(NativeDomain domain, IntPtr state, HtnGraph.World.IReadOnlyWorldState outside)
         {
-            var view = new NativeReadOnlyWorldState(domain, state);
+            var view = new NativeReadOnlyWorldState(domain, state, outside);
             try
             {
                 return _score(view);

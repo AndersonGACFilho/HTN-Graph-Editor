@@ -62,5 +62,8 @@ namespace HtnGraph.Native
 
         /// <summary>A strategy's order is not a permutation of the feasible methods.</summary>
         MethodOrdering = -17,
+
+        /// <summary>A root is neither a primitive nor a compound (index -1); the planner reached it.</summary>
+        UnknownTaskType = -18,
     }
 }
