@@ -36,7 +36,7 @@ extern "C" {
 #endif
 
 /** Version of this ABI; bumped on every incompatible change. */
-#define HTN_ABI_VERSION 7
+#define HTN_ABI_VERSION 8
 
 typedef struct htn_builder htn_builder;
 typedef struct htn_domain htn_domain;
@@ -47,6 +47,10 @@ typedef struct htn_strategy htn_strategy;
 typedef struct htn_cost_recorder htn_cost_recorder;
 typedef struct htn_executable_plan htn_executable_plan;
 typedef struct htn_validation htn_validation;
+typedef struct htn_actions htn_actions;
+typedef struct htn_agent htn_agent;
+typedef struct htn_channel htn_channel;
+typedef struct htn_queue htn_queue;
 
 /** Status codes. */
 enum {
@@ -137,7 +141,11 @@ enum {
     HTN_ARG_DEPTH = 26,              /* a record's depth (C# depth) */
     HTN_ARG_FAILED = 27,             /* a record's failed count outside [0, candidates] */
     HTN_ARG_DECOMPOSITIONS = 28,     /* a record ending beyond an executable plan's tasks (C# decompositions) */
-    HTN_ARG_REMAINING_DECOMPOSITIONS = 29 /* a record ending beyond the remaining tasks (remainingDecompositions) */
+    HTN_ARG_REMAINING_DECOMPOSITIONS = 29, /* a record ending beyond the remaining tasks (remainingDecompositions) */
+    HTN_ARG_STALL_LIMIT = 30, /* an agent's stall limit below 1 (C# stallLimit); the value in htn_error.a */
+    HTN_ARG_MAX_PLANS_PER_FRAME = 31, /* a queue's plans per frame below 1 (C# maxPlansPerFrame) */
+    HTN_ARG_MAX_MILLISECONDS_PER_FRAME = 32, /* a queue's negative or NaN time budget (C# maxMillisecondsPerFrame) */
+    HTN_ARG_SHARED_FACT_KEY = 33 /* a blank shared fact key (C# key) */
 };
 
 /** Task kinds of htn_task_ref. A root with index -1 is a task of an unknown type (C# a task that is
@@ -160,6 +168,39 @@ enum {
 
 /** Kinds of a plan violation (C# PlanViolationKind; fixtures write INFEASIBLE_TASK and UNJUSTIFIED_METHOD). */
 enum { HTN_VIOLATION_INFEASIBLE_TASK = 0, HTN_VIOLATION_UNJUSTIFIED_METHOD = 1 };
+
+/** Agents (ABI 8): action statuses (C# TaskStatus), execution states (C# ActionExecutionState), stop reasons
+ * (C# AgentStopReason), replan triggers (C# ReplanTrigger), the phases of an action call, and the events of
+ * agents, queues and channels (htn_agent_subscribe, htn_queue_subscribe, htn_channel_subscribe). */
+enum { HTN_STATUS_RUNNING = 0, HTN_STATUS_SUCCESS = 1, HTN_STATUS_FAILURE = 2 };
+enum { HTN_EXECUTION_NOT_STARTED = 0, HTN_EXECUTION_RUNNING = 1, HTN_EXECUTION_ENDED = 2, HTN_EXECUTION_ABORTED = 3 };
+enum { HTN_STOP_GOAL_REACHED = 0, HTN_STOP_NO_PLAN = 1, HTN_STOP_STALLED = 2 };
+enum {
+    HTN_TRIGGER_NO_PLAN = 0,
+    HTN_TRIGGER_PLAN_COMPLETED = 1,
+    HTN_TRIGGER_ACTION_FAILED = 2,
+    HTN_TRIGGER_INFEASIBLE_TASK = 3,
+    HTN_TRIGGER_UNJUSTIFIED_METHOD = 4,
+    HTN_TRIGGER_REQUESTED = 5,
+    HTN_TRIGGER_ROOT_TASKS_CHANGED = 6,
+    HTN_TRIGGER_AUTHORITY_GAINED = 7
+};
+enum {
+    HTN_ACTION_RENT = 0,
+    HTN_ACTION_START = 1,
+    HTN_ACTION_TICK = 2,
+    HTN_ACTION_END = 3,
+    HTN_ACTION_ABORT = 4,
+    HTN_ACTION_RETURN = 5
+};
+enum {
+    HTN_AGENT_EVENT_TICKED = 0, /* payload: htn_tick_result */
+    HTN_AGENT_EVENT_PLAN_CHANGED = 1, /* payload: htn_plan_change */
+    HTN_AGENT_EVENT_STOPPED = 2, /* payload: int32_t stop reason */
+    HTN_AGENT_EVENT_BLACKBOARD_CHANGED = 3, /* payload: htn_state (the snapshot; copy it to keep it) */
+    HTN_QUEUE_EVENT_FRAME_PROCESSED = 4, /* payload: htn_queue_frame */
+    HTN_CHANNEL_EVENT_FACT_RAISED = 5 /* payload: htn_shared_fact */
+};
 
 /** Validation severities (C# ValidationSeverity) and element kinds (C# ValidationElementKind). */
 enum { HTN_SEVERITY_ERROR = 0, HTN_SEVERITY_WARNING = 1, HTN_SEVERITY_INFO = 2 };
@@ -214,7 +255,7 @@ typedef struct htn_primitive_summary {
 
 /** Severity and element kind of a validation issue, 8 bytes. */
 typedef struct htn_issue {
-    int32_t severity;     /* HTN_SEVERITY_* */
+    int32_t severity; /* HTN_SEVERITY_* */
     int32_t element_kind; /* HTN_VALIDATION_* */
 } htn_issue;
 
@@ -235,20 +276,20 @@ typedef struct htn_record {
 /** Details of the last failure, 64 bytes; fields that do not apply are -1 (ids, kinds) or 0. */
 typedef struct htn_error {
     int32_t code;
-    int32_t element;      /* primitive, method or compound index */
+    int32_t element; /* primitive, method or compound index */
     int32_t element_kind; /* HTN_ELEMENT_* */
     int32_t key;
-    int32_t op;           /* HTN_COND_* or HTN_EFFECT_* */
-    int32_t op_kind;      /* HTN_OP_* */
-    int32_t left_kind;    /* operand kinds of HTN_ERR_TYPE */
+    int32_t op; /* HTN_COND_* or HTN_EFFECT_* */
+    int32_t op_kind; /* HTN_OP_* */
+    int32_t left_kind; /* operand kinds of HTN_ERR_TYPE */
     int32_t right_kind;
-    int32_t group;        /* constraint or effect set id */
-    int32_t group_kind;   /* HTN_GROUP_* */
-    int32_t argument;     /* HTN_ARG_* of HTN_ERR_ARGUMENT */
+    int32_t group; /* constraint or effect set id */
+    int32_t group_kind; /* HTN_GROUP_* */
+    int32_t argument; /* HTN_ARG_* of HTN_ERR_ARGUMENT */
     int32_t reserved;
-    int64_t a;            /* Int overflow left operand, the code a callback returned, an effect set
-                             type, a source line, or the trial depth before a free-logic effect set */
-    int64_t b;            /* Int overflow right operand, or the trial depth after it */
+    int64_t a; /* Int overflow left operand, the code a callback returned, an effect set
+                  type, a source line, or the trial depth before a free-logic effect set */
+    int64_t b; /* Int overflow right operand, or the trial depth after it */
 } htn_error;
 
 /** A condition `key op expected`, 24 bytes. */
@@ -271,17 +312,17 @@ typedef struct htn_effect {
 /** One entry of an unsatisfied-condition report, 32 bytes. */
 typedef struct htn_unsatisfied {
     int32_t constraint; /* constraint id */
-    int32_t condition;  /* index of the failed condition in the constraint; -1 for free logic */
-    int32_t key;        /* key of the failed condition; -1 for free logic */
+    int32_t condition; /* index of the failed condition in the constraint; -1 for free logic */
+    int32_t key; /* key of the failed condition; -1 for free logic */
     int32_t has_actual; /* 1 when the key was present (its value in `actual`), 0 when missing */
-    htn_value actual;   /* String ids are those of the evaluated state */
+    htn_value actual; /* String ids are those of the evaluated state */
 } htn_unsatisfied;
 
 /** Shape of a constraint or effect set, 24 bytes. */
 typedef struct htn_group_info {
-    int32_t count;       /* conditions or effects; 0 for free logic */
-    int32_t opaque;      /* 1 for free logic, 0 for data */
-    int32_t type;        /* HTN_EFFECT_TYPE_* of an effect set; 0 for a constraint */
+    int32_t count; /* conditions or effects; 0 for free logic */
+    int32_t opaque; /* 1 for free logic, 0 for data */
+    int32_t type; /* HTN_EFFECT_TYPE_* of an effect set; 0 for a constraint */
     int32_t origin_kind; /* HTN_LOGIC_* of free logic; -1 for data */
     int32_t source_line; /* line of a lambda; 0 otherwise */
     int32_t reserved;
@@ -289,13 +330,13 @@ typedef struct htn_group_info {
 
 /** Payload of HTN_EVENT_PLAN_BUILT (C# PlanningStats): a view valid only during the callback. */
 typedef struct htn_planning_stats {
-    int64_t duration_ticks;           /* 100 ns ticks (C# TimeSpan ticks) */
+    int64_t duration_ticks; /* 100 ns ticks (C# TimeSpan ticks) */
     int32_t feasible_count;
     int32_t tried_count;
     int32_t backtracks;
     int32_t max_depth;
-    const int32_t* feasible_methods;  /* method indices of every expansion, in expansion order */
-    const int32_t* tried_methods;     /* method indices, in attempt order */
+    const int32_t* feasible_methods; /* method indices of every expansion, in expansion order */
+    const int32_t* tried_methods; /* method indices, in attempt order */
 } htn_planning_stats;
 
 /** Payload of HTN_EVENT_PLAN_DECIDED: the returned records and their candidate pool, valid only during the
@@ -319,13 +360,13 @@ typedef struct htn_infeasible {
 /** Payload of HTN_EVENT_TRACE_RECORDED (C# PlanningTraceEntry): a view valid only during the callback.
  * Fields that do not apply to the kind are -1 or empty. */
 typedef struct htn_trace_entry {
-    int32_t kind;            /* HTN_TRACE_* */
+    int32_t kind; /* HTN_TRACE_* */
     int32_t depth;
-    htn_task_ref task;       /* root, compound or primitive (index -1 for a root of an unknown type) */
-    int32_t method;          /* METHOD_APPLIED, METHOD_FAILED */
-    int32_t start;           /* PRIMITIVE_PLANNED: plan index; METHOD_APPLIED: span start */
-    int32_t end;             /* METHOD_APPLIED: span end */
-    int32_t feasible_count;  /* COMPOUND_EXPANDED */
+    htn_task_ref task; /* root, compound or primitive (index -1 for a root of an unknown type) */
+    int32_t method; /* METHOD_APPLIED, METHOD_FAILED */
+    int32_t start; /* PRIMITIVE_PLANNED: plan index; METHOD_APPLIED: span start */
+    int32_t end; /* METHOD_APPLIED: span end */
+    int32_t feasible_count; /* COMPOUND_EXPANDED */
     int32_t offered_count;
     int32_t infeasible_count;
     int32_t condition_count; /* PRIMITIVE_REJECTED: failed preconditions; COMPOUND_EXPANDED: all infeasible methods' */
@@ -373,6 +414,78 @@ typedef struct htn_violation {
     int32_t reserved;
 } htn_violation;
 
+/** One call of an engine action (ABI 8), 24 bytes. */
+typedef struct htn_action_call {
+    int32_t phase; /* HTN_ACTION_* */
+    int32_t task; /* the primitive being executed */
+    int32_t action; /* the action's index in the registry */
+    int32_t status; /* HTN_ACTION_END: the terminal status; otherwise HTN_STATUS_RUNNING */
+    int64_t tick_index; /* the agent tick making the call (C# AgentContext.TickIndex); 0 outside a tick */
+} htn_action_call;
+
+/** What an agent reports about itself (ABI 8), 40 bytes. */
+typedef struct htn_agent_info {
+    int64_t tick_count;
+    int32_t stop_reason; /* HTN_STOP_*, -1 while running */
+    int32_t waiting_for_planning; /* 1 while queued or holding a plan not yet adopted */
+    int32_t had_authority; /* 1 when the last tick had authority (and before the first) */
+    int32_t disposed;
+    int32_t execution_task; /* the current execution's primitive, -1 when none */
+    int32_t execution_action; /* its action index, -1 when none */
+    int32_t execution_state; /* HTN_EXECUTION_*, -1 when none */
+    int32_t execution_last_status; /* HTN_STATUS_*, -1 before its first tick or when none */
+} htn_agent_info;
+
+/** Payload of HTN_AGENT_EVENT_TICKED and the result of htn_agent_result (C# AgentTickResult): a view valid until
+ * the agent's next tick, root change or destruction; 56 bytes plus 4 pointers. */
+typedef struct htn_tick_result {
+    int64_t tick_index;
+    int32_t task; /* the primitive executed, -1 */
+    int32_t status; /* HTN_STATUS_*, -1 when no action ran */
+    int32_t trigger; /* HTN_TRIGGER_* when a plan was adopted in the tick, -1 otherwise */
+    int32_t aborted_task; /* the primitive whose running action was aborted, -1 */
+    int32_t stop_reason; /* HTN_STOP_* when stopped in the tick or already stopped, -1 */
+    int32_t waiting_for_planning; /* 1 when waiting for the planning queue */
+    int32_t skipped_without_authority; /* 1 when the tick did nothing for lack of authority */
+    int32_t planned_count; /* tasks of the adopted plan (C# PlannedTasks) */
+    int32_t remaining_count; /* tasks still pending (C# RemainingPlan) */
+    int32_t message_length; /* bytes of `message`, 0 when none */
+    int32_t reserved;
+    const int32_t* planned;
+    const int32_t* remaining;
+    const char* message; /* UTF-8, not terminated */
+    const htn_validation* violation; /* read with htn_validation_violation, _conditions, _keys, _state; NULL */
+} htn_tick_result;
+
+/** Payload of HTN_AGENT_EVENT_PLAN_CHANGED (C# PlanChange), valid during the call; 16 bytes plus 4 pointers. The
+ * plans are read with the htn_executable_plan functions (htn_executable_plan_copy keeps one). */
+typedef struct htn_plan_change {
+    int64_t tick_index;
+    int32_t trigger; /* HTN_TRIGGER_* */
+    int32_t unplanned_count;
+    const htn_executable_plan* previous_plan; /* with its cursor where it was cut; empty when there was none */
+    const htn_executable_plan* new_plan; /* empty when planning produced no task */
+    const htn_validation* violation; /* NULL when none */
+    const htn_task_ref* unplanned; /* roots the planner could not plan */
+} htn_plan_change;
+
+/** Payload of HTN_QUEUE_EVENT_FRAME_PROCESSED (C# PlanningQueueFrame), 16 bytes. */
+typedef struct htn_queue_frame {
+    int32_t plans_built;
+    int32_t deferred;
+    int64_t elapsed_ticks; /* 100 ns ticks */
+} htn_queue_frame;
+
+/** A shared fact (C# SharedFact): payload of HTN_CHANNEL_EVENT_FACT_RAISED, valid during the call; 24 bytes plus 2
+ * pointers. A String value travels as `text` (its `value.u.i` is not an id). */
+typedef struct htn_shared_fact {
+    htn_value value;
+    int32_t key_length;
+    int32_t text_length;
+    const char* key; /* UTF-8, not terminated */
+    const char* text; /* UTF-8, not terminated; the String value's text */
+} htn_shared_fact;
+
 /** Free logic of a constraint. Returns 1 when the constraint holds, 0 when not, a negative value to
  * abort the call with HTN_ERR_CALLBACK. Must only read `state` (through htn_state_get; a change of
  * its version is HTN_ERR_INVALID_OPERATION), must not unwind (catch everything), and receives the
@@ -408,6 +521,31 @@ typedef int32_t (*htn_strategy_fn)(const htn_domain* domain, const htn_state* st
  * `context` the plan call's. Returns 0, or a negative value to abort the plan call with HTN_ERR_CALLBACK
  * (the value in htn_error.a; the counterpart of a C# handler that throws). Must not unwind. */
 typedef int32_t (*htn_event_fn)(int32_t kind, const void* payload, void* user, void* context);
+
+/** An engine action (ABI 8): called with the call, the registration's `user` and the agent's call context.
+ * Returns 0, or a negative value to fail the agent call with HTN_ERR_CALLBACK (the counterpart of an action that
+ * throws; the value in htn_error.a). A HTN_ACTION_TICK call writes the status to *out_status (any value other than
+ * an HTN_STATUS_* is reported as an undefined status). Must not unwind. */
+typedef int32_t (*htn_action_fn)(const htn_action_call* call, void* user, void* context, int32_t* out_status);
+
+/** An agent's authority (ABI 8): returns 1 (authority), 0 (none) or a negative value (HTN_ERR_CALLBACK), called
+ * with its `user` and the agent's call context. Must not unwind. */
+typedef int32_t (*htn_authority_fn)(void* user, void* context);
+
+/** A planning queue's monotonic clock in 100 ns ticks (ABI 8). */
+typedef int64_t (*htn_clock_fn)(void* user);
+
+/** The settings of htn_agent_create (C# HtnAgentOptions with immediate full replanning). */
+typedef struct htn_agent_options {
+    int32_t stall_limit; /* at least 1 (HTN_ARG_STALL_LIMIT) */
+    int32_t validate_only_when_changed; /* 1: validate only after a change or an ended action; 0: every tick */
+    htn_check_fn goal; /* the goal, evaluated on the blackboard as free logic; NULL for none */
+    void* goal_user;
+    const char* goal_name; /* the goal's name (NULL: "goal") */
+    htn_queue* planning_queue; /* NULL plans immediately; the queue must outlive the agent or be destroyed first */
+    htn_authority_fn authority; /* NULL reads the value of htn_agent_set_authority (1 until written) */
+    void* authority_user;
+} htn_agent_options;
 
 /** Returns HTN_ABI_VERSION of the loaded library. */
 HTN_API int32_t htn_abi_version(void);
@@ -903,6 +1041,126 @@ HTN_API int32_t htn_cost_recorder_snapshot(const htn_cost_recorder* recorder, ht
  * `replans` is derived from plans_built, not read. */
 HTN_API int32_t htn_planning_cost_text_utf8(const htn_planning_cost* cost, char* buffer, int32_t capacity,
                                             int32_t* out_length);
+
+/* Actions (ABI 8; C# ActionRegistry): one callback per action ID; shared read-only by agents once filled. */
+HTN_API htn_actions* htn_actions_create(void);
+HTN_API void htn_actions_destroy(htn_actions* actions);
+/** Registers `fn` under `action_id`; *out_index receives its index. HTN_ERR_ARGUMENT for a NULL function (no
+ * message) or a malformed ID (HTN_ARG_ACTION_ID, "Action id '<id>' must match <pattern>."), HTN_ERR_INVALID_OPERATION
+ * for a repeated one ("Action id '<id>' is already registered."); details in htn_actions_last_error. */
+HTN_API int32_t htn_actions_add(htn_actions* actions, const char* action_id, htn_action_fn fn, void* user,
+                                int32_t* out_index);
+/** Number of registered IDs, or an error. */
+HTN_API int32_t htn_actions_count(const htn_actions* actions);
+/** The index of `action_id`, -1 when it is not registered, or an error below -1. */
+HTN_API int32_t htn_actions_find(const htn_actions* actions, const char* action_id);
+HTN_API int32_t htn_actions_last_error(const htn_actions* actions, htn_error* out);
+HTN_API int32_t htn_actions_last_error_message(const htn_actions* actions, char* buffer, int32_t capacity,
+                                               int32_t* out_length);
+
+/* Agents (ABI 8; C# HtnAgent with immediate full replanning, single owner). An agent plans with `planner` (one agent
+ * per planner), runs the actions of `actions` and reads and writes `blackboard` (a state of the planner's domain);
+ * all three outlive it. Every callback receives the agent's call context. Failures land in the agent's last error. */
+/** Creates an agent copying `roots`; *out_agent receives it, NULL on failure. On failure *out_error (when not NULL)
+ * receives the details and `message` (capacity bytes, the text rule; NULL with capacity 0 to skip) the core message:
+ * HTN_ERR_ARGUMENT for a stall limit below 1 (HTN_ARG_STALL_LIMIT, "Stall limit must be at least 1, got <value>.")
+ * or a root, blackboard or planner of another domain; HTN_ERR_INVALID_OPERATION ("Primitive tasks [<ids>] have no
+ * action or use action ids that are not registered: [<action ids>].") when a primitive reachable from the roots has
+ * no registered action. */
+HTN_API int32_t htn_agent_create(const char* id, htn_planner* planner, const htn_actions* actions,
+                                 htn_state* blackboard, const htn_task_ref* roots, int32_t root_count,
+                                 const htn_agent_options* options, void* context, htn_agent** out_agent,
+                                 htn_error* out_error, char* message, int32_t capacity, int32_t* out_length);
+/** Disposes the agent (an abort error is dropped), leaves its queue, releases its subscriptions and frees it. */
+HTN_API void htn_agent_destroy(htn_agent* agent);
+/** Aborts the running action, empties the plan, leaves the queue and releases the listeners (C# Dispose). An abort
+ * error is returned and leaves the agent undisposed; a second call does nothing. */
+HTN_API int32_t htn_agent_dispose(htn_agent* agent);
+/** Runs one tick (C# Tick); the result is read with htn_agent_result. An error leaves the agent as the C# agent is
+ * left by the matching exception: planner, validation, goal, effect and free-logic errors, HTN_ERR_CALLBACK from an
+ * action, the authority or an event handler (the value in htn_error.a), HTN_ERR_INVALID_OPERATION for an undefined
+ * action status ("Action '<id>' returned undefined status <n>.") or after dispose (no message), HTN_ERR_REENTRANT
+ * from inside the agent's own tick. */
+HTN_API int32_t htn_agent_tick(htn_agent* agent);
+/** Copies the view of the last tick's result. */
+HTN_API int32_t htn_agent_result(const htn_agent* agent, htn_tick_result* out);
+/** Copies what the agent reports about itself. */
+HTN_API int32_t htn_agent_get_info(const htn_agent* agent, htn_agent_info* out);
+/** Replaces the value of `plan` (a plan handle of the agent's domain) with the agent's current plan. */
+HTN_API int32_t htn_agent_plan(const htn_agent* agent, htn_executable_plan* plan);
+/** Copies the roots, as htn_planner_tasks. */
+HTN_API int32_t htn_agent_roots(const htn_agent* agent, htn_task_ref* out, int32_t capacity, int32_t* out_count);
+/** Replaces the roots (the check of htn_agent_create); the next tick aborts the running action and replans. */
+HTN_API int32_t htn_agent_set_roots(htn_agent* agent, const htn_task_ref* roots, int32_t root_count);
+/** Asks for a replan on the next tick and clears a stop (C# RequestReplan). */
+HTN_API int32_t htn_agent_request_replan(htn_agent* agent);
+/** Clears a stop; the next tick replans (C# Resume). */
+HTN_API int32_t htn_agent_resume(htn_agent* agent);
+/** Writes the authority read when the options name no authority function (1 or 0). */
+HTN_API int32_t htn_agent_set_authority(htn_agent* agent, int32_t has_authority);
+/** Counts a change of the engine's blackboard that the native state cannot hold (a key the domain does not know):
+ * the next tick observes a change. */
+HTN_API int32_t htn_agent_note_external_change(htn_agent* agent);
+/** Writes the facts of `channel` into the blackboard (C# ListenTo): `keys` (key_count NUL-terminated IDs; key_count
+ * -1 for every key) filters them; a fact whose key the domain does not know or whose value the blackboard already
+ * holds (strict equality) is skipped. *out_listener receives an id (never 0); the channel may be destroyed first. */
+HTN_API int32_t htn_agent_listen(htn_agent* agent, htn_channel* channel, const char* const* keys, int32_t key_count,
+                                 int64_t* out_listener);
+/** Stops one listener; a no-op for an id that is gone. */
+HTN_API int32_t htn_agent_stop_listening(htn_agent* agent, int64_t listener);
+/** Subscribes `fn` to an agent event (HTN_AGENT_EVENT_*); *out_subscription receives its id (never 0). A handler
+ * returning a negative value stops the tick after it (HTN_ERR_CALLBACK, the counterpart of a C# handler that
+ * throws). The agent builds a payload only when its event has subscribers. */
+HTN_API int32_t htn_agent_subscribe(htn_agent* agent, int32_t event_kind, htn_event_fn fn, void* user,
+                                    int64_t* out_subscription);
+/** Removes a subscription; a no-op for an id that is gone. */
+HTN_API int32_t htn_agent_unsubscribe(htn_agent* agent, int64_t subscription);
+HTN_API int32_t htn_agent_last_error(const htn_agent* agent, htn_error* out);
+HTN_API int32_t htn_agent_last_error_message(const htn_agent* agent, char* buffer, int32_t capacity,
+                                             int32_t* out_length);
+
+/* Shared fact channels (ABI 8; C# SharedFactChannel): one per world, never static. */
+HTN_API htn_channel* htn_channel_create(void);
+HTN_API void htn_channel_destroy(htn_channel* channel);
+/** Publishes a fact to every subscriber in subscription order (listening agents write their blackboards); a String
+ * value is given as `text` (`value->u.i` ignored). `context` reaches the subscribers. HTN_ERR_ARGUMENT
+ * (HTN_ARG_SHARED_FACT_KEY, "Key must not be blank") for a blank key, HTN_ERR_CALLBACK when a handler returned a
+ * negative value (the later subscribers are not called). */
+HTN_API int32_t htn_channel_raise(htn_channel* channel, const char* key, const htn_value* value, const char* text,
+                                  void* context);
+/** Subscribes `fn` to HTN_CHANNEL_EVENT_FACT_RAISED; ids are never 0. */
+HTN_API int32_t htn_channel_subscribe(htn_channel* channel, int32_t event_kind, htn_event_fn fn, void* user,
+                                      int64_t* out_subscription);
+HTN_API int32_t htn_channel_unsubscribe(htn_channel* channel, int64_t subscription);
+HTN_API int32_t htn_channel_last_error(const htn_channel* channel, htn_error* out);
+HTN_API int32_t htn_channel_last_error_message(const htn_channel* channel, char* buffer, int32_t capacity,
+                                               int32_t* out_length);
+
+/* Planning queues (ABI 8; C# PlanningQueue): one per world. */
+/** A queue building at most `max_plans_per_frame` (at least 1) plans per frame and stopping after
+ * `max_milliseconds_per_frame` (finite, not negative; 0 for no limit) timed by `clock` (NULL for the core's steady
+ * clock); NULL for an argument outside those ranges or when out of memory. */
+HTN_API htn_queue* htn_queue_create(int32_t max_plans_per_frame, double max_milliseconds_per_frame, htn_clock_fn clock,
+                                    void* clock_user);
+/** Frees the queue; agents still using it plan immediately from then on. */
+HTN_API void htn_queue_destroy(htn_queue* queue);
+/** Builds plans for waiting agents in FIFO order within the budget (C# ProcessFrame); *out_built receives the number.
+ * A planner or authority error returns it (details in htn_queue_last_error, the agent in htn_queue_failed_agent);
+ * HTN_ERR_CALLBACK when a frame handler returned a negative value. */
+HTN_API int32_t htn_queue_process_frame(htn_queue* queue, int32_t* out_built);
+/** Agents waiting, or an error. */
+HTN_API int32_t htn_queue_pending_count(const htn_queue* queue);
+/** 1 when `agent` is waiting in the queue, 0 otherwise, or an error. */
+HTN_API int32_t htn_queue_is_queued(const htn_queue* queue, const htn_agent* agent);
+/** The agent whose planning failed in the last htn_queue_process_frame, or NULL. */
+HTN_API htn_agent* htn_queue_failed_agent(const htn_queue* queue);
+/** Subscribes `fn` to HTN_QUEUE_EVENT_FRAME_PROCESSED; ids are never 0. */
+HTN_API int32_t htn_queue_subscribe(htn_queue* queue, int32_t event_kind, htn_event_fn fn, void* user,
+                                    int64_t* out_subscription);
+HTN_API int32_t htn_queue_unsubscribe(htn_queue* queue, int64_t subscription);
+HTN_API int32_t htn_queue_last_error(const htn_queue* queue, htn_error* out);
+HTN_API int32_t htn_queue_last_error_message(const htn_queue* queue, char* buffer, int32_t capacity,
+                                             int32_t* out_length);
 
 #ifdef __cplusplus
 }

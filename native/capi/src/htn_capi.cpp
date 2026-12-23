@@ -4,6 +4,7 @@
 #include "htn/htn.h"
 
 #include <algorithm>
+#include <array>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -14,6 +15,7 @@
 #include <string_view>
 #include <vector>
 
+#include "htn/agent.hpp"
 #include "htn/builder.hpp"
 #include "htn/domain.hpp"
 #include "htn/execution.hpp"
@@ -41,10 +43,17 @@ static_assert(sizeof(htn_infeasible) == 16, "htn_infeasible layout");
 static_assert(sizeof(htn_planning_cost) == 40, "htn_planning_cost layout");
 static_assert(sizeof(htn_plan_cursor) == 24, "htn_plan_cursor layout");
 static_assert(sizeof(htn_violation) == 32, "htn_violation layout");
+static_assert(sizeof(htn_action_call) == 24, "htn_action_call layout");
+static_assert(sizeof(htn_agent_info) == 40, "htn_agent_info layout");
+static_assert(sizeof(htn_queue_frame) == 16, "htn_queue_frame layout");
 // The payload views end with pointers: their sizes depend on the platform's pointer size.
 static_assert(sizeof(htn_planning_stats) == 24 + 2 * sizeof(void*), "htn_planning_stats layout");
 static_assert(sizeof(htn_plan_decision) == 8 + 2 * sizeof(void*), "htn_plan_decision layout");
 static_assert(sizeof(htn_trace_entry) == 48 + 5 * sizeof(void*), "htn_trace_entry layout");
+static_assert(sizeof(htn_tick_result) == 56 + 4 * sizeof(void*), "htn_tick_result layout");
+static_assert(sizeof(htn_plan_change) == 16 + 4 * sizeof(void*), "htn_plan_change layout");
+static_assert(sizeof(htn_shared_fact) == 24 + 2 * sizeof(void*), "htn_shared_fact layout");
+static_assert(sizeof(htn_agent_options) == 8 + 6 * sizeof(void*), "htn_agent_options layout");
 
 namespace {
 
@@ -647,6 +656,200 @@ int32_t copy_list(std::span<const Item> items, Out* out, int32_t capacity, int32
 }
 
 int32_t identity(int32_t value) { return value; }
+
+// --- Agents, channels and queues (ABI 8) ---
+
+// One subscription made through the ABI, by id.
+using Subscriptions = std::vector<std::pair<int64_t, htn::EventSubscription>>;
+
+void remove_subscription(Subscriptions& subscriptions, int64_t id) {
+    for (auto it = subscriptions.begin(); it != subscriptions.end(); ++it) {
+        if (it->first == id) {
+            htn::EventSubscription removed = std::move(it->second);
+            subscriptions.erase(it);
+            removed.reset();
+            return;
+        }
+    }
+}
+
+// The C function and user of one action registration.
+struct CActionTarget {
+    htn_action_fn fn;
+    void* user;
+};
+
+// The core action function of every C registration: converts the call and forwards it.
+int32_t call_c_action(const htn::ActionCall& call, void* user, void* context, int32_t* out_status) {
+    const auto* target = static_cast<const CActionTarget*>(user);
+    const htn_action_call view{static_cast<int32_t>(call.phase), call.task, call.action,
+                               static_cast<int32_t>(call.status), call.tick_index};
+    return target->fn(&view, target->user, context, out_status);
+}
+
+// The object behind an htn_actions: the core registry, the C targets its callbacks point to and the last failure.
+struct ActionsHandle {
+    htn::ActionRegistry registry;
+    std::vector<std::unique_ptr<CActionTarget>> targets;
+    htn::ErrorInfo error;
+};
+
+ActionsHandle* to_core(htn_actions* a) { return reinterpret_cast<ActionsHandle*>(a); }
+const ActionsHandle* to_core(const htn_actions* a) { return reinterpret_cast<const ActionsHandle*>(a); }
+
+// The object behind an htn_channel: the core channel, the ABI subscriptions and the last failure.
+struct ChannelHandle {
+    htn::SharedFactChannel channel;
+    Subscriptions subscriptions;
+    int64_t next_subscription = 1;
+    htn::ErrorInfo error;
+};
+
+ChannelHandle* to_core(htn_channel* c) { return reinterpret_cast<ChannelHandle*>(c); }
+const ChannelHandle* to_core(const htn_channel* c) { return reinterpret_cast<const ChannelHandle*>(c); }
+
+struct AgentHandle;
+
+// The object behind an htn_queue: the core queue, the agent handles that use it (to name a failed one), the ABI
+// subscriptions and the last failure.
+struct QueueHandle {
+    htn_clock_fn clock = nullptr;
+    void* clock_user = nullptr;
+    std::unique_ptr<htn::PlanningQueue> queue;
+    std::vector<AgentHandle*> agents;
+    Subscriptions subscriptions;
+    int64_t next_subscription = 1;
+    htn::ErrorInfo error;
+};
+
+QueueHandle* to_core(htn_queue* q) { return reinterpret_cast<QueueHandle*>(q); }
+const QueueHandle* to_core(const htn_queue* q) { return reinterpret_cast<const QueueHandle*>(q); }
+
+// The object behind an htn_agent: the core agent, the validation handles it validates into (so a violation is read
+// with the htn_validation functions), the plan handles of the plan-change payload, the goal's logic, the ABI
+// subscriptions, the queue handle it uses and the last failure.
+struct AgentHandle {
+    explicit AgentHandle(const htn::Domain& d) : domain(&d), previous_view(d), new_view(d) {
+        for (auto& validation : validations) {
+            validation = std::make_unique<ValidationHandle>(d);
+        }
+    }
+
+    const htn::Domain* domain;
+    std::unique_ptr<htn::Agent> agent;
+    std::array<std::unique_ptr<ValidationHandle>, htn::Agent::kValidationBuffers> validations;
+    PlanHandle previous_view;
+    PlanHandle new_view;
+    Subscriptions subscriptions;
+    int64_t next_subscription = 1;
+    QueueHandle* queue = nullptr;
+    htn::ErrorInfo error;
+};
+
+AgentHandle* to_core(htn_agent* a) { return reinterpret_cast<AgentHandle*>(a); }
+const AgentHandle* to_core(const htn_agent* a) { return reinterpret_cast<const AgentHandle*>(a); }
+
+const htn_validation* validation_view(const AgentHandle& handle, const htn::PlanValidation* violation) {
+    if (violation == nullptr) {
+        return nullptr;
+    }
+    for (const auto& validation : handle.validations) {
+        if (&validation->result == violation) {
+            return reinterpret_cast<const htn_validation*>(validation.get());
+        }
+    }
+    return nullptr;
+}
+
+int32_t optional_code(bool has, int32_t value) { return has ? value : -1; }
+
+htn_tick_result to_tick_result(const AgentHandle& handle, const htn::AgentTickResult& result) {
+    htn_tick_result view{};
+    const std::span<const int32_t> planned = result.planned_tasks();
+    const std::span<const int32_t> remaining = result.remaining_plan();
+    view.tick_index = result.tick_index;
+    view.task = result.task;
+    view.status = optional_code(result.has_status, static_cast<int32_t>(result.status));
+    view.trigger = optional_code(result.replanned, static_cast<int32_t>(result.trigger));
+    view.aborted_task = result.aborted_task;
+    view.stop_reason = optional_code(result.has_stop_reason, static_cast<int32_t>(result.stop_reason));
+    view.waiting_for_planning = result.waiting_for_planning ? 1 : 0;
+    view.skipped_without_authority = result.skipped_without_authority ? 1 : 0;
+    view.planned_count = static_cast<int32_t>(planned.size());
+    view.remaining_count = static_cast<int32_t>(remaining.size());
+    view.message_length = static_cast<int32_t>(result.message.size());
+    view.planned = data_or_null(planned);
+    view.remaining = data_or_null(remaining);
+    view.message = result.message.empty() ? nullptr : result.message.data();
+    view.violation = validation_view(handle, result.violation);
+    return view;
+}
+
+htn_value fact_value(const htn::SharedFact& fact) {
+    if (fact.value.kind() == htn::ValueKind::String) {
+        htn_value out{};
+        out.kind = HTN_KIND_STRING;
+        out.u.i = -1;
+        return out;
+    }
+    return from_value(fact.value);
+}
+
+htn::EventSubscription subscribe_agent_event(AgentHandle& handle, int32_t kind, htn_event_fn fn, void* user) {
+    AgentHandle* h = &handle;
+    htn::Agent& agent = *handle.agent;
+    const auto forward_agent = [h, fn, user](int32_t event, const void* payload) {
+        const int32_t result = fn(event, payload, user, h->agent->context());
+        if (result < 0) {
+            h->agent->abort_tick(result);
+        }
+    };
+    switch (kind) {
+        case HTN_AGENT_EVENT_TICKED:
+            return agent.ticked().subscribe([h, forward_agent](const htn::AgentTickResult& result) {
+                const htn_tick_result view = to_tick_result(*h, result);
+                forward_agent(HTN_AGENT_EVENT_TICKED, &view);
+            });
+        case HTN_AGENT_EVENT_PLAN_CHANGED:
+            return agent.plan_changed().subscribe([h, forward_agent](const htn::PlanChange& change) {
+                h->previous_view.plan = change.previous_plan;
+                h->new_view.plan = change.new_plan;
+                const htn_plan_change view{change.tick_index,
+                                           static_cast<int32_t>(change.trigger),
+                                           static_cast<int32_t>(change.unplanned_roots.size()),
+                                           reinterpret_cast<const htn_executable_plan*>(&h->previous_view),
+                                           reinterpret_cast<const htn_executable_plan*>(&h->new_view),
+                                           validation_view(*h, change.violation),
+                                           change.unplanned_roots.empty()
+                                               ? nullptr
+                                               : reinterpret_cast<const htn_task_ref*>(change.unplanned_roots.data())};
+                forward_agent(HTN_AGENT_EVENT_PLAN_CHANGED, &view);
+            });
+        case HTN_AGENT_EVENT_STOPPED:
+            return agent.stopped().subscribe([forward_agent](const htn::AgentStopReason& reason) {
+                const int32_t value = static_cast<int32_t>(reason);
+                forward_agent(HTN_AGENT_EVENT_STOPPED, &value);
+            });
+        default:
+            return agent.blackboard_changed().subscribe([forward_agent](const htn::WorldState& snapshot) {
+                forward_agent(HTN_AGENT_EVENT_BLACKBOARD_CHANGED, reinterpret_cast<const htn_state*>(&snapshot));
+            });
+    }
+}
+
+void detach_from_queue(AgentHandle& handle) {
+    if (handle.queue != nullptr) {
+        auto& agents = handle.queue->agents;
+        agents.erase(std::remove(agents.begin(), agents.end(), &handle), agents.end());
+        handle.queue = nullptr;
+    }
+}
+
+// The core clock of a queue with a C clock.
+int64_t call_c_clock(void* user) {
+    const auto* handle = static_cast<const QueueHandle*>(user);
+    return handle->clock(handle->clock_user);
+}
 
 }  // namespace
 
@@ -2371,6 +2574,507 @@ int32_t htn_planning_cost_text_utf8(const htn_planning_cost* cost, char* buffer,
     core.max_depth = cost->max_depth;
     core.decisions = cost->decisions;
     return copy_appended([&](std::string& text) { text = core.to_string(); }, buffer, capacity, out_length);
+}
+
+htn_actions* htn_actions_create(void) {
+    return new_handle<htn_actions>([] { return reinterpret_cast<htn_actions*>(new ActionsHandle()); });
+}
+
+void htn_actions_destroy(htn_actions* actions) { delete to_core(actions); }
+
+int32_t htn_actions_add(htn_actions* actions, const char* action_id, htn_action_fn fn, void* user, int32_t* out_index) {
+    if (actions == nullptr || action_id == nullptr || out_index == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        ActionsHandle& handle = *to_core(actions);
+        auto target = std::make_unique<CActionTarget>(CActionTarget{fn, user});
+        const htn::ActionCallback callback{fn == nullptr ? nullptr : &call_c_action, target.get()};
+        const htn::Status status = handle.registry.add(action_id, callback, *out_index, handle.error);
+        if (status == htn::Status::Ok) {
+            handle.targets.push_back(std::move(target));
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_actions_count(const htn_actions* actions) {
+    return actions == nullptr ? HTN_ERR_ARGUMENT : to_core(actions)->registry.size();
+}
+
+int32_t htn_actions_find(const htn_actions* actions, const char* action_id) {
+    if (actions == nullptr || action_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t { return to_core(actions)->registry.find(action_id); });
+}
+
+int32_t htn_actions_last_error(const htn_actions* actions, htn_error* out) {
+    if (actions == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(actions)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_actions_last_error_message(const htn_actions* actions, char* buffer, int32_t capacity,
+                                       int32_t* out_length) {
+    if (actions == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(actions)->error.message, buffer, capacity, out_length);
+}
+
+int32_t htn_agent_create(const char* id, htn_planner* planner, const htn_actions* actions, htn_state* blackboard,
+                         const htn_task_ref* roots, int32_t root_count, const htn_agent_options* options, void* context,
+                         htn_agent** out_agent, htn_error* out_error, char* message, int32_t capacity,
+                         int32_t* out_length) {
+    if (out_agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_agent = nullptr;
+    if (id == nullptr || planner == nullptr || actions == nullptr || blackboard == nullptr || options == nullptr
+        || root_count < 0 || (root_count > 0 && roots == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        PlannerHandle& planner_handle = *handle_of(planner);
+        htn::ErrorInfo error;
+        htn::AgentOptions core_options;
+        core_options.stall_limit = options->stall_limit;
+        core_options.validate_only_when_changed = options->validate_only_when_changed != 0;
+        core_options.authority = htn::AuthorityCallback{options->authority, options->authority_user};
+        if (options->goal != nullptr) {
+            htn::Constraint goal;
+            const htn::Status made = htn::Constraint::make_opaque(
+                options->goal_name == nullptr ? "goal" : options->goal_name,
+                std::make_shared<CallbackConstraintLogic>(options->goal, options->goal_user),
+                htn::FreeLogicKind::Lambda, "", 0, goal, error);
+            if (made != htn::Status::Ok) {
+                if (out_error != nullptr) {
+                    to_error(error, out_error);
+                }
+                return code(made);
+            }
+            core_options.goal = std::move(goal);
+        }
+        QueueHandle* queue = options->planning_queue == nullptr ? nullptr : to_core(options->planning_queue);
+        core_options.planning_queue = queue == nullptr ? nullptr : queue->queue.get();
+        std::vector<htn::TaskRef> core_roots;
+        core_roots.reserve(static_cast<std::size_t>(root_count));
+        for (int32_t i = 0; i < root_count; ++i) {
+            core_roots.push_back(htn::TaskRef{static_cast<htn::TaskKind>(roots[i].kind), roots[i].index});
+        }
+        auto handle = std::make_unique<AgentHandle>(planner_handle.planner.domain());
+        std::array<htn::PlanValidation*, htn::Agent::kValidationBuffers> buffers{};
+        for (std::size_t i = 0; i < buffers.size(); ++i) {
+            buffers[i] = &handle->validations[i]->result;
+        }
+        const htn::Status status =
+            htn::Agent::create(id, planner_handle.planner, to_core(actions)->registry, *to_core(blackboard), core_roots,
+                               std::move(core_options), context, handle->agent, error, buffers);
+        if (status != htn::Status::Ok) {
+            if (out_error != nullptr) {
+                to_error(error, out_error);
+            }
+            if (out_length != nullptr) {
+                copy_text(error.message, message, capacity, out_length);
+            }
+            return code(status);
+        }
+        if (queue != nullptr) {
+            queue->agents.push_back(handle.get());
+            handle->queue = queue;
+        }
+        *out_agent = reinterpret_cast<htn_agent*>(handle.release());
+        return HTN_OK;
+    });
+}
+
+void htn_agent_destroy(htn_agent* agent) {
+    if (agent == nullptr) {
+        return;
+    }
+    AgentHandle* handle = to_core(agent);
+    detach_from_queue(*handle);
+    handle->subscriptions.clear();
+    handle->agent.reset();
+    delete handle;
+}
+
+int32_t htn_agent_dispose(htn_agent* agent) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        AgentHandle& handle = *to_core(agent);
+        return code(handle.agent->dispose(handle.error));
+    });
+}
+
+int32_t htn_agent_tick(htn_agent* agent) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        AgentHandle& handle = *to_core(agent);
+        return code(handle.agent->tick(handle.error));
+    });
+}
+
+int32_t htn_agent_result(const htn_agent* agent, htn_tick_result* out) {
+    if (agent == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const AgentHandle& handle = *to_core(agent);
+    *out = to_tick_result(handle, handle.agent->last_result());
+    return HTN_OK;
+}
+
+int32_t htn_agent_get_info(const htn_agent* agent, htn_agent_info* out) {
+    if (agent == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::Agent& core = *to_core(agent)->agent;
+    const htn::ActionExecution* execution = core.current_execution();
+    out->tick_count = core.tick_count();
+    out->stop_reason = optional_code(
+        core.is_stopped(), static_cast<int32_t>(core.stop_reason().value_or(htn::AgentStopReason::GoalReached)));
+    out->waiting_for_planning = core.is_waiting_for_planning() ? 1 : 0;
+    out->had_authority = core.had_authority() ? 1 : 0;
+    out->disposed = core.is_disposed() ? 1 : 0;
+    out->execution_task = execution == nullptr ? -1 : execution->task;
+    out->execution_action = execution == nullptr ? -1 : execution->action;
+    out->execution_state = execution == nullptr ? -1 : static_cast<int32_t>(execution->state);
+    out->execution_last_status =
+        execution == nullptr || !execution->has_last_status ? -1 : static_cast<int32_t>(execution->last_status);
+    return HTN_OK;
+}
+
+int32_t htn_agent_plan(const htn_agent* agent, htn_executable_plan* plan) {
+    if (agent == nullptr || plan == nullptr || to_core(plan)->domain != to_core(agent)->domain) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_core(plan)->plan = to_core(agent)->agent->plan();
+    return HTN_OK;
+}
+
+int32_t htn_agent_roots(const htn_agent* agent, htn_task_ref* out, int32_t capacity, int32_t* out_count) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_list(to_core(agent)->agent->root_tasks(), out, capacity, out_count, [](const htn::TaskRef& root) {
+        return htn_task_ref{static_cast<int32_t>(root.kind), root.index};
+    });
+}
+
+int32_t htn_agent_set_roots(htn_agent* agent, const htn_task_ref* roots, int32_t root_count) {
+    if (agent == nullptr || root_count < 0 || (root_count > 0 && roots == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        AgentHandle& handle = *to_core(agent);
+        std::vector<htn::TaskRef> core_roots;
+        core_roots.reserve(static_cast<std::size_t>(root_count));
+        for (int32_t i = 0; i < root_count; ++i) {
+            core_roots.push_back(htn::TaskRef{static_cast<htn::TaskKind>(roots[i].kind), roots[i].index});
+        }
+        return code(handle.agent->set_root_tasks(core_roots, handle.error));
+    });
+}
+
+int32_t htn_agent_request_replan(htn_agent* agent) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    AgentHandle& handle = *to_core(agent);
+    return code(handle.agent->request_replan(handle.error));
+}
+
+int32_t htn_agent_resume(htn_agent* agent) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    AgentHandle& handle = *to_core(agent);
+    return code(handle.agent->resume(handle.error));
+}
+
+int32_t htn_agent_set_authority(htn_agent* agent, int32_t has_authority) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_core(agent)->agent->set_authority(has_authority != 0);
+    return HTN_OK;
+}
+
+int32_t htn_agent_note_external_change(htn_agent* agent) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_core(agent)->agent->note_external_change();
+    return HTN_OK;
+}
+
+int32_t htn_agent_listen(htn_agent* agent, htn_channel* channel, const char* const* keys, int32_t key_count,
+                         int64_t* out_listener) {
+    if (agent == nullptr || channel == nullptr || out_listener == nullptr || key_count < -1
+        || (key_count > 0 && keys == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        AgentHandle& handle = *to_core(agent);
+        std::vector<std::string> filter;
+        if (key_count >= 0) {
+            for (int32_t i = 0; i < key_count; ++i) {
+                if (keys[i] == nullptr) {
+                    return HTN_ERR_ARGUMENT;
+                }
+                filter.emplace_back(keys[i]);
+            }
+        }
+        return code(handle.agent->listen_to(to_core(channel)->channel, key_count >= 0 ? &filter : nullptr,
+                                            *out_listener, handle.error));
+    });
+}
+
+int32_t htn_agent_stop_listening(htn_agent* agent, int64_t listener) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_core(agent)->agent->stop_listening(listener);
+    return HTN_OK;
+}
+
+int32_t htn_agent_subscribe(htn_agent* agent, int32_t event_kind, htn_event_fn fn, void* user,
+                            int64_t* out_subscription) {
+    if (agent == nullptr || fn == nullptr || out_subscription == nullptr || event_kind < HTN_AGENT_EVENT_TICKED
+        || event_kind > HTN_AGENT_EVENT_BLACKBOARD_CHANGED) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        AgentHandle& handle = *to_core(agent);
+        const int64_t id = handle.next_subscription++;
+        handle.subscriptions.emplace_back(id, subscribe_agent_event(handle, event_kind, fn, user));
+        *out_subscription = id;
+        return HTN_OK;
+    });
+}
+
+int32_t htn_agent_unsubscribe(htn_agent* agent, int64_t subscription) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    remove_subscription(to_core(agent)->subscriptions, subscription);
+    return HTN_OK;
+}
+
+int32_t htn_agent_last_error(const htn_agent* agent, htn_error* out) {
+    if (agent == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(agent)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_agent_last_error_message(const htn_agent* agent, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(agent)->error.message, buffer, capacity, out_length);
+}
+
+htn_channel* htn_channel_create(void) {
+    return new_handle<htn_channel>([] { return reinterpret_cast<htn_channel*>(new ChannelHandle()); });
+}
+
+void htn_channel_destroy(htn_channel* channel) {
+    if (channel == nullptr) {
+        return;
+    }
+    ChannelHandle* handle = to_core(channel);
+    handle->subscriptions.clear();
+    delete handle;
+}
+
+int32_t htn_channel_raise(htn_channel* channel, const char* key, const htn_value* value, const char* text,
+                          void* context) {
+    if (channel == nullptr || key == nullptr || value == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        ChannelHandle& handle = *to_core(channel);
+        htn::SharedFact fact;
+        fact.key = key;
+        if (value->kind == HTN_KIND_STRING) {
+            fact.value = htn::Value::from_string(0);
+            fact.text = text == nullptr ? std::string_view() : std::string_view(text);
+        } else if (!to_value(value, fact.value)) {
+            return HTN_ERR_ARGUMENT;
+        }
+        return code(handle.channel.raise(fact, context, handle.error));
+    });
+}
+
+int32_t htn_channel_subscribe(htn_channel* channel, int32_t event_kind, htn_event_fn fn, void* user,
+                              int64_t* out_subscription) {
+    if (channel == nullptr || fn == nullptr || out_subscription == nullptr
+        || event_kind != HTN_CHANNEL_EVENT_FACT_RAISED) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        ChannelHandle& handle = *to_core(channel);
+        ChannelHandle* h = &handle;
+        const int64_t id = handle.next_subscription++;
+        handle.subscriptions.emplace_back(
+            id, handle.channel.fact_raised().subscribe([h, fn, user](const htn::SharedFact& fact) {
+                if (h->channel.is_raise_aborted()) {
+                    return;
+                }
+                const htn_shared_fact view{fact_value(fact), static_cast<int32_t>(fact.key.size()),
+                                           static_cast<int32_t>(fact.text.size()), fact.key.data(),
+                                           fact.text.empty() ? nullptr : fact.text.data()};
+                const int32_t result = fn(HTN_CHANNEL_EVENT_FACT_RAISED, &view, user, h->channel.raise_context());
+                if (result < 0) {
+                    h->channel.abort_raise(result);
+                }
+            }));
+        *out_subscription = id;
+        return HTN_OK;
+    });
+}
+
+int32_t htn_channel_unsubscribe(htn_channel* channel, int64_t subscription) {
+    if (channel == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    remove_subscription(to_core(channel)->subscriptions, subscription);
+    return HTN_OK;
+}
+
+int32_t htn_channel_last_error(const htn_channel* channel, htn_error* out) {
+    if (channel == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(channel)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_channel_last_error_message(const htn_channel* channel, char* buffer, int32_t capacity,
+                                       int32_t* out_length) {
+    if (channel == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(channel)->error.message, buffer, capacity, out_length);
+}
+
+htn_queue* htn_queue_create(int32_t max_plans_per_frame, double max_milliseconds_per_frame, htn_clock_fn clock,
+                            void* clock_user) {
+    return new_handle<htn_queue>([&]() -> htn_queue* {
+        auto handle = std::make_unique<QueueHandle>();
+        handle->clock = clock;
+        handle->clock_user = clock_user;
+        const htn::QueueClock core_clock{clock == nullptr ? nullptr : &call_c_clock, handle.get()};
+        htn::ErrorInfo error;
+        if (htn::PlanningQueue::make(max_plans_per_frame, max_milliseconds_per_frame, core_clock, handle->queue, error)
+            != htn::Status::Ok) {
+            return nullptr;
+        }
+        return reinterpret_cast<htn_queue*>(handle.release());
+    });
+}
+
+void htn_queue_destroy(htn_queue* queue) {
+    if (queue == nullptr) {
+        return;
+    }
+    QueueHandle* handle = to_core(queue);
+    for (AgentHandle* agent : handle->agents) {
+        agent->queue = nullptr;
+    }
+    handle->subscriptions.clear();
+    handle->queue.reset();
+    delete handle;
+}
+
+int32_t htn_queue_process_frame(htn_queue* queue, int32_t* out_built) {
+    if (queue == nullptr || out_built == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        QueueHandle& handle = *to_core(queue);
+        return code(handle.queue->process_frame(*out_built, handle.error));
+    });
+}
+
+int32_t htn_queue_pending_count(const htn_queue* queue) {
+    return queue == nullptr ? HTN_ERR_ARGUMENT : to_core(queue)->queue->pending_count();
+}
+
+int32_t htn_queue_is_queued(const htn_queue* queue, const htn_agent* agent) {
+    if (queue == nullptr || agent == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return to_core(queue)->queue->is_queued(*to_core(agent)->agent) ? 1 : 0;
+}
+
+htn_agent* htn_queue_failed_agent(const htn_queue* queue) {
+    if (queue == nullptr) {
+        return nullptr;
+    }
+    const QueueHandle& handle = *to_core(queue);
+    const htn::Agent* failed = handle.queue->failed_agent();
+    for (AgentHandle* agent : handle.agents) {
+        if (agent->agent.get() == failed && failed != nullptr) {
+            return reinterpret_cast<htn_agent*>(agent);
+        }
+    }
+    return nullptr;
+}
+
+int32_t htn_queue_subscribe(htn_queue* queue, int32_t event_kind, htn_event_fn fn, void* user,
+                            int64_t* out_subscription) {
+    if (queue == nullptr || fn == nullptr || out_subscription == nullptr
+        || event_kind != HTN_QUEUE_EVENT_FRAME_PROCESSED) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        QueueHandle& handle = *to_core(queue);
+        QueueHandle* h = &handle;
+        const int64_t id = handle.next_subscription++;
+        handle.subscriptions.emplace_back(
+            id, handle.queue->frame_processed().subscribe([h, fn, user](const htn::PlanningQueueFrame& frame) {
+                const htn_queue_frame view{frame.plans_built, frame.deferred, frame.elapsed_ticks};
+                const int32_t result = fn(HTN_QUEUE_EVENT_FRAME_PROCESSED, &view, user, nullptr);
+                if (result < 0) {
+                    h->queue->abort_frame(result);
+                }
+            }));
+        *out_subscription = id;
+        return HTN_OK;
+    });
+}
+
+int32_t htn_queue_unsubscribe(htn_queue* queue, int64_t subscription) {
+    if (queue == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    remove_subscription(to_core(queue)->subscriptions, subscription);
+    return HTN_OK;
+}
+
+int32_t htn_queue_last_error(const htn_queue* queue, htn_error* out) {
+    if (queue == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(queue)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_queue_last_error_message(const htn_queue* queue, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (queue == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(queue)->error.message, buffer, capacity, out_length);
 }
 
 }  // extern "C"

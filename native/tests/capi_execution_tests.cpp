@@ -116,8 +116,6 @@ std::string validation_message(const htn_validation* validation) {
 
 }  // namespace
 
-HTN_TEST(Capi_AbiVersion_IsSeven) { HTN_CHECK(htn_abi_version() == 7 && HTN_ABI_VERSION == 7); }
-
 HTN_TEST(Capi_PlanFromPlanner_CopiesTasksRecordsAndCandidates) {
     SafeRoute d;
     htn_executable_plan* plan = d.planned();

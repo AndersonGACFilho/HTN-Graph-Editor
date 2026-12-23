@@ -183,6 +183,7 @@ if(HTN_BUILD_TESTS)
         tests/capi_strategy_tests.cpp
         tests/capi_planner_tests.cpp
         tests/capi_execution_tests.cpp
+        tests/capi_agent_tests.cpp
         tests/c_header_check.c)
     # The event tests start threads (glibc before 2.34 needs libpthread for them).
     find_package(Threads REQUIRED)
