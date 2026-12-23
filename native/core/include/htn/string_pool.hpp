@@ -6,6 +6,7 @@
 #include <string_view>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/status.hpp"
 
 namespace htn {
@@ -15,7 +16,7 @@ namespace htn {
  * always gets the same id. Views returned by text() stay valid until the next intern() or assign().
  * Single owner; read-only use is thread-safe.
  */
-class StringPool {
+class HTN_CORE_API StringPool {
 public:
     /** An empty pool whose first id is `first_id`. */
     explicit StringPool(int32_t first_id = 0) : first_id_(first_id) {}

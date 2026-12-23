@@ -5,6 +5,7 @@
 #include <string>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/operators.hpp"
 #include "htn/status.hpp"
 #include "htn/string_pool.hpp"
@@ -27,17 +28,17 @@ struct Condition {
  * not one of their literals (ArgumentKind::Value); Type for an ordering operator with a non-number
  * expected value (`Operator '<sym>' requires a numeric expected value for key '<key>'. Got <Kind>.`).
  */
-Status make_condition(const Symbols& symbols, KeyId key, int32_t op, const Value& expected, Condition& out,
-                      ErrorInfo& error);
+HTN_CORE_API Status make_condition(const Symbols& symbols, KeyId key, int32_t op, const Value& expected, Condition& out,
+                                   ErrorInfo& error);
 
 /** Same key, operator and strictly equal expected value (C# Condition.Equals). */
-bool equals(const Condition& left, const Condition& right);
+HTN_CORE_API bool equals(const Condition& left, const Condition& right);
 
 /** Appends the text of a value as conditions and effects print it: C# text, a String literal of `symbols` in quotes. */
-void append_literal(std::string& out, const Value& value, const Symbols& symbols);
+HTN_CORE_API void append_literal(std::string& out, const Value& value, const Symbols& symbols);
 
 /** Appends `Ammo > 0`, `HasA = true`, `Name = "Bob"`, `Speed <= 2.5` (C# Condition.ToString). */
-void append_text(std::string& out, const Condition& condition, const Symbols& symbols);
+HTN_CORE_API void append_text(std::string& out, const Condition& condition, const Symbols& symbols);
 
 /**
  * Evaluates a condition (C# Condition.IsSatisfied, #9 rule 1): Ok with `satisfied` false when the key
@@ -45,14 +46,14 @@ void append_text(std::string& out, const Condition& condition, const Symbols& sy
  * value, with the world value message prefixed with `Condition '<condition>': ` and the key in
  * ErrorInfo::key. Allocates nothing unless it fails.
  */
-Status evaluate(const Condition& condition, const WorldState& state, bool& satisfied, ErrorInfo& error);
+HTN_CORE_API Status evaluate(const Condition& condition, const WorldState& state, bool& satisfied, ErrorInfo& error);
 
 /**
  * Builds a condition list, one method per operator (C# ConditionListBuilder, #9 rule 9). Each call
  * creates its condition at once; the first failure is kept (status(), error()) and every later call
  * is ignored, so the builder reports the faulty call as C# does by throwing there.
  */
-class ConditionListBuilder {
+class HTN_CORE_API ConditionListBuilder {
 public:
     /** An empty builder over the keys and literals of `symbols`, which must outlive it. */
     explicit ConditionListBuilder(const Symbols& symbols) : symbols_(&symbols) {}

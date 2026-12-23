@@ -413,3 +413,22 @@ native tests port every test of #11, #12 and #13 and the domain tests of #59 wit
 - **Free logic and keys.** Free logic reads keys by id; an included domain's keys get the ids of
   the including domain, so logic meant to be included looks its keys up by name in the state it
   receives (`WorldState::symbols()`, `htn_state_find_key`, `NativeStateView.TryGet(string, ...)`).
+
+### Unreal
+
+The Unreal adapter (`HtnGraphCore`, #150, [unreal](unreal.md) rules 10 to 18) builds, validates and
+plans domains in the native core.
+
+- `FHtnNativeDomainBuilder` and its compound, method and primitive builders mirror `DomainBuilder`
+  over the core's fluent `htn::DomainBuilder`; the first failure is kept and `Build` returns it as an
+  `FHtnError` (`DomainDefinition` with every problem, `InvalidArgument`, `InvalidOperation`), with
+  the core's messages. IDs are `FName`; names are `FString`.
+- `Build` returns `TSharedRef<const FHtnNativeDomain>`: immutable, shared read-only by states,
+  planners and agents on any thread, freed with its last reference; IDs, names and library contents
+  are converted once, when it is created.
+- `FHtnStableId::FromName` uses the native core's Unicode tables (not ICU, which #62 planned), so the
+  IDs equal the Unity adapter's.
+- `Validate` returns the core's report plus the Unreal-only Warning `key-case-collision` (element
+  kind `Domain`, element ID the domain ID): `Keys '<a>' and '<b>' differ only by case and are the
+  same key in Unreal.`, one per pair of spellings of one key in order of first appearance, only with
+  case-preserving names (the editor).

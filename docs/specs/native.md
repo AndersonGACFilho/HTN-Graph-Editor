@@ -14,10 +14,11 @@ evaluation and unsatisfied-condition report, effects and named effect sets with 
 free-logic constraints and effect sets through C callbacks, stable IDs, the task model (compounds,
 methods with preconditions, invariants and ordered subtasks, primitives with an action ID), the
 domain builder with `Include` and the merge of equal definitions, the validator, a depth-first
-planner with method backtracking, the C ABI, the C# adapter assembly `HtnGraph.Native`, and the
+planner with method backtracking, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
+Unreal adapter module that compiles the core with UBT (#150, engine note below), and the
 per-platform build matrix with what was verified. The rest of the core (#63 onward: planning
-strategies and the full planner, execution), replacing the C# core, and the Unreal and Godot
-adapters are out of scope.
+strategies and the full planner, execution), replacing the C# core, and the Godot adapter are out
+of scope.
 
 ## Concepts
 
@@ -25,8 +26,9 @@ adapters are out of scope.
   engine types. It never throws: every failure is a `Status` plus an `ErrorInfo`.
 - **C ABI**: `native/capi/`, the `extern "C"` functions of `htn/htn.h` (prefix `htn_`) over the
   core. Engines that cannot link C++ directly (Unity) use it.
-- **Adapter**: engine code over the ABI that interns names, owns handles and turns error codes into
-  the engine's errors. For Unity: the assembly `HtnGraph.Native`.
+- **Adapter**: engine code over the core that interns names, owns handles and turns error codes into
+  the engine's errors. For Unity: the assembly `HtnGraph.Native`, over the C ABI. For Unreal: the
+  module `HtnGraphCore`, which links the C++ core directly (no C ABI).
 - **Handle**: an opaque pointer to a builder, domain, state, planner or validation report, created
   and destroyed through the ABI.
 - **Builder**: the single-owner recorder of one domain's declarations (`htn_builder`, the core's
@@ -56,10 +58,11 @@ adapters are out of scope.
 ```text
 native/
   CMakeLists.txt          targets htn_core, htncore_static, htncore; options below
-  core/include/htn/       status.hpp operators.hpp value.hpp text.hpp string_pool.hpp world_state.hpp
-                          free_logic.hpp conditions.hpp constraints.hpp effects.hpp stable_id.hpp
-                          domain.hpp builder.hpp validation.hpp planner.hpp
-  core/src/               one .cpp per header except status.hpp; stable_id_tables.inc (generated)
+  core/include/htn/       api.hpp status.hpp operators.hpp value.hpp text.hpp string_pool.hpp
+                          world_state.hpp free_logic.hpp conditions.hpp constraints.hpp effects.hpp
+                          stable_id.hpp domain.hpp builder.hpp validation.hpp planner.hpp
+  core/src/               one .cpp per header except api.hpp and status.hpp; stable_id_tables.inc
+                          (generated)
   capi/include/htn/htn.h  the C ABI
   capi/src/htn_capi.cpp
   tests/                  self-contained runner (test_framework.hpp), one executable htn_tests;
@@ -88,7 +91,12 @@ native/
    self-contained file; on Android it hides the symbols of the static libc++ the same way and
    links with 16 KB pages, `-Wl,-z,max-page-size=16384`). Options: `HTN_BUILD_SHARED` (on),
    `HTN_BUILD_TESTS` (on).
-3. The core has no mutable static or global state; tests may (the case registry).
+3. The core has no mutable static or global state; tests may (the case registry). Every class and
+   free function of the C++ API that is defined out of line is marked `HTN_CORE_API`
+   (`htn/api.hpp`): empty for the CMake builds, the export or import attribute when an engine
+   compiles the core as a shared library of its own and defines `HTN_CORE_BUILD_SHARED` (where it
+   compiles the core) or `HTN_CORE_USE_SHARED` (where it links it). The CMake binaries are unchanged
+   by it (the same `libhtncore.so`, byte for byte, with and without the annotations).
 4. `native/tests` builds one executable, `htn_tests` (registered with CTest), from a minimal runner
    with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
    Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
@@ -570,5 +578,38 @@ when one is available.
 
 ### Unreal
 
-Unreal will link `htn_core` directly through a C++ adapter module (ADR 0002), not the C ABI; that
-adapter is #60 onward.
+Unreal links the C++ core directly (ADR 0002, #150): UBT compiles the core's sources in the module
+`HtnGraphNative`, and the adapter module `HtnGraphCore` wraps them in engine types
+([unreal](unreal.md), "Native core adapter"). `native/capi` is not compiled into Unreal.
+
+- **Sync.** UBT compiles only files under a module folder and a plugin must be self-contained, so
+  `unreal/Plugins/HtnGraph/Source/HtnGraphNative/` holds a byte-identical copy of the core:
+  `core/include/` under `Public/`, `core/src/` under `Private/`, and `native/.clang-format` (so the
+  `clang-format` hook checks the copy with the core's style). `python3 unreal/Tools/sync_native.py`
+  writes it (adds, replaces and deletes files); `--check` writes nothing, lists each differing file
+  as `<path>: differs`, `missing` or `not in native/core` and exits 1. Only `HtnGraphNative.Build.cs`
+  is written by hand. No symbolic links (they break Windows checkouts). The check runs in the
+  `unreal-native-sync` pre-commit hook (a staged file under `native/core/`, `native/.clang-format` or
+  `HtnGraphNative/`), in `unreal-tests.yml` and in the `unreal-copy` job of `native-tests.yml`; the
+  script's tests are `unreal/Tools/tests/` (hook `unreal-tool-tests`). A change to the core is made in
+  `native/core` and re-synced, never in the copy.
+- **Build settings of `HtnGraphNative`.** `PCHUsage = NoPCHs`, `bUseUnity = false` (the core's `.cpp`
+  files have internal-linkage helpers with the same names), `bUseRTTI = false`,
+  `bEnableExceptions = false` (the core never throws), `CppStandard = Cpp20`,
+  `IWYUSupport = Full`, and `UnsafeTypeCastWarningLevel = Error` on top of UBT's default warnings
+  (shadowing, `-Wundef` and unreachable code are errors with the `Latest` build settings; the
+  implicit-conversion checks are off by default in UBT and turned on here). The core compiles
+  without a warning under UBT with the engine's clang 20.1.8 and bundled libc++ on Linux, without a
+  change to its sources for warnings. In modular builds the module is a shared library of its own:
+  it defines `HTN_CORE_BUILD_SHARED` and gives its dependents `HTN_CORE_USE_SHARED` (`htn/api.hpp`;
+  UBT compiles with `-fvisibility-ms-compat`, so unexported functions would not link). It has
+  `bRequiresImplementModule = false` and no `IMPLEMENT_MODULE` (the core includes no engine header),
+  so it is a link dependency of `HtnGraphCore` and is not listed in `HtnGraph.uplugin`; `Core` is
+  its private dependency only so that UBT gives its binary the engine's `operator new`/`delete`
+  (`PerModuleInline`), and memory the core allocates is freed by the same allocator in
+  `HtnGraphCore`.
+- **What compiles where.** `HtnGraphNative`: `native/core` only. `HtnGraphCore`: the adapter, with a
+  private dependency on `HtnGraphNative`, so `htn/*.hpp` is visible to it and to no other module; a
+  core header is included only through `Private/Native/HtnNativeCore.h`, which suspends the engine's
+  `check` macro around the includes (the core declares virtual functions named `check`). Fixture 01
+  plans through the adapter in the conformance runner (`HtnGraph.Conformance.Fixtures.01-key-door-single-plan`).

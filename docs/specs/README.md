@@ -28,9 +28,9 @@ record.
 | [`hddl.md`](hddl.md) | HDDL export and import | [#37](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/37), [#38](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/38) | complete |
 | `editor.md` | Graph editor (engine-specific notes per engine) | [#41](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/41), [#43](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/43), [#44](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/44), [#45](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/45), [#46](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/46), [#47](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/47), [#54](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/54) | planned |
 | `debugger.md` | Runtime debugger | [#48](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/48), [#49](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/49), [#50](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/50), [#51](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/51), [#52](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/52), [#53](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/53) | planned |
-| [`unreal.md`](unreal.md) | Unreal host project, plugin modules, naming and test conventions (engine-specific) | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56) | partial |
+| [`unreal.md`](unreal.md) | Unreal host project, plugin modules, naming and test conventions, native core adapter (engine-specific) | [#56](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/56), [#150](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/150) | partial |
 | [`demo.md`](demo.md) | Demo level, mechanics and patrol pipeline (engine-specific) | [#28](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/28), [#29](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/29) | partial |
-| [`native.md`](native.md) | Native C++ core skeleton, C ABI, Unity adapter and platform build matrix (ADR 0002) | [#146](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/146), [#152](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/152), [#62](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/62) | partial |
+| [`native.md`](native.md) | Native C++ core skeleton, C ABI, Unity and Unreal adapters and platform build matrix (ADR 0002) | [#146](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/146), [#152](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/152), [#62](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/62), [#150](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/150) | partial |
 | [`divergences.md`](divergences.md) | Divergences from the executable spec | every issue with a divergence | complete |
 
 Status is `planned` until the first owner issue merges, then `partial` or `complete` (or `complete for v0.1` when later owner issues extend the file).
@@ -70,6 +70,16 @@ Plugins/             native core binaries (libhtncore per platform)
 Editor/              HtnGraph.Editor
 Tests/EditMode/      HtnGraph.Tests.EditMode
 Tests/Conformance/   HtnGraph.Tests.Conformance
+```
+
+The Unreal plugin is `unreal/Plugins/HtnGraph/` (modules in [`unreal.md`](unreal.md)):
+
+```text
+Source/HtnGraphNative/   copy of native/core made by unreal/Tools/sync_native.py (never edited here)
+Source/HtnGraphCore/     adapter over the native core (no UObject)
+Source/HtnGraph/         UObjects, components, assets, Blueprint
+Source/HtnGraphEditor/   editor
+Source/HtnGraphTests/    automation specs and the conformance runner
 ```
 
 ### Assemblies
@@ -126,6 +136,13 @@ The Python planner of the research project htn-morl-agent is the executable spec
 - `src/htn/strategy/`
 - `src/htn/agent/`
 - `src/htn/delegates/multicast_delegate.py`
+
+### Tests across engines
+
+Behavior is tested once, in `native/tests` (and, until the native core replaces it, in the C# core's
+EditMode tests). Engine adapters test the adapter only: mapping, errors and messages, names, values,
+wrappers and free logic. Every adapter or API test of an engine has a same-named test in the other
+engines' adapters where the API exists; behavior tests are not mirrored.
 
 ## Conformance
 

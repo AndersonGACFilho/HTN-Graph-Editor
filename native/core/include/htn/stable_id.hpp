@@ -5,12 +5,13 @@
 #include <string>
 #include <string_view>
 
+#include "htn/api.hpp"
 #include "htn/status.hpp"
 
 namespace htn {
 
 /** Stable ID rules and helpers. Matching is ordinal ASCII; no state. */
-struct StableId {
+struct HTN_CORE_API StableId {
     /** Whether `text` is one segment: [a-z][a-z0-9_]*. */
     static bool is_valid_segment(std::string_view text);
 

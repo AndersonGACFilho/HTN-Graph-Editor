@@ -189,6 +189,8 @@ The spec raises `ValueError` for kind errors and division by zero and `ZeroDivis
 - [D-C1-3](divergences.md): no complex result for a negative base with a fractional exponent.
 - [D-C1-4](divergences.md): no null value.
 - [D-C1-5](divergences.md): Int division beyond 2^53 may differ in the last bit.
+- [D-U4-1](divergences.md): in Unreal, keys are `FName` and compare case-insensitively.
+- [D-U4-2](divergences.md): in Unreal, the empty key is not representable.
 
 ## Engine notes
 
@@ -265,3 +267,21 @@ cores through the Unity adapter.
 - **Allocation.** Compare and Apply on numbers, `begin_trial`, `set` on an existing key,
   `commit_trial` and `close_trial` allocate nothing after warm-up (rules 23 and 40), checked by
   counting `operator new` in the native test binary. Error paths allocate their message.
+
+### Unreal
+
+The Unreal adapter (`HtnGraphCore`, #150, [unreal](unreal.md) rules 10 to 18) runs these rules in the
+native core; only the types and the error form are Unreal's.
+
+- `FHtnWorldValue` (`EHtnWorldValueKind`) holds Bool, Int (`int64`), Float (`double`) or String
+  (`FString`); `Compare`, `Apply`, `StrictEquals` and `ToString` call the native core, so results,
+  messages and Float texts equal the C# core's. `EHtnConditionOperator`, `EHtnEffectOperator` and
+  `FHtnOperatorSymbols` mirror the core's operators.
+- Failures return `FHtnError` in `THtnResult<T>` (`WorldValue`, `DivideByZero`, `Overflow`,
+  `InvalidArgument`, `InvalidOperation` for trial misuse) with the core's message; a wrong-kind
+  accessor and a `NAME_None` key are `checkf`.
+- `FHtnNativeWorldState` is move-only (`Copy()` copies); a trial is an `FHtnNativeTrialScope` whose
+  destructor closes it, and `Commit`/`Close` return the core's trial errors.
+- Keys are `FName`: they compare case-insensitively, so `HasA` and `hasa` are one key
+  ([D-U4-1](divergences.md)), and the empty key is not representable ([D-U4-2](divergences.md)).
+  `ToString` orders keys by the text the core holds (the spelling interned first).
