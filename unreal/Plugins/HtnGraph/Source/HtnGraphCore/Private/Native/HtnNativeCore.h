@@ -10,6 +10,7 @@
 #include "htn/constraints.hpp"
 #include "htn/domain.hpp"
 #include "htn/effects.hpp"
+#include "htn/events.hpp"
 #include "htn/free_logic.hpp"
 #include "htn/operators.hpp"
 #include "htn/planner.hpp"
