@@ -175,6 +175,13 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
     header reaches the public headers ([events](events.md), Unreal engine note, rules 1 to 7). An
     unbound handler is `checkf` (`Subscribe requires a bound handler`).
 
+20. **Strategies.** `IHtnMethodSelectionStrategy`, `FHtnDepthFirstStrategy`, `FHtnRandomStrategy`
+    (the core's `System.Random` reproduction, not `FRandomStream`), `FHtnDeclaredHeuristicStrategy`
+    with `FHtnMethodScore` and `FHtnMethodScores` (`Public/Planning/`) wrap the core's strategies over
+    native method indices and a `FHtnNativeWorldStateView` ([planning](planning.md), Unreal engine
+    note, rules 1 to 7). `EHtnNativeStatus::MethodOrdering` (-17) maps to
+    `EHtnErrorKind::MethodOrdering`.
+
 ## Errors
 
 | Native status | `EHtnErrorKind` | Message |
@@ -192,6 +199,7 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
 | `InvalidOperation` | `InvalidOperation` | the core's (`The trial is not open`, `Trials must be disposed in reverse order of creation`, `Primitive '<name>' already has an action`, free-logic misuse) |
 | `NotFound` | `NotFound` | the core's: `No constraint named '<name>'`, `No effect set named '<name>'` |
 | `Definition` | `DomainDefinition` (`Problems` set) | the core's: `Domain definition is invalid:` and one `- <problem>` line per problem |
+| `MethodOrdering` | `MethodOrdering` | the core's: `Strategy <name> returned an invalid order for task '<id>': expected a permutation of [<ids>], got [<ids>].` |
 
 ## Divergences
 

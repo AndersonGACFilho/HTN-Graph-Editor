@@ -5,6 +5,7 @@
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "HtnError.h"
+#include "Misc/Optional.h"
 #include "Native/HtnKeyTable.h"
 #include "Native/HtnNativeConditionListBuilder.h"
 #include "Native/HtnNativeDecomposition.h"
@@ -15,6 +16,7 @@
 #include "Native/HtnNativeWorldState.h"
 #include "Native/HtnNativeWorldStateView.h"
 #include "Native/HtnNativeWorldStateWriter.h"
+#include "Planning/HtnMethodScore.h"
 #include "Templates/SharedPointer.h"
 #include "UObject/NameTypes.h"
 #include "World/HtnWorldValue.h"
@@ -55,10 +57,14 @@ struct FHtnNativeWorldState::FImpl
 
 namespace UE::HtnGraph::Private
 {
-	/** Passed as the core's call context to free logic: the keys of the domain being planned or evaluated. */
+	/**
+	 * Passed as the core's call context to free logic: the keys of the domain being planned or evaluated, and
+	 * where a score function's error goes (null when the call has no scores).
+	 */
 	struct FCallContext
 	{
 		const FHtnKeyTable* Keys = nullptr;
+		TOptional<FHtnError>* Error = nullptr;
 	};
 
 	/** Access to the adapter's private parts and conversions between adapter and core types. */
@@ -70,11 +76,19 @@ namespace UE::HtnGraph::Private
 		static FHtnNativeDomainBuilder::FImpl& Impl(FHtnNativeDomainBuilder& Builder);
 
 		static FHtnNativeWorldStateView MakeView(const htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateView(State, Keys); }
+		static const htn::WorldState& Native(const FHtnNativeWorldStateView& View) { return *View.State; }
+		static const FHtnKeyTable& Keys(const FHtnNativeWorldStateView& View) { return *View.Keys; }
 		static FHtnNativeWorldStateWriter MakeWriter(htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateWriter(State, Keys); }
 		static FHtnNativeTrialScope MakeTrial(htn::WorldState& State) { return FHtnNativeTrialScope(State, State.begin_trial()); }
 		static FHtnNativeConditionListBuilder MakeConditions(htn::ConditionListBuilder& Conditions, FHtnNativeDomainBuilder& Owner) { return FHtnNativeConditionListBuilder(Conditions, Owner); }
 		static FHtnNativeEffectListBuilder MakeEffects(htn::EffectListBuilder& Effects, FHtnNativeDomainBuilder& Owner) { return FHtnNativeEffectListBuilder(Effects, Owner); }
 		static TSharedRef<const FHtnNativeDomain> MakeDomain(std::unique_ptr<htn::Domain> Native, FHtnKeyTable Keys);
+		/** The core score of an adapter score; a function score reports its errors through the call context's Error. */
+		static htn::MethodScore Score(const FHtnMethodScore& Score);
+		/** The key of a key score; NAME_None for the other kinds. */
+		static FName ScoreKey(const FHtnMethodScore& Score) { return Score.Kind == FHtnMethodScore::EKind::Key ? Score.Key : NAME_None; }
+		/** Whether a function score has no function. */
+		static bool IsUnbound(const FHtnMethodScore& Score) { return Score.Kind == FHtnMethodScore::EKind::Function && !Score.Function; }
 	};
 
 	/** Text as UTF-8. */

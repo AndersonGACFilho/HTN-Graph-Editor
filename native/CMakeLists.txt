@@ -69,6 +69,7 @@ set(HTN_CORE_SOURCES
     core/src/operators.cpp
     core/src/planner.cpp
     core/src/stable_id.cpp
+    core/src/strategies.cpp
     core/src/string_pool.cpp
     core/src/text.cpp
     core/src/validation.cpp
@@ -153,7 +154,14 @@ if(HTN_BUILD_TESTS)
         tests/validation_report_tests.cpp
         tests/planner_tests.cpp
         tests/event_tests.cpp
+        tests/system_random_tests.cpp
+        tests/depth_first_strategy_tests.cpp
+        tests/random_strategy_tests.cpp
+        tests/method_scores_tests.cpp
+        tests/declared_heuristic_strategy_tests.cpp
+        tests/callback_strategy_tests.cpp
         tests/capi_tests.cpp
+        tests/capi_strategy_tests.cpp
         tests/c_header_check.c)
     # The event tests start threads (glibc before 2.34 needs libpthread for them).
     find_package(Threads REQUIRED)

@@ -2,10 +2,16 @@ namespace HtnGraph.Native
 {
     using System;
 
-    /// <summary>Receives the exception a free-logic callback caught during one planner's plan call.</summary>
+    /// <summary>
+    /// Receives the exception a free-logic callback caught during one native call (a plan, an evaluation or
+    /// an ordering call), and names the domain of an ordering call for its callbacks.
+    /// </summary>
     internal sealed class PlanCallSink
     {
         public Exception Captured { get; private set; }
+
+        /// <summary>The domain of the ordering call in progress, or null.</summary>
+        public NativeDomain Domain { get; set; }
 
         public void Capture(Exception exception)
         {

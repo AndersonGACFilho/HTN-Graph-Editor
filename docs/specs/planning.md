@@ -6,7 +6,9 @@ How the planner orders and explores methods: the method selection strategy contr
 implementations (#15), and the planner that turns root tasks into a plan with method-level
 backtracking and decomposition records (#16), the declared heuristic strategy (#17), and the
 planner's events and planning cost (#18), the cost-ordered heuristic (#33) and the optimal search
-by branch and bound (#34).
+by branch and bound (#34). The strategy contract and the three base strategies also exist in the
+native core with their Unity and Unreal adapters (#64, engine notes below); the native planner uses
+them from #65 on.
 
 ## Concepts
 
@@ -320,3 +322,131 @@ by branch and bound (#34).
   timeBudget)` (default 10 000 expansions); `PlanningResult.OptimalSearch` is an
   `OptimalSearchReport` (`Cost`, `FoundCompletePlan`, `ProvedOptimal`, `BudgetExhausted`,
   `PruningDisabled`, `Expansions`, `CompletePlansFound`, `Prunes`), null in first-found mode.
+
+### Native
+
+The native core (`native/core/include/htn/strategies.hpp`, namespace `htn`, [native](native.md))
+implements rules 1 to 10 and 30 to 36 (#64); the planner of the core asks its strategy from #65 on,
+so rules 2 and 17 (the planner's check and call) apply there, and `htn_strategy_order` calls a
+strategy directly until then.
+
+- **Contract.** `htn::MethodSelectionStrategy::order_methods(domain, compound, feasible, depth,
+  state, context, out, error)` writes the feasible method indices (in port order) in the order to
+  try into `out`, a caller buffer with one entry per feasible method, and never writes `state`
+  (a `const htn::WorldState&`). It returns `Status::Argument` when `compound` or a feasible entry is
+  not an index of `domain`, `state` belongs to another domain or `out` has another size; otherwise the
+  strategy's own outcome. `name()` is the name of the method-ordering message (`DepthFirstStrategy`,
+  `RandomStrategy`, `DeclaredHeuristicStrategy`: the C# type names).
+- **Depth-first.** `htn::DepthFirstStrategy` copies the input to `out`; it has no state, so one
+  instance serves any number of planners and threads, and it allocates nothing
+  (`OrderMethods_WarmedUp_DoesNotAllocate`). Rule 4's "same instance" reads "same order".
+- **Generator.** `htn::SystemRandom` reproduces .NET's seeded `System.Random` exactly: the
+  subtractive generator of Knuth that `new Random(seed)` uses in .NET Framework, Mono (Unity) and
+  .NET (`Net5CompatSeedImpl`), seeded with a 56-entry table (a negative seed counts as its absolute
+  value, `int.MinValue` as `int.MaxValue`), `NextDouble` = `InternalSample() * (1.0 / int.MaxValue)`,
+  with C#'s wrapping `int` arithmetic (the seeding of large seeds overflows). For the same seed it
+  returns the same doubles, bit for bit, as `System.Random.NextDouble` on .NET 10 (the values of
+  `native/tests/system_random_tests.cpp`: seeds 0, 1, 7, 42, `int.MaxValue`, `int.MinValue` and
+  the 10 000th draw) and on Unity's Mono (`StrategyParityTests`), so the native random strategy, the
+  C# `RandomStrategy`, the Unity and Unreal adapters and Godot give the same orders for the same seed.
+  `next_double()` is virtual, as `NextDouble` is, so tests script the draws. D-C9-2 (the spec draws
+  from Python's generator) still applies.
+- **Random.** `htn::RandomStrategy(seed)` owns its generator; `RandomStrategy(SystemRandom&)`
+  borrows one (C# `RandomStrategy(System.Random)`). One draw per method in input order, then a
+  stable bottom-up merge sort of the positions by draw (the right run wins only when strictly
+  lower, so ties keep port order); no draw for an empty input. `last_draws()` keeps the draws of the
+  last call in input order, for the debugger, and never affects ordering.
+- **Declared heuristic.** `htn::DeclaredHeuristicStrategy::add(methodId, MethodScore)` copies a
+  score per method ID (ordinal); `htn::MethodScore::constant(v)`, `MethodScore::from_key(key)` (an Int
+  as a double, a Float as is) and `MethodScore::from_logic(std::shared_ptr<const ScoreLogic>)` (an
+  engine function, called with the simulated state and the call context, returning 0 or a negative
+  code). Each score is evaluated once in input order, the first failure stops the call (the method
+  in `error.element`), a NaN score is `InvalidOperation`, the sort is the random strategy's.
+  `scored_method_ids()` (declaration order), `find_unknown_method_ids(domain, out)` (ordinal order
+  of `text.hpp`, as `StringComparer.Ordinal`) and `last_scores()` (the scores of the last call in
+  returned order; none after a failed call).
+- **Callback strategy.** `htn::CallbackStrategy` (ADR 0002, decision 3) is the base of strategies
+  written in an engine's language: `order_external` writes up to one entry per feasible method and
+  returns the length of its order, or a negative code (`Callback`, the compound in `error.element`).
+  The core then checks the order with `htn::is_permutation_of` (each feasible entry once, as many
+  times as it appears) and reports any other order as `Status::MethodOrdering` with the C# planner's
+  message (`htn::method_ordering_error`; an index outside the domain reads `null`, and an order longer
+  than the buffer ends with `...`, since the core never saw the rest).
+- **Buffers and threads.** The random strategy, the declared heuristic and the callback strategy
+  reuse their buffers (draws, scores, positions, merge scratch, permutation marks), so ordering does
+  not allocate after warm-up (`OrderMethods_WarmedUp_DoesNotAllocate` in each test file counts
+  `operator new`); they therefore order for one call at a time: a nested call on the same instance
+  (from a score or a callback) is `Status::Reentrant` (`Strategy '<name>' is not reentrant.`). A
+  declared heuristic with pure scores may be shared by agents planning on one thread; a random
+  strategy belongs to one agent (rule 7).
+- **C ABI 5.** `htn_strategy_*` and `htn_heuristic_*` ([native](native.md) rule 21a): a strategy handle
+  is not bound to a domain, `htn_strategy_order` names the domain, state and context of each call.
+- **Tests.** `native/tests/depth_first_strategy_tests.cpp`, `random_strategy_tests.cpp`,
+  `declared_heuristic_strategy_tests.cpp` and `method_scores_tests.cpp` have every case of the C#
+  test classes of #15 and #17 with their C# names, except `OrderMethods_NullTask_...` and
+  `Constructor_NullRandom_...` (references in C++), with `OrderMethods_ThreeMethods_ReturnsSameInstance`
+  read as `..._KeepsPortOrder`, the Unreal-specific cases of #64 and C# orders for seeds 42 and 7;
+  `system_random_tests.cpp` the generator; `callback_strategy_tests.cpp` the callback strategy with
+  the C# planner's strategy cases (`Plan_StrategyDropsMethod_...`, `Plan_StrategyDuplicatesMethod_...`);
+  `capi_strategy_tests.cpp` the ABI.
+
+#### Unity adapter
+
+`HtnGraph.Native` wraps the strategies ([native](native.md) rule 24): `NativeStrategy` (abstract,
+`IDisposable`, `OrderMethods(NativeWorldState state, int compound, IReadOnlyList<int> feasibleMethods,
+int depth)` returning a new array of method indices), `NativeDepthFirstStrategy`,
+`NativeRandomStrategy(int seed)` with `LastDraws`, `NativeDeclaredHeuristicStrategy(IReadOnlyDictionary<string,
+NativeMethodScore>)` with `UnscoredValue`, `ScoredMethodIds`, `FindUnknownMethodIds(NativeDomain)` and
+`LastScores`, `NativeMethodScores.Constant`, `FromKey` and `Custom(MethodScore)` (a C# core score
+delegate, called back with a read-only `IReadOnlyWorldState` view of the native state), and
+`NativeStrategyBridge(IMethodSelectionStrategy, Domain)`, which runs any C# strategy as a native
+callback strategy: native indices are matched by ID with the compounds and methods of the given C#
+core domain, the strategy gets the same view, and the returned methods become native indices again
+(a null result or one longer than its input is reported by the bridge with the C# planner's message,
+because the native buffer cannot hold it). The views throw `InvalidOperationException` after their
+call. An exception of a score or strategy is rethrown unchanged after the native call, as for free
+logic; the errors are the C# core's (`InvalidOperationException` for a NaN score,
+`KeyNotFoundException` and `WorldValueException` for a key score, `MethodOrderingException`).
+`StrategyParityTests` runs the #15 and #17 examples, seeded random sequences (nine seeds, 60 calls of
+0 to 6 methods each, and the first positions of 10 000 calls) and C# strategies through the bridge
+in both cores and compares orders, draws (with Unity's own `System.Random`), scores and exceptions.
+
+### Unreal
+
+Over the native core ([unreal](unreal.md), "Native core adapter"); public headers in
+`HtnGraphCore/Public/Planning/` include no core header.
+
+1. **Interface.** `IHtnMethodSelectionStrategy::OrderMethods(const FHtnNativeDomain& Domain, int32
+   Compound, TConstArrayView<int32> FeasibleMethods, int32 Depth, const FHtnNativeWorldStateView&
+   State, TArray<int32>& OutOrdered)` returns `FHtnVoidResult`; strategies write into `OutOrdered`,
+   which is emptied first (`Reset`, then sized to the input; empty after an error). Method indices
+   are those of the native domain; the planner of #65 passes its simulated state as the view.
+2. **Stable sort.** The core's merge sort (above); `TArray::Sort` is never used.
+3. **Random generator.** `FHtnRandomStrategy(int32 Seed)` uses the core's `System.Random`
+   reproduction, not `FRandomStream`: orders equal the C# core's and the Unity adapter's for the same
+   seed (`OrderMethods_Seed42_ReturnsTheCSharpOrders`). `FHtnRandomStrategy(TFunction<double()>)` takes
+   the draws from engine code, the counterpart of C#'s `RandomStrategy(System.Random)` (public, so
+   tests need no private header).
+4. **Score errors.** `FHtnMethodScore` is a constant, a key (`FHtnMethodScores::Constant`, `FromKey`;
+   `checkf` on `NAME_None`) or a `TFunction<THtnResult<double>(const FHtnNativeWorldStateView&)>`
+   (implicit from a lambda); `Evaluate(View)` runs one. `OrderMethods` of the declared heuristic stops at
+   the first score error and returns it: a function's own error unchanged, a missing key as
+   `MissingWorldKey` with `Key` set (`Score key '<key>' is missing from the world state.`), a Bool or
+   String value as `WorldValue`, a NaN score as `InvalidOperation` (`Score of method '<methodId>' is
+   NaN.`). An unbound function score is `checkf` (`Score of method '<methodId>' is null.`).
+5. **Values for the debugger.** `GetLastDraws` (input order) and `GetLastScores` (returned order) keep
+   the values of the last call; diagnostics only.
+6. **Threading.** `FHtnDepthFirstStrategy` holds nothing and may be shared across agents and
+   threads; `FHtnRandomStrategy` belongs to one agent; `FHtnDeclaredHeuristicStrategy` orders for
+   one call at a time (its buffers and last scores), so agents may share it on one thread when its
+   scores are pure. The random and heuristic strategies are move-only.
+7. **Allocation.** Depth-first allocates nothing when `OutOrdered` has the capacity; the others reuse
+   the core's buffers and allocate only to grow them.
+
+Specs (`HtnGraphTests/Private/Core/Planning/`): `HtnGraph.Core.DepthFirstStrategy`,
+`HtnGraph.Core.RandomStrategy`, `HtnGraph.Core.DeclaredHeuristicStrategy` and
+`HtnGraph.Core.MethodScores` mirror the C# test classes (`Throws<X>Exception` read as
+`Returns<Kind>Error`, a missing key as `MissingWorldKeyError`; the null-argument cases are not
+applicable), with the Unreal-specific cases of #64 (`GetLastDraws_AfterCall_HasOneDrawPerMethod`,
+`OrderMethods_NonEmptyOutput_IsEmptiedFirst`, `GetLastScores_AfterCall_FollowsReturnedOrder`,
+`OrderMethods_ScoreError_ReturnsFirstError`); `HtnTestDomains.h` builds the small domains.
