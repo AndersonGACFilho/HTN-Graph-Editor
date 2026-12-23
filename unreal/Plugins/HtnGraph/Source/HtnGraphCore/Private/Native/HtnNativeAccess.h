@@ -13,6 +13,7 @@
 #include "Native/HtnNativeDomainBuilder.h"
 #include "Native/HtnNativeEffectListBuilder.h"
 #include "Native/HtnNativeTrialScope.h"
+#include "Native/HtnNativeUnsatisfiedCondition.h"
 #include "Native/HtnNativeWorldState.h"
 #include "Native/HtnNativeWorldStateView.h"
 #include "Native/HtnNativeWorldStateWriter.h"
@@ -83,6 +84,10 @@ namespace UE::HtnGraph::Private
 		static FHtnNativeConditionListBuilder MakeConditions(htn::ConditionListBuilder& Conditions, FHtnNativeDomainBuilder& Owner) { return FHtnNativeConditionListBuilder(Conditions, Owner); }
 		static FHtnNativeEffectListBuilder MakeEffects(htn::EffectListBuilder& Effects, FHtnNativeDomainBuilder& Owner) { return FHtnNativeEffectListBuilder(Effects, Owner); }
 		static TSharedRef<const FHtnNativeDomain> MakeDomain(std::unique_ptr<htn::Domain> Native, FHtnKeyTable Keys);
+		/** A new adapter state of Domain holding a copy of Source (a state of that domain). */
+		static FHtnNativeWorldState CopyState(const TSharedRef<const FHtnNativeDomain>& Domain, const htn::WorldState& Source);
+		/** The adapter form of a report entry made on State, with its key and text. */
+		static FHtnNativeUnsatisfiedCondition Unsatisfied(const htn::Unsatisfied& Entry, const htn::Domain& Domain, const htn::WorldState& State, const FHtnKeyTable& Keys);
 		/** The core score of an adapter score; a function score reports its errors through the call context's Error. */
 		static htn::MethodScore Score(const FHtnMethodScore& Score);
 		/** The key of a key score; NAME_None for the other kinds. */

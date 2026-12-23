@@ -3,6 +3,7 @@
 #include "Containers/Array.h"
 #include "Containers/ArrayView.h"
 #include "CoreTypes.h"
+#include "Containers/UnrealString.h"
 #include "HtnError.h"
 
 class FHtnNativeDomain;
@@ -26,4 +27,7 @@ public:
 	 */
 	virtual FHtnVoidResult OrderMethods(const FHtnNativeDomain& Domain, int32 Compound, TConstArrayView<int32> FeasibleMethods,
 	                                    int32 Depth, const FHtnNativeWorldStateView& State, TArray<int32>& OutOrdered) = 0;
+
+	/** Name of the strategy in the planner's method-ordering message; the built-in strategies return the C# type name. */
+	virtual FString GetDebugName() const { return TEXT("strategy"); }
 };

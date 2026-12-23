@@ -2,6 +2,7 @@
 
 #include "Containers/Array.h"
 #include "Containers/Map.h"
+#include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "Planning/HtnMethodScore.h"
 #include "Planning/HtnMethodSelectionStrategy.h"
@@ -34,6 +35,7 @@ public:
 	TArray<FName> FindUnknownMethodIds(const FHtnNativeDomain& Domain) const;
 	virtual FHtnVoidResult OrderMethods(const FHtnNativeDomain& Domain, int32 Compound, TConstArrayView<int32> FeasibleMethods,
 	                                    int32 Depth, const FHtnNativeWorldStateView& State, TArray<int32>& OutOrdered) override;
+	virtual FString GetDebugName() const override { return TEXT("DeclaredHeuristicStrategy"); }
 	/** Scores of the last call, one per method in returned order (none after an error); diagnostics for the debugger. */
 	TConstArrayView<double> GetLastScores() const;
 

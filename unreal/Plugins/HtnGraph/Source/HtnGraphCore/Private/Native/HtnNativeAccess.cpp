@@ -48,6 +48,10 @@ namespace UE::HtnGraph::Private
 				return TEXT("NotFound");
 			case htn::Status::Definition:
 				return TEXT("Definition");
+			case htn::Status::MethodOrdering:
+				return TEXT("MethodOrdering");
+			case htn::Status::UnknownTaskType:
+				return TEXT("UnknownTaskType");
 			}
 			return TEXT("Undefined");
 		}
@@ -111,6 +115,9 @@ namespace UE::HtnGraph::Private
 				return TEXT("The native HTN core is out of memory.");
 			case htn::Status::Unsupported:
 				return TEXT("The native HTN core does not support this operation yet.");
+			case htn::Status::UnknownTaskType:
+				// The counterpart of the C# planner's UnknownTaskTypeException for a null root (#65 rule 4).
+				return TEXT("Task '<none>' has unsupported type null; expected Primitive or Compound.");
 			default:
 				return FString::Printf(TEXT("Native HTN call failed with status %s."), StatusName(Error.code));
 			}
@@ -121,6 +128,33 @@ namespace UE::HtnGraph::Private
 	{
 		checkf(Builder.Impl.IsValid(), TEXT("The domain builder was moved from."));
 		return *Builder.Impl;
+	}
+
+	FHtnNativeWorldState FNativeAccess::CopyState(const TSharedRef<const FHtnNativeDomain>& Domain, const htn::WorldState& Source)
+	{
+		std::unique_ptr<htn::WorldState> Target = std::make_unique<htn::WorldState>(Source.symbols());
+		Target->assign(Source);
+		return FHtnNativeWorldState(MakePimpl<FHtnNativeWorldState::FImpl>(Domain, std::move(Target)));
+	}
+
+	FHtnNativeUnsatisfiedCondition FNativeAccess::Unsatisfied(const htn::Unsatisfied& Entry, const htn::Domain& Domain, const htn::WorldState& State, const FHtnKeyTable& Keys)
+	{
+		const htn::Constraint& Constraint = Domain.constraints().at(Entry.constraint);
+		FHtnNativeUnsatisfiedCondition Item;
+		Item.Constraint = Entry.constraint;
+		Item.Condition = Entry.condition;
+		if (!Entry.is_opaque())
+		{
+			Item.Key = Keys.GetName(Constraint.conditions()[static_cast<std::size_t>(Entry.condition)].key);
+		}
+		if (Entry.has_actual)
+		{
+			Item.Actual = FromNative(Entry.actual, State);
+		}
+		std::string Text;
+		htn::append_text(Text, Entry, Constraint, State);
+		Item.Text = FromUtf8(Text);
+		return Item;
 	}
 
 	TSharedRef<const FHtnNativeDomain> FNativeAccess::MakeDomain(std::unique_ptr<htn::Domain> Native, FHtnKeyTable Keys)

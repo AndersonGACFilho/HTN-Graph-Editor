@@ -24,4 +24,5 @@ enum class EHtnNativeStatus : int32
 	NotFound = -15,
 	Definition = -16,
 	MethodOrdering = -17,
+	UnknownTaskType = -18,
 };
