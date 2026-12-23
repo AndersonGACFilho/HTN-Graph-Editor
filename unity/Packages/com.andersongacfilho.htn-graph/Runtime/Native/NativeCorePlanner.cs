@@ -32,7 +32,6 @@ namespace HtnGraph.Native
         private readonly PrimitiveTask[] _primitives;
         private readonly Method[] _methods;
         private readonly Constraint[] _constraints;
-        private readonly string[] _keys;
         private readonly List<NativeTaskRef> _roots = new List<NativeTaskRef>();
         private IReadOnlyList<ITask> _rootTasks;
         private int _rootPosition;
@@ -78,7 +77,6 @@ namespace HtnGraph.Native
                 _methods = Lookup(_native.MethodCount, _native.MethodId, id => domain.TryGetMethod(id, out var method) ? method : null);
                 var byName = ConstraintsByName(domain);
                 _constraints = Lookup(_native.ConstraintCount, id => _native.ConstraintAt(id).Name, name => byName.TryGetValue(name, out var constraint) ? constraint : null);
-                _keys = Lookup(_native.KeyCount, _native.KeyName, name => name);
                 _bridge = new Bridge(this);
             }
             catch
@@ -206,7 +204,8 @@ namespace HtnGraph.Native
             Release();
         }
 
-        private static T[] Lookup<T>(int count, Func<int, string> name, Func<string, T> find)
+        /// <summary>The C# objects matching the native indices 0..count-1, found by native ID.</summary>
+        internal static T[] Lookup<T>(int count, Func<int, string> name, Func<string, T> find)
         {
             var items = new T[count];
             for (var i = 0; i < count; i++)
@@ -217,7 +216,8 @@ namespace HtnGraph.Native
             return items;
         }
 
-        private static Dictionary<string, Constraint> ConstraintsByName(HtnGraph.Domain.Domain domain)
+        /// <summary>The constraints of a C# domain by name: its library, then those its methods and primitives use.</summary>
+        internal static Dictionary<string, Constraint> ConstraintsByName(HtnGraph.Domain.Domain domain)
         {
             var byName = new Dictionary<string, Constraint>(StringComparer.Ordinal);
             foreach (var constraint in domain.Constraints.Constraints)
@@ -299,25 +299,7 @@ namespace HtnGraph.Native
 
         private NativeWorldState ToNativeState(IReadOnlyWorldState state)
         {
-            var native = new NativeWorldState(_native);
-            try
-            {
-                foreach (var entry in state.GetEntries())
-                {
-                    // A key no condition or effect of the domain names cannot change the plan.
-                    if (_native.TryGetKey(entry.Key, out var key))
-                    {
-                        native.Set(key, entry.Value);
-                    }
-                }
-            }
-            catch
-            {
-                native.Dispose();
-                throw;
-            }
-
-            return native;
+            return NativeStates.ToNative(_native, state);
         }
 
         private PlanningResult Result(IReadOnlyList<ITask> rootTasks, IReadOnlyWorldState state)
@@ -352,23 +334,7 @@ namespace HtnGraph.Native
         // their input values, as in the C# planner's copy.
         private WorldState FinalState(IReadOnlyWorldState state)
         {
-            var final = state.Copy();
-            var simulated = HtnNative.PlannerState(_planner.Handle);
-            for (var key = 0; key < _keys.Length; key++)
-            {
-                if (HtnNative.StateGet(simulated, key, out var raw) != 1)
-                {
-                    continue;
-                }
-
-                var value = NativeValues.FromNative(raw, simulated);
-                if (!final.TryGetValue(_keys[key], out var current) || !current.Equals(value))
-                {
-                    final.Set(_keys[key], value);
-                }
-            }
-
-            return final;
+            return NativeStates.ToManaged(_native, HtnNative.PlannerState(_planner.Handle), state);
         }
 
         private Method[] Methods(IReadOnlyList<int> indices)
