@@ -7,17 +7,18 @@ skeleton and Unity proof (#146), the glibc floor of its Linux binaries (#152), w
 world state with the full semantics of the C# core (#60, behavior in [world](world.md)),
 conditions, constraints, effects and effect sets with their free logic (#61, behavior in
 [conditions](conditions.md) and [effects](effects.md)), and the domain model, its builder and its
-validator (#62, behavior in [domain](domain.md)). It covers the `native/` layout and CMake build,
+validator (#62, behavior in [domain](domain.md)), and typed events with RAII subscriptions (#63,
+behavior in [events](events.md)). It covers the `native/` layout and CMake build,
 world values of the four kinds with every condition and effect operator, interned strings, a world
 state with an undo log of nested trials, conditions and named constraints with their library,
 evaluation and unsatisfied-condition report, effects and named effect sets with their library,
 free-logic constraints and effect sets through C callbacks, stable IDs, the task model (compounds,
 methods with preconditions, invariants and ordered subtasks, primitives with an action ID), the
 domain builder with `Include` and the merge of equal definitions, the validator, a depth-first
-planner with method backtracking, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
+planner with method backtracking, events, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
 Unreal adapter module that compiles the core with UBT (#150, engine note below), and the
-per-platform build matrix with what was verified. The rest of the core (#63 onward: planning
-strategies and the full planner, execution), replacing the C# core, and the Godot adapter are out
+per-platform build matrix with what was verified. The rest of the core (#64 onward: planning
+strategies and the full planner with its events, execution), replacing the C# core, and the Godot adapter are out
 of scope.
 
 ## Concepts
@@ -61,13 +62,15 @@ native/
   core/include/htn/       api.hpp status.hpp operators.hpp value.hpp text.hpp string_pool.hpp
                           world_state.hpp free_logic.hpp conditions.hpp constraints.hpp effects.hpp
                           stable_id.hpp domain.hpp builder.hpp validation.hpp planner.hpp
-  core/src/               one .cpp per header except api.hpp and status.hpp; stable_id_tables.inc
-                          (generated)
+                          events.hpp
+  core/src/               one .cpp per header except api.hpp, status.hpp and events.hpp
+                          (header-only); stable_id_tables.inc (generated)
   capi/include/htn/htn.h  the C ABI
   capi/src/htn_capi.cpp
   tests/                  self-contained runner (test_framework.hpp), one executable htn_tests;
-                          one file per C# test class of #7 to #13 and of #59 (world_value_tests.cpp,
-                          constraint_tests.cpp, domain_builder_tests.cpp, ...), logic_support.hpp
+                          one file per C# test class of #7 to #14 and of #59 (world_value_tests.cpp,
+                          constraint_tests.cpp, domain_builder_tests.cpp, event_tests.cpp, ...),
+                          logic_support.hpp
                           (free logic written in C++), domain_support.hpp (builders, definitions),
                           allocation_counter.cpp (counts operator new)
   tools/build_unity_plugins.sh   all Unity plugin binaries
@@ -84,13 +87,17 @@ native/
    `-ffp-contract=off` (no fused multiply-add, so Float results match on every platform), and
    `-Wall -Wextra -Wpedantic -Wshadow -Wconversion -Wsign-conversion` (`/W4 /fp:precise` on MSVC).
    `HTN_WARNINGS_AS_ERRORS=ON` turns warnings into errors (CI and the plugin script set it).
+   `HTN_SANITIZE_THREAD=ON` (gcc or clang) compiles and links every target with
+   `-fsanitize=thread`; with clang it links the shared ThreadSanitizer runtime (`-shared-libsan`,
+   with an rpath to it), because the static one defines its own `operator new`, which collides with
+   the tests' counting one.
 2. Targets: `htn_core` (static, the core alone, for C++ adapters), `htncore_static` (static, C ABI
    and core in one archive, defines `HTN_STATIC`; for platforms that link plugins statically and
    for the tests) and `htncore` (shared, only the `htn_*` symbols exported; on Linux with gcc it
    links libstdc++ and libgcc statically and hides their symbols, so the `.so` is one
    self-contained file; on Android it hides the symbols of the static libc++ the same way and
    links with 16 KB pages, `-Wl,-z,max-page-size=16384`). Options: `HTN_BUILD_SHARED` (on),
-   `HTN_BUILD_TESTS` (on).
+   `HTN_BUILD_TESTS` (on), `HTN_WARNINGS_AS_ERRORS` and `HTN_SANITIZE_THREAD` (off).
 3. The core has no mutable static or global state; tests may (the case registry). Every class and
    free function of the C++ API that is defined out of line is marked `HTN_CORE_API`
    (`htn/api.hpp`): empty for the CMake builds, the export or import attribute when an engine
@@ -101,7 +108,7 @@ native/
    with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
    Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
    loader belongs to the native conformance runner that replaces the C# one, not to this skeleton.
-   `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 to #13 test plans and of
+   `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 to #14 test plans and of
    #59 has a case with the same name (`Throws<X>Exception` in a name reads as the status the core
    returns; a free-logic exception reads as a negative callback code; a C# object built with `new`
    reads as a `DomainDefinition` element); only the cases of C#-only API are left out (null strings,
@@ -109,8 +116,14 @@ native/
    conversions, a wrong-kind accessor, the indexer, a null symbol, the compiler's caller capture, a
    class `Name` read once, a null domain, `Task(ITask)`, a compound frozen by another domain, lambda
    actions). `tests/allocation_counter.cpp` replaces the global `operator new` of the test binary
-   with a counting one, so "does not allocate" cases compare the count before and after a warmed-up
-   call.
+   with a counting one (every form, the aligned ones included; the count is atomic because the event
+   tests allocate from several threads), so "does not allocate" cases compare the count before and
+   after a warmed-up call. The tests link `Threads::Threads`. CI runs them with gcc and clang
+   (Release), clang with ASan and UBSan (Debug), clang with ThreadSanitizer (Debug,
+   `HTN_SANITIZE_THREAD=ON`) and in the manylinux container; locally the ThreadSanitizer run is
+   `cmake -S native -B native/build-tsan -DCMAKE_BUILD_TYPE=Debug -DCMAKE_C_COMPILER=clang
+   -DCMAKE_CXX_COMPILER=clang++ -DHTN_SANITIZE_THREAD=ON -DHTN_WARNINGS_AS_ERRORS=ON`, then
+   `cmake --build native/build-tsan` and `ctest --test-dir native/build-tsan --output-on-failure`.
 
 ### World state
 
@@ -181,6 +194,17 @@ native/
     the native tests check it by counting `operator new` (`Planner_TrialCycleOverThePlan_...`,
     `Plan_StateWithOverflowStrings_...`). A plan call refuses a state of another domain
     (`HTN_ERR_ARGUMENT`).
+
+### Events
+
+17a. `htn/events.hpp` (header-only) has `htn::Event<Payload>`, `htn::EventSubscription` and
+    `htn::EventSubscriptionSet`, with [events](events.md) rules 1, 2 and 4 to 13 (Native engine note
+    there): ordered invocation over a copy-on-write snapshot taken under a mutex, RAII handles that
+    hold a weak reference to the event's state and may outlive it, no exceptions, no allocation in
+    `invoke`. The C ABI does not expose events yet: the native planner publishes them, and the ABI
+    gains its subscribe and unsubscribe functions and the Unity bridge, with #65. Adding the header
+    left the Linux `libhtncore.so` byte-identical (host gcc and clang builds, and the container
+    build equal to the committed plugin), so the Unity plugins were not rebuilt.
 
 ### C ABI
 
@@ -405,8 +429,8 @@ None from the spec, and none from the C# core for world values, the world state,
 constraints, effects, effect sets, the domain model, its builder and its validator (the inherited
 D-C1-1 to D-C1-5, D-C3-1, D-C3-2, D-C4-1 to D-C4-4, D-C5-1 to D-C5-5, D-C7-1, D-C24-1 and D-C24-2
 apply). The core still lacks features the C# core has (execution and lambda actions, candidates and
-failed lists in records, strategies, events); they arrive with the native-core issues from #63
-onward. `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its
+failed lists in records, strategies, the planner's and agent's events); they arrive with the
+native-core issues from #64 onward. `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its
 runtime's ([domain](domain.md) Native engine note). The Float text of rare doubles can differ from the C# core's on
 Mono, whose own formatting is not correctly rounded ([world](world.md) Native engine note); values
 never differ.
@@ -611,5 +635,7 @@ Unreal links the C++ core directly (ADR 0002, #150): UBT compiles the core's sou
 - **What compiles where.** `HtnGraphNative`: `native/core` only. `HtnGraphCore`: the adapter, with a
   private dependency on `HtnGraphNative`, so `htn/*.hpp` is visible to it and to no other module; a
   core header is included only through `Private/Native/HtnNativeCore.h`, which suspends the engine's
-  `check` macro around the includes (the core declares virtual functions named `check`). Fixture 01
+  `check` macro around the includes (the core declares virtual functions named `check`). The
+  header-only events reach other modules only through the non-template wrappers of `HtnGraphCore`
+  ([events](events.md), Unreal engine note). Fixture 01
   plans through the adapter in the conformance runner (`HtnGraph.Conformance.Fixtures.01-key-door-single-plan`).

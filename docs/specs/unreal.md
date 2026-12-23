@@ -169,6 +169,12 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
     through the builder, or two core keys from an included domain that are one `FName`. It needs
     case-preserving names (`WITH_CASE_PRESERVING_NAME`, the editor); without them it never reports.
 
+19. **Events.** `THtnEvent<PayloadType>`, `FHtnEventSubscription` and `FHtnEventSubscriptionSet`
+    (`Public/Events/`) wrap the core's `htn::Event`, `htn::EventSubscription` and
+    `htn::EventSubscriptionSet` through a non-template erased event and `TPimplPtr`s, so no core
+    header reaches the public headers ([events](events.md), Unreal engine note, rules 1 to 7). An
+    unbound handler is `checkf` (`Subscribe requires a bound handler`).
+
 ## Errors
 
 | Native status | `EHtnErrorKind` | Message |
@@ -221,4 +227,5 @@ Not applicable: the Unity layout is described in [unity.md](unity.md).
 | `UE::FSourceLocation::Current()` | `Misc/SourceLocation.h` | 5.9.0 | [#150](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/150) | `consteval` default argument giving the caller's file (`GetFileName`, full path) and line: the origin of free logic |
 | `FName::IsEqual(Other, ENameCase::CaseSensitive)` | `UObject/NameTypes.h` | 5.9.0 | [#150](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/150) | compares display indices under `WITH_CASE_PRESERVING_NAME` (`WITH_EDITORONLY_DATA`); used to record key spellings |
 | `-DisableAdaptiveUnity` | command line (UBT) | 5.9.0 | [#150](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/150) | files modified in the working set are built outside the unity file; this flag builds them in it, as CI does after the commit |
+| `[[nodiscard]]` on a member of a class template | UBT compile flags (Linux, clang 20.1.8) | 5.9.0 | [#63](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/63) | discarding the result of `THtnEvent::Subscribe` fails the build (`-Werror,-Wunused-result`), not only a warning; checked once with a temporary discarded call, not committed |
 | `xIt` in `BEGIN_DEFINE_SPEC` specs | `Misc/AutomationTest.h` | 5.9.0 | [#58](https://github.com/AndersonGACFilho/HTN-Graph-Editor/issues/58) | an empty function: a disabled case is not registered, so it appears neither in the Session Frontend nor in `index.json` (not even under `notRun`); the conformance runner lists disabled cases and reasons with `AddInfo` from `Fixtures_Disabled_ReportsReasons`, whose `index.json` entries have `event.type` `Info` |
