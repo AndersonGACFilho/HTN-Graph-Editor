@@ -89,6 +89,25 @@ private:
     double threshold_;
 };
 
+/** Effect logic writing `key = true`; equal to another for the same key. */
+class SetsTrue final : public htn::EffectLogic {
+public:
+    explicit SetsTrue(htn::KeyId key) : key_(key) {}
+
+    int32_t apply(htn::WorldState& state, void*) const override {
+        state.set(key_, htn::Value::from_bool(true));
+        return 0;
+    }
+
+    bool equals(const htn::EffectLogic& other) const override {
+        const auto* same = dynamic_cast<const SetsTrue*>(&other);
+        return same != nullptr && same->key_ == key_;
+    }
+
+private:
+    htn::KeyId key_;
+};
+
 /** A free-logic constraint of a lambda that must be valid. */
 inline htn::Constraint custom(std::string_view name, std::shared_ptr<const htn::ConstraintLogic> logic,
                               std::string_view file = "", int32_t line = 0) {

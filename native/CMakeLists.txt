@@ -34,6 +34,7 @@ function(htn_configure_target target)
 endfunction()
 
 set(HTN_CORE_SOURCES
+    core/src/builder.cpp
     core/src/conditions.cpp
     core/src/constraints.cpp
     core/src/domain.cpp
@@ -41,8 +42,10 @@ set(HTN_CORE_SOURCES
     core/src/free_logic.cpp
     core/src/operators.cpp
     core/src/planner.cpp
+    core/src/stable_id.cpp
     core/src/string_pool.cpp
     core/src/text.cpp
+    core/src/validation.cpp
     core/src/value.cpp
     core/src/world_state.cpp)
 set(HTN_CAPI_SOURCES capi/src/htn_capi.cpp)
@@ -107,6 +110,21 @@ if(HTN_BUILD_TESTS)
         tests/effect_list_builder_tests.cpp
         tests/effect_library_tests.cpp
         tests/free_logic_effect_set_tests.cpp
+        tests/stable_id_tests.cpp
+        tests/primitive_task_tests.cpp
+        tests/method_tests.cpp
+        tests/compound_task_tests.cpp
+        tests/domain_tests.cpp
+        tests/free_logic_domain_tests.cpp
+        tests/domain_builder_tests.cpp
+        tests/domain_builder_include_tests.cpp
+        tests/method_builder_tests.cpp
+        tests/primitive_builder_tests.cpp
+        tests/free_logic_builder_tests.cpp
+        tests/domain_validator_tests.cpp
+        tests/opaque_logic_rule_tests.cpp
+        tests/validation_issue_tests.cpp
+        tests/validation_report_tests.cpp
         tests/planner_tests.cpp
         tests/capi_tests.cpp
         tests/c_header_check.c)

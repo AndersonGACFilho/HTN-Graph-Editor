@@ -141,8 +141,9 @@ The native core (`native/core`, namespace `htn`, [native](native.md)) implements
 the same results and messages as the C# core (#61); `HtnGraph.Tests.Native.ConditionEffectParityTests`
 evaluates the worked examples (rules 2 to 4, 6, 7, 9 to 12 and 15, the libraries, free logic and the
 errors) in both cores through the Unity adapter. Of rules 20 and 21, planning applies every set of a
-primitive in declaration order and equality follows conditions.md; execution (#22), the builder and
-`Include` (#12) arrive with the native execution and domain builder.
+primitive in declaration order and equality follows conditions.md; the builder and `Include` (#12)
+are native since #62 ([domain](domain.md) Native engine note); execution (#22) arrives with native
+execution.
 
 - **Types.** `htn::Effect` (an interned key id, `htn::EffectOp`, an operand and an optional default,
   String values being literal ids of the domain), made by `htn::make_effect` with the checks of

@@ -8,9 +8,9 @@ namespace HtnGraph.Tests.Native
     using HtnGraph.World;
 
     /// <summary>
-    /// Conformance fixture 01-key-door-single-plan built through the native adapter: domain and
-    /// expected plan transcribed from <c>conformance/fixtures/01-key-door-single-plan.json</c>, each
-    /// precondition list a constraint and each effect list an effect set referenced by its task.
+    /// Conformance fixture 01-key-door-single-plan built through the native adapter's builder: domain
+    /// and expected plan transcribed from <c>conformance/fixtures/01-key-door-single-plan.json</c>, each
+    /// precondition list an inline constraint and each effect list an inline effect set.
     /// </summary>
     internal sealed class KeyDoorNativeFixture : IDisposable
     {
@@ -27,35 +27,64 @@ namespace HtnGraph.Tests.Native
 
         private static readonly string[] Keys = { "has_key", "at_key", "at_door", "door_open", "done" };
 
-        private readonly Dictionary<string, int> _keys = new Dictionary<string, int>();
-        private readonly Dictionary<string, int> _tasks = new Dictionary<string, int>();
+        private static readonly (string Id, (string Key, bool Value)[] Pre, (string Key, bool Value)[] Eff)[] Primitives =
+        {
+            ("go_to_key", new[] { ("has_key", false) }, new[] { ("at_key", true), ("at_door", false) }),
+            ("pickup_key", new[] { ("at_key", true), ("has_key", false) }, new[] { ("has_key", true) }),
+            ("go_to_door", new[] { ("has_key", true), ("door_open", false) }, new[] { ("at_door", true), ("at_key", false) }),
+            ("open_door", new[] { ("at_door", true), ("has_key", true), ("door_open", false) }, new[] { ("door_open", true) }),
+            ("go_to_goal", new[] { ("door_open", true), ("done", false) }, new[] { ("done", true), ("at_door", false) }),
+        };
 
-        /// <summary>Builds the domain; with <paramref name="acquireKey"/>, the precondition of
-        /// <c>ensure_has_key.acquire_key</c> is that free logic instead of <c>has_key = false</c>.</summary>
+        private readonly Dictionary<string, int> _keys = new Dictionary<string, int>();
+        private readonly HashSet<string> _declared = new HashSet<string>();
+
+        /// <summary>Builds the domain through <see cref="NativeDomainBuilder"/>; with <paramref name="acquireKey"/>, the
+        /// precondition of <c>ensure_has_key.acquire_key</c> is that free logic instead of <c>has_key = false</c>.</summary>
         public KeyDoorNativeFixture(Func<NativeStateView, bool> acquireKey = null)
         {
-            Domain = new NativeDomain();
+            using var builder = new NativeDomainBuilder("Key Door", "key_door");
             foreach (var key in Keys)
             {
-                _keys[key] = Domain.InternKey(key);
+                _keys[key] = builder.InternKey(key);
             }
 
-            Primitive("go_to_key", new[] { ("has_key", false) }, new[] { ("at_key", true), ("at_door", false) });
-            Primitive("pickup_key", new[] { ("at_key", true), ("has_key", false) }, new[] { ("has_key", true) });
-            Primitive("go_to_door", new[] { ("has_key", true), ("door_open", false) }, new[] { ("at_door", true), ("at_key", false) });
-            Primitive("open_door", new[] { ("at_door", true), ("has_key", true), ("door_open", false) }, new[] { ("door_open", true) });
-            Primitive("go_to_goal", new[] { ("door_open", true), ("done", false) }, new[] { ("done", true), ("at_door", false) });
+            if (acquireKey != null)
+            {
+                builder.AddCustomConstraint("ensure_has_key.acquire_key pre", acquireKey);
+            }
+
+            var compounds = new Dictionary<string, NativeCompoundBuilder>();
             foreach (var compound in new[] { "escape", "ensure_has_key", "ensure_door_open" })
             {
-                _tasks[compound] = Domain.AddCompound(compound);
+                compounds[compound] = builder.Compound(compound, compound);
             }
 
-            Method("escape.exit_through_open_door", new[] { ("done", false), ("door_open", true) }, null, "go_to_goal");
-            Method("escape.prepare_and_exit", new[] { ("done", false), ("door_open", false) }, null, "ensure_has_key", "ensure_door_open", "go_to_goal");
-            Method("ensure_has_key.already_has_key", new[] { ("has_key", true) }, null);
-            Method("ensure_has_key.acquire_key", new[] { ("has_key", false) }, acquireKey, "go_to_key", "pickup_key");
-            Method("ensure_door_open.already_open", new[] { ("door_open", true) }, null);
-            Method("ensure_door_open.open_door", new[] { ("door_open", false), ("has_key", true) }, null, "go_to_door", "open_door");
+            void Method(string id, (string Key, bool Value)[] pre, params string[] subtasks)
+            {
+                var method = compounds[id.Substring(0, id.IndexOf('.'))].Method(id, id);
+                if (acquireKey != null && id == "ensure_has_key.acquire_key")
+                {
+                    method.Condition(id + " pre");
+                }
+                else
+                {
+                    method.Condition(id + " pre", c => Facts(c, pre));
+                }
+
+                foreach (var subtask in subtasks)
+                {
+                    Subtask(method, compounds, subtask);
+                }
+            }
+
+            Method("escape.exit_through_open_door", new[] { ("done", false), ("door_open", true) }, "go_to_goal");
+            Method("escape.prepare_and_exit", new[] { ("done", false), ("door_open", false) }, "ensure_has_key", "ensure_door_open", "go_to_goal");
+            Method("ensure_has_key.already_has_key", new[] { ("has_key", true) });
+            Method("ensure_has_key.acquire_key", new[] { ("has_key", false) }, "go_to_key", "pickup_key");
+            Method("ensure_door_open.already_open", new[] { ("door_open", true) });
+            Method("ensure_door_open.open_door", new[] { ("door_open", false), ("has_key", true) }, "go_to_door", "open_door");
+            Domain = builder.Build();
 
             State = new NativeWorldState(Domain);
             foreach (var key in _keys.Values)
@@ -76,7 +105,7 @@ namespace HtnGraph.Tests.Native
         public NativePlanner Planner { get; }
 
         /// <summary>The root, <c>escape</c>.</summary>
-        public int[] Roots => new[] { _tasks["escape"] };
+        public NativeTaskRef[] Roots => new[] { NativeTasks.Compound(Domain, "escape") };
 
         /// <summary>Key id by name.</summary>
         public int Key(string name)
@@ -93,14 +122,14 @@ namespace HtnGraph.Tests.Native
         /// <summary>The last plan as task IDs.</summary>
         public string[] TaskIds()
         {
-            return Planner.Tasks.Select(Domain.TaskId).ToArray();
+            return Planner.Tasks.Select(Domain.PrimitiveId).ToArray();
         }
 
         /// <summary>The last plan's records as "method compound [start,end) depth".</summary>
         public string[] RecordTexts()
         {
             return Planner.Records
-                .Select(r => Domain.MethodId(r.Method) + " " + Domain.TaskId(r.Compound) + " [" + r.Start + "," + r.End + ") " + r.Depth)
+                .Select(r => Domain.MethodId(r.Method) + " " + Domain.CompoundId(r.Compound) + " [" + r.Start + "," + r.End + ") " + r.Depth)
                 .ToArray();
         }
 
@@ -112,39 +141,40 @@ namespace HtnGraph.Tests.Native
             Domain.Dispose();
         }
 
-        private void Primitive(string id, (string Key, bool Value)[] pre, (string Key, bool Value)[] eff)
+        private static void Facts(NativeConditionListBuilder conditions, (string Key, bool Value)[] facts)
         {
-            var task = Domain.AddPrimitive(id);
-            _tasks[id] = task;
-            Domain.AddPrimitiveConstraint(task, Facts(id + " pre", pre));
-            Domain.AddPrimitiveEffectSet(task, Domain.AddEffectSet(id + " eff", EffectType.PlanOnly, e =>
+            foreach (var (key, value) in facts)
             {
-                foreach (var (key, value) in eff)
-                {
-                    e.Set(key, WorldValue.FromBool(value));
-                }
-            }));
-        }
-
-        private void Method(string id, (string Key, bool Value)[] pre, Func<NativeStateView, bool> freeLogic, params string[] subtasks)
-        {
-            var method = Domain.AddMethod(_tasks[id.Substring(0, id.IndexOf('.'))], id);
-            Domain.AddMethodConstraint(method, freeLogic != null ? Domain.AddCustomConstraint(id + " pre", freeLogic) : Facts(id + " pre", pre));
-            foreach (var subtask in subtasks)
-            {
-                Domain.AddSubtask(method, _tasks[subtask]);
+                conditions.Is(key, WorldValue.FromBool(value));
             }
         }
 
-        private int Facts(string name, (string Key, bool Value)[] facts)
+        // A compound is called; a primitive is declared at its first use and reused after.
+        private void Subtask(NativeMethodBuilder method, Dictionary<string, NativeCompoundBuilder> compounds, string id)
         {
-            return Domain.AddConstraint(name, c =>
+            if (compounds.ContainsKey(id))
             {
-                foreach (var (key, value) in facts)
+                method.Call(id);
+                return;
+            }
+
+            if (!_declared.Add(id))
+            {
+                method.UsePrimitive(id);
+                return;
+            }
+
+            var spec = Primitives.Single(p => p.Id == id);
+            method.Action(id, id)
+                .Do("demo." + id)
+                .Condition(id + " pre", c => Facts(c, spec.Pre))
+                .Effect(id + " eff", EffectType.PlanOnly, e =>
                 {
-                    c.Is(key, WorldValue.FromBool(value));
-                }
-            });
+                    foreach (var (key, value) in spec.Eff)
+                    {
+                        e.Set(key, WorldValue.FromBool(value));
+                    }
+                });
         }
     }
 }

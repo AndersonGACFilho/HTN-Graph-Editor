@@ -15,10 +15,10 @@ namespace HtnGraph.Native
         /// <summary>The caller's buffer is too small; the count holds the needed size.</summary>
         Capacity = -2,
 
-        /// <summary>A task or method ID does not follow the stable ID grammar.</summary>
+        /// <summary>Not returned since ABI 4 (an invalid ID is a build problem, <see cref="Definition"/>).</summary>
         InvalidId = -3,
 
-        /// <summary>A task or method ID is already declared.</summary>
+        /// <summary>Not returned since ABI 4 (a duplicate ID is a build problem, <see cref="Definition"/>).</summary>
         DuplicateId = -4,
 
         /// <summary>An operator received a value kind it does not accept, or a power has no real result.</summary>
@@ -36,7 +36,7 @@ namespace HtnGraph.Native
         /// <summary>The native side could not allocate memory.</summary>
         OutOfMemory = -9,
 
-        /// <summary>The domain is frozen and cannot change.</summary>
+        /// <summary>The builder has built its domain and accepts no further call.</summary>
         Frozen = -10,
 
         /// <summary>Reserved for features not in the native core; no current call returns it.</summary>
@@ -56,5 +56,8 @@ namespace HtnGraph.Native
 
         /// <summary>No constraint or effect set has the name looked up.</summary>
         NotFound = -15,
+
+        /// <summary>A build found problems in the domain definition, listed by the builder.</summary>
+        Definition = -16,
     }
 }

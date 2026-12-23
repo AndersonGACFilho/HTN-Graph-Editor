@@ -318,6 +318,15 @@ bool EffectSet::equals(const EffectSet& other) const {
     return true;
 }
 
+EffectSet EffectSet::with_name(std::string_view name, std::vector<Effect> effects) const {
+    EffectSet copy = *this;
+    copy.name_.assign(trim_whitespace(name));
+    if (!is_opaque()) {
+        copy.effects_ = std::move(effects);
+    }
+    return copy;
+}
+
 Status EffectLibrary::add(EffectSet effect_set, EffectSetId& out, ErrorInfo& error) {
     if (by_name_.count(effect_set.name()) != 0) {
         argument(error, ArgumentKind::Library);

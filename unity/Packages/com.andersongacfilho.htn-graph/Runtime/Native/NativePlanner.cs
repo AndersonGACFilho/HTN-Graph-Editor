@@ -6,18 +6,20 @@ namespace HtnGraph.Native
     using System.Runtime.InteropServices;
 
     /// <summary>
-    /// Depth-first planner in the native core. Creating it freezes the domain. Single owner: one
-    /// plan call at a time; its buffers are reused between calls.
+    /// Depth-first planner in the native core. Creating it builds the domain when it is not built yet.
+    /// Single owner: one plan call at a time; its buffers are reused between calls.
     /// </summary>
     public sealed class NativePlanner : IDisposable
     {
+        private const int InitialRootCapacity = 4;
+
         private readonly NativeDomain _domain;
         private readonly PlanCallSink _sink = new PlanCallSink();
         private readonly List<int> _tasks = new List<int>();
         private readonly List<NativeDecomposition> _records = new List<NativeDecomposition>();
         private GCHandle _sinkHandle;
         private IntPtr _handle;
-        private int[] _roots = new int[4];
+        private HtnNativeTaskRef[] _roots = new HtnNativeTaskRef[InitialRootCapacity];
         private int[] _taskBuffer = new int[32];
         private HtnNativeRecord[] _recordBuffer = new HtnNativeRecord[16];
 
@@ -42,7 +44,7 @@ namespace HtnGraph.Native
             _sinkHandle = GCHandle.Alloc(_sink);
         }
 
-        /// <summary>Primitive task ids of the last plan call, in order.</summary>
+        /// <summary>Primitive indices of the last plan call, in order (<see cref="NativeDomain.PrimitiveId"/> names them).</summary>
         public IReadOnlyList<int> Tasks => _tasks;
 
         /// <summary>Decomposition records of the last plan call, inner methods first.</summary>
@@ -56,14 +58,14 @@ namespace HtnGraph.Native
         /// never written. When a root fails, planning stops and the result keeps the planned prefix.
         /// </summary>
         /// <param name="state">The state to plan from.</param>
-        /// <param name="roots">Root task ids.</param>
+        /// <param name="roots">Root tasks (compounds or primitives).</param>
         /// <returns>True when every root planned.</returns>
         /// <exception cref="MissingWorldKeyException">Arithmetic on a missing key without a default.</exception>
         /// <exception cref="WorldValueException">An operator received a value kind it does not accept.</exception>
         /// <exception cref="OverflowException">An Int result does not fit in 64 bits.</exception>
         /// <exception cref="InvalidOperationException">Called from inside this planner's own plan call.</exception>
         /// <remarks>An exception thrown by free logic is rethrown unchanged.</remarks>
-        public bool Plan(NativeWorldState state, IReadOnlyList<int> roots)
+        public bool Plan(NativeWorldState state, IReadOnlyList<NativeTaskRef> roots)
         {
             if (state == null)
             {
@@ -78,12 +80,12 @@ namespace HtnGraph.Native
             var handle = Live();
             if (_roots.Length < roots.Count)
             {
-                _roots = new int[roots.Count];
+                _roots = new HtnNativeTaskRef[roots.Count];
             }
 
             for (var i = 0; i < roots.Count; i++)
             {
-                _roots[i] = roots[i];
+                _roots[i] = roots[i].ToNative();
             }
 
             var status = HtnNative.Plan(handle, state.Handle, _roots, roots.Count, GCHandle.ToIntPtr(_sinkHandle));

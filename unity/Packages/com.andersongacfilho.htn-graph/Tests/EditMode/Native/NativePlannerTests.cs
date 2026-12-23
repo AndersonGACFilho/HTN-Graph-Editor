@@ -124,53 +124,50 @@ namespace HtnGraph.Tests.Native
         [Test]
         public void Plan_AddOnMissingKey_ThrowsMissingWorldKeyException()
         {
-            using var domain = new NativeDomain();
-            var earn = EarnGold(domain, EffectOperator.Add, WorldValue.FromInt(1));
+            using var domain = EarnGold(EffectOperator.Add, WorldValue.FromInt(1));
 
-            Assert.That(() => PlanOnce(domain, earn, null), Throws.TypeOf<MissingWorldKeyException>());
+            Assert.That(() => PlanOnce(domain, NativeTasks.Primitive(domain, "earn"), null), Throws.TypeOf<MissingWorldKeyException>());
         }
 
         /// <summary>The missing-key error carries the C# core's message.</summary>
         [Test]
         public void Plan_AddOnMissingKey_UsesTheMessageOf()
         {
-            using var domain = new NativeDomain();
-            var earn = EarnGold(domain, EffectOperator.Add, WorldValue.FromInt(1));
+            using var domain = EarnGold(EffectOperator.Add, WorldValue.FromInt(1));
             var expected = new MissingWorldKeyException("gold", EffectOperator.Add).Message;
 
-            Assert.That(() => PlanOnce(domain, earn, null), Throws.Exception.With.Message.EqualTo(expected));
+            Assert.That(() => PlanOnce(domain, NativeTasks.Primitive(domain, "earn"), null), Throws.Exception.With.Message.EqualTo(expected));
         }
 
         /// <summary>An Int overflow carries the C# core's exception and message.</summary>
         [Test]
         public void Plan_IntOverflow_UsesTheMessageOf()
         {
-            using var domain = new NativeDomain();
-            var earn = EarnGold(domain, EffectOperator.Add, WorldValue.FromInt(1));
+            using var domain = EarnGold(EffectOperator.Add, WorldValue.FromInt(1));
             var expected = MessageOf(() => WorldValue.Apply(WorldValue.FromInt(long.MaxValue), EffectOperator.Add, WorldValue.FromInt(1)));
 
-            Assert.That(() => PlanOnce(domain, earn, WorldValue.FromInt(long.MaxValue)), Throws.TypeOf<OverflowException>().With.Message.EqualTo(expected));
+            Assert.That(() => PlanOnce(domain, NativeTasks.Primitive(domain, "earn"), WorldValue.FromInt(long.MaxValue)), Throws.TypeOf<OverflowException>().With.Message.EqualTo(expected));
         }
 
         /// <summary>Arithmetic on a Bool carries the C# core's exception and the message of its effect.</summary>
         [Test]
         public void Plan_AddOnBool_UsesTheMessageOf()
         {
-            using var domain = new NativeDomain();
-            var earn = EarnGold(domain, EffectOperator.Subtract, WorldValue.FromInt(1));
+            using var domain = EarnGold(EffectOperator.Subtract, WorldValue.FromInt(1));
             var expected = MessageOf(() => new Effect("gold", EffectOperator.Subtract, 1).Apply(State("gold", WorldValue.FromBool(true))));
 
-            Assert.That(() => PlanOnce(domain, earn, WorldValue.FromBool(true)), Throws.TypeOf<WorldValueException>().With.Message.EqualTo(expected));
+            Assert.That(() => PlanOnce(domain, NativeTasks.Primitive(domain, "earn"), WorldValue.FromBool(true)), Throws.TypeOf<WorldValueException>().With.Message.EqualTo(expected));
         }
 
         /// <summary>An ordering condition on a Bool carries the C# core's exception and the message of its condition.</summary>
         [Test]
         public void Plan_GreaterOnBool_UsesTheMessageOf()
         {
-            using var domain = new NativeDomain();
-            domain.InternKey("gold");
-            var spend = domain.AddPrimitive("spend");
-            domain.AddPrimitiveConstraint(spend, domain.AddConstraint("Has gold", c => c.Greater("gold", 0)));
+            using var builder = new NativeDomainBuilder("D");
+            builder.InternKey("gold");
+            builder.Compound("Work").Method("Spend").Action("spend").Condition("Has gold", c => c.Greater("gold", 0));
+            using var domain = builder.Build();
+            var spend = NativeTasks.Primitive(domain, "spend");
             var expected = MessageOf(() => new Condition("gold", ConditionOperator.Greater, 0).IsSatisfied(State("gold", WorldValue.FromBool(true))));
 
             Assert.That(() => PlanOnce(domain, spend, WorldValue.FromBool(true)), Throws.TypeOf<WorldValueException>().With.Message.EqualTo(expected));
@@ -180,49 +177,50 @@ namespace HtnGraph.Tests.Native
         [Test]
         public void Plan_DivideByZeroEffect_UsesTheMessageOf()
         {
-            using var domain = new NativeDomain();
-            var earn = EarnGold(domain, EffectOperator.Power, WorldValue.FromInt(-1));
+            using var domain = EarnGold(EffectOperator.Power, WorldValue.FromInt(-1));
             var expected = MessageOf(() => new Effect("gold", EffectOperator.Power, -1).Apply(State("gold", WorldValue.FromInt(0))));
 
-            Assert.That(() => PlanOnce(domain, earn, WorldValue.FromInt(0)), Throws.TypeOf<DivideByZeroException>().With.Message.EqualTo(expected));
+            Assert.That(() => PlanOnce(domain, NativeTasks.Primitive(domain, "earn"), WorldValue.FromInt(0)), Throws.TypeOf<DivideByZeroException>().With.Message.EqualTo(expected));
         }
 
         /// <summary>A String written at run time equals the domain's literal of the same text.</summary>
         [Test]
         public void Plan_StringConditionOnRuntimeText_PlansTheTask()
         {
-            using var domain = new NativeDomain();
-            var role = domain.InternKey("role");
-            var patrol = domain.AddPrimitive("patrol");
-            domain.AddPrimitiveConstraint(patrol, domain.AddConstraint("Is guard", c => c.Is("role", "guard")));
+            using var builder = new NativeDomainBuilder("D");
+            var role = builder.InternKey("role");
+            builder.Compound("Watch").Method("Patrol").Action("patrol").Condition("Is guard", c => c.Is("role", "guard"));
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             state.Set(role, WorldValue.FromString("gu" + "ard"));
             using var planner = new NativePlanner(domain);
 
-            Assert.That(planner.Plan(state, new[] { patrol }), Is.True);
+            Assert.That(planner.Plan(state, new[] { NativeTasks.Primitive(domain, "patrol") }), Is.True);
         }
 
         /// <summary>A failing second root keeps the first root's plan.</summary>
         [Test]
         public void Plan_FailingSecondRoot_CountsOnePlannedRoot()
         {
-            using var domain = new NativeDomain();
-            var set = domain.AddPrimitive("set");
-            domain.AddPrimitiveEffectSet(set, domain.AddEffectSet("Raise flag", EffectType.PlanOnly, e => e.Set("flag", true)));
-            var needsUnset = domain.AddPrimitive("needs_unset");
-            domain.AddPrimitiveConstraint(needsUnset, domain.AddConstraint("Flag down", c => c.Is("flag", false)));
+            using var builder = new NativeDomainBuilder("D");
+            var work = builder.Compound("Work").Method("Go");
+            work.Action("set").Effect("Raise flag", EffectType.PlanOnly, e => e.Set("flag", true));
+            work.Action("needs_unset").Condition("Flag down", c => c.Is("flag", false));
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             using var planner = new NativePlanner(domain);
-            planner.Plan(state, new[] { set, needsUnset });
+            planner.Plan(state, new[] { NativeTasks.Primitive(domain, "set"), NativeTasks.Primitive(domain, "needs_unset") });
 
             Assert.That(planner.PlannedRoots, Is.EqualTo(1));
         }
 
-        private static int EarnGold(NativeDomain domain, EffectOperator op, WorldValue operand)
+        // A domain whose primitive "earn" applies `gold op operand`.
+        private static NativeDomain EarnGold(EffectOperator op, WorldValue operand)
         {
-            var earn = domain.AddPrimitive("earn");
-            domain.AddPrimitiveEffectSet(earn, domain.AddEffectSet("Earn", EffectType.PlanOnly, e => e.AddEffect("gold", op, operand)));
-            return earn;
+            using var builder = new NativeDomainBuilder("D");
+            builder.InternKey("gold");
+            builder.Compound("Work").Method("Earn").Action("earn").Effect("Earn", EffectType.PlanOnly, e => e.AddEffect("gold", op, operand));
+            return builder.Build();
         }
 
         private static WorldState State(string key, WorldValue value)
@@ -232,7 +230,7 @@ namespace HtnGraph.Tests.Native
             return state;
         }
 
-        private static void PlanOnce(NativeDomain domain, int root, WorldValue? gold)
+        private static void PlanOnce(NativeDomain domain, NativeTaskRef root, WorldValue? gold)
         {
             using var state = new NativeWorldState(domain);
             if (gold.HasValue)

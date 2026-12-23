@@ -3,9 +3,10 @@
  * Rules: every argument is blittable (integers, doubles, pointers, plain structs passed by
  * pointer); buffers are owned by the caller; every function that can fail returns an
  * int32_t status (HTN_OK, HTN_NO_PLAN or a negative HTN_ERR_* code) and never lets a C++
- * exception escape. Handles are opaque. A domain is built by one owner, frozen by the first
- * htn_state_create or htn_planner_create, and then shared read-only (its query functions never
- * write it). States and planners have a single owner; a domain must outlive them.
+ * exception escape. Handles are opaque. A builder has one owner and builds one domain; a domain is
+ * immutable once built and may be shared read-only by any number of threads (no function writes
+ * it). Builders, states, planners and reports have a single owner; a domain must outlive the states,
+ * planners and reports made from it.
  *
  * Text is UTF-8. Functions that return text copy it into a caller buffer of `capacity` bytes:
  * *out_length is always the text's length in bytes (without terminator); the text and a
@@ -34,11 +35,13 @@ extern "C" {
 #endif
 
 /** Version of this ABI; bumped on every incompatible change. */
-#define HTN_ABI_VERSION 3
+#define HTN_ABI_VERSION 4
 
+typedef struct htn_builder htn_builder;
 typedef struct htn_domain htn_domain;
 typedef struct htn_state htn_state;
 typedef struct htn_planner htn_planner;
+typedef struct htn_report htn_report;
 
 /** Status codes. */
 enum {
@@ -46,8 +49,8 @@ enum {
     HTN_NO_PLAN = 1,
     HTN_ERR_ARGUMENT = -1,
     HTN_ERR_CAPACITY = -2,
-    HTN_ERR_INVALID_ID = -3,
-    HTN_ERR_DUPLICATE_ID = -4,
+    HTN_ERR_INVALID_ID = -3,   /* not returned since ABI 4 (build problems are HTN_ERR_DEFINITION) */
+    HTN_ERR_DUPLICATE_ID = -4, /* not returned since ABI 4 */
     HTN_ERR_TYPE = -5,
     HTN_ERR_MISSING_KEY = -6,
     HTN_ERR_OVERFLOW = -7,
@@ -58,7 +61,8 @@ enum {
     HTN_ERR_REENTRANT = -12,
     HTN_ERR_DIVIDE_BY_ZERO = -13,
     HTN_ERR_INVALID_OPERATION = -14,
-    HTN_ERR_NOT_FOUND = -15
+    HTN_ERR_NOT_FOUND = -15,
+    HTN_ERR_DEFINITION = -16 /* a build with problems: htn_builder_problem_count, htn_builder_problem_utf8 */
 };
 
 /** Value kinds. */
@@ -94,7 +98,7 @@ enum { HTN_EFFECT_TYPE_PLAN_ONLY = 0, HTN_EFFECT_TYPE_PLAN_AND_EXECUTE = 1 };
 enum { HTN_LOGIC_LAMBDA = 0, HTN_LOGIC_CLASS = 1 };
 
 /** What htn_error.element, htn_error.op and htn_error.group refer to. */
-enum { HTN_ELEMENT_NONE = 0, HTN_ELEMENT_TASK = 1, HTN_ELEMENT_METHOD = 2 };
+enum { HTN_ELEMENT_NONE = 0, HTN_ELEMENT_PRIMITIVE = 1, HTN_ELEMENT_METHOD = 2, HTN_ELEMENT_COMPOUND = 3 };
 enum { HTN_OP_NONE = 0, HTN_OP_CONDITION = 1, HTN_OP_EFFECT = 2 };
 enum { HTN_GROUP_NONE = 0, HTN_GROUP_CONSTRAINT = 1, HTN_GROUP_EFFECT_SET = 2 };
 
@@ -109,7 +113,29 @@ enum {
     HTN_ARG_SOURCE_LINE = 6, /* a negative source line; the value is in htn_error.a */
     HTN_ARG_LOGIC = 7,       /* the name of a free-logic class */
     HTN_ARG_LIBRARY = 8,     /* a name already in the library htn_error.group_kind names */
-    HTN_ARG_KEY = 9          /* a key id the domain does not know */
+    HTN_ARG_KEY = 9,         /* a key id the domain does not know */
+    HTN_ARG_CONSTRAINT_NAME = 10,    /* a constraint referenced by name (C# constraintName) */
+    HTN_ARG_EFFECT_SET_NAME = 11,    /* an effect set referenced by name (C# effectSetName) */
+    HTN_ARG_NAME_OR_ID = 12,         /* a primitive referenced by name or ID (C# nameOrId) */
+    HTN_ARG_COMPOUND_NAME_OR_ID = 13, /* a compound referenced by name or ID (C# compoundNameOrId) */
+    HTN_ARG_ACTION_ID = 14,          /* an action ID (C# actionId) */
+    HTN_ARG_PREFIX = 15,             /* the qualifier of htn_stable_id_qualify (C# prefix) */
+    HTN_ARG_ID = 16,                 /* the ID of htn_stable_id_qualify (C# id) */
+    HTN_ARG_ELEMENT = 20             /* a declaration index or object id the builder does not know */
+};
+
+/** Task kinds of htn_task_ref. */
+enum { HTN_TASK_PRIMITIVE = 0, HTN_TASK_COMPOUND = 1 };
+
+/** Validation severities (C# ValidationSeverity) and element kinds (C# ValidationElementKind). */
+enum { HTN_SEVERITY_ERROR = 0, HTN_SEVERITY_WARNING = 1, HTN_SEVERITY_INFO = 2 };
+enum {
+    HTN_VALIDATION_DOMAIN = 0,
+    HTN_VALIDATION_COMPOUND = 1,
+    HTN_VALIDATION_METHOD = 2,
+    HTN_VALIDATION_PRIMITIVE = 3,
+    HTN_VALIDATION_CONSTRAINT = 4,
+    HTN_VALIDATION_EFFECT_SET = 5
 };
 
 /** A world value, 16 bytes: Bool (0 or 1), Int and String (an interned string id) use `i`,
@@ -124,7 +150,41 @@ typedef struct htn_value {
     } u;
 } htn_value;
 
-/** A decomposition record: plan[start, end) came from `method` of `compound` at `depth`. */
+/** A primitive or compound task of a domain by index, 8 bytes. */
+typedef struct htn_task_ref {
+    int32_t kind; /* HTN_TASK_* */
+    int32_t index;
+} htn_task_ref;
+
+/** Shape of a compound, 8 bytes. */
+typedef struct htn_compound_summary {
+    int32_t method_count;
+    int32_t is_behavior; /* 1 when tagged Behavior */
+} htn_compound_summary;
+
+/** Shape of a method, 16 bytes. */
+typedef struct htn_method_summary {
+    int32_t compound; /* index of the compound whose methods include it */
+    int32_t precondition_count;
+    int32_t invariant_count;
+    int32_t subtask_count;
+} htn_method_summary;
+
+/** Shape of a primitive, 16 bytes. */
+typedef struct htn_primitive_summary {
+    int32_t has_action; /* 1 when an action ID is bound */
+    int32_t precondition_count;
+    int32_t effect_set_count;
+    int32_t reserved;
+} htn_primitive_summary;
+
+/** Severity and element kind of a validation issue, 8 bytes. */
+typedef struct htn_issue {
+    int32_t severity;     /* HTN_SEVERITY_* */
+    int32_t element_kind; /* HTN_VALIDATION_* */
+} htn_issue;
+
+/** A decomposition record: plan[start, end) came from method `method` of compound `compound` at `depth`. */
 typedef struct htn_record {
     int32_t method;
     int32_t compound;
@@ -137,7 +197,7 @@ typedef struct htn_record {
 /** Details of the last failure, 64 bytes; fields that do not apply are -1 (ids, kinds) or 0. */
 typedef struct htn_error {
     int32_t code;
-    int32_t element;      /* task or method id */
+    int32_t element;      /* primitive, method or compound index */
     int32_t element_kind; /* HTN_ELEMENT_* */
     int32_t key;
     int32_t op;           /* HTN_COND_* or HTN_EFFECT_* */
@@ -205,48 +265,129 @@ typedef int32_t (*htn_apply_fn)(htn_state* state, void* user, void* context);
 /** Returns HTN_ABI_VERSION of the loaded library. */
 HTN_API int32_t htn_abi_version(void);
 
-/* Domain construction (single owner until frozen). */
-HTN_API htn_domain* htn_domain_create(void);
-HTN_API void htn_domain_destroy(htn_domain* domain);
-/** Interns a key name (any text, the empty one included); the same name gives the same id. */
-HTN_API int32_t htn_domain_intern_key(htn_domain* domain, const char* name, int32_t* out_key);
-/** Interns a String literal; ids are 0 to N-1 in interning order, the same text gives the same id. */
-HTN_API int32_t htn_domain_intern_string(htn_domain* domain, const char* text, int32_t* out_id);
-HTN_API int32_t htn_domain_add_primitive(htn_domain* domain, const char* id, int32_t* out_task);
-HTN_API int32_t htn_domain_add_compound(htn_domain* domain, const char* id, int32_t* out_task);
-HTN_API int32_t htn_domain_add_method(htn_domain* domain, int32_t compound, const char* id, int32_t* out_method);
-/** Adds a data constraint to the domain's constraint library: `count` conditions in evaluation order
- * (none allowed), checked in order (the first failure wins), then the name (trimmed; not blank),
- * then its uniqueness. Nothing is added on failure. */
-HTN_API int32_t htn_domain_add_constraint(htn_domain* domain, const char* name, const htn_condition* conditions,
-                                          int32_t count, int32_t* out_constraint);
-/** Adds a free-logic constraint evaluated by `check`. `origin` is the source file of a lambda (any
- * path, "" when unknown) or the full type name of a class; `source_line` is the lambda's line (0 when
- * unknown, never negative). */
-HTN_API int32_t htn_domain_add_constraint_callback(htn_domain* domain, const char* name, int32_t origin_kind,
-                                                   const char* origin, int32_t source_line, htn_check_fn check,
-                                                   void* user, int32_t* out_constraint);
-/** Adds a data effect set: `count` effects in application order, checked in order, then the name,
- * then the type, then its uniqueness. */
-HTN_API int32_t htn_domain_add_effect_set(htn_domain* domain, const char* name, int32_t type, const htn_effect* effects,
-                                          int32_t count, int32_t* out_effect_set);
-/** Adds a free-logic effect set applied by `apply` (origin as for constraints). */
-HTN_API int32_t htn_domain_add_effect_set_callback(htn_domain* domain, const char* name, int32_t type,
-                                                   int32_t origin_kind, const char* origin, int32_t source_line,
-                                                   htn_apply_fn apply, void* user, int32_t* out_effect_set);
-/** Appends a precondition constraint, by reference, to a primitive. */
-HTN_API int32_t htn_primitive_add_constraint(htn_domain* domain, int32_t primitive, int32_t constraint);
-/** Appends an effect set, by reference, to a primitive; planning applies every set in order. */
-HTN_API int32_t htn_primitive_add_effect_set(htn_domain* domain, int32_t primitive, int32_t effect_set);
-/** Appends a precondition constraint, by reference, to a method. */
-HTN_API int32_t htn_method_add_constraint(htn_domain* domain, int32_t method, int32_t constraint);
-HTN_API int32_t htn_method_add_subtask(htn_domain* domain, int32_t method, int32_t task);
-HTN_API int32_t htn_domain_last_error(const htn_domain* domain, htn_error* out);
-/** Copies the message of the domain's last failure (empty when the core words none). */
-HTN_API int32_t htn_domain_last_error_message(const htn_domain* domain, char* buffer, int32_t capacity,
-                                              int32_t* out_length);
+/* Stable IDs (C# StableId). On HTN_ERR_ARGUMENT the buffer receives the core message instead of the
+ * ID, under the same text rule. */
+/** Derives a segment from a display name ("Get C" gives "get_c"). */
+HTN_API int32_t htn_stable_id_from_name(const char* name, char* buffer, int32_t capacity, int32_t* out_length);
+/** Prefixes a task or method ID with a task ID qualifier; *out_argument is HTN_ARG_PREFIX or HTN_ARG_ID
+ * on HTN_ERR_ARGUMENT, HTN_ARG_NONE otherwise. */
+HTN_API int32_t htn_stable_id_qualify(const char* prefix, const char* id, char* buffer, int32_t capacity,
+                                      int32_t* out_length, int32_t* out_argument);
 
-/* Constraint and effect set libraries (read-only; safe on a frozen, shared domain). */
+/* Builder (C# DomainBuilder, CompoundBuilder, MethodBuilder, PrimitiveBuilder; single owner). Every
+ * call returns HTN_OK or a failure (details in htn_builder_last_error) and changes nothing on failure;
+ * after htn_builder_build every call is HTN_ERR_FROZEN. Names are trimmed; a blank one is
+ * HTN_ERR_ARGUMENT ("Name must not be blank", htn_error.argument naming the C# parameter). An id
+ * argument may be NULL: the ID is then derived from the name when building. Compounds, methods and
+ * primitives are numbered from 0 in declaration order; constraint and effect set objects (the C#
+ * Constraint and EffectSet instances) from 0 in creation order. */
+/** Starts a domain; NULL when `name` is NULL or blank, or out of memory. */
+HTN_API htn_builder* htn_builder_create(const char* name, const char* id);
+HTN_API void htn_builder_destroy(htn_builder* builder);
+/** Interns a key name (any text, the empty one included); the same name gives the same id. */
+HTN_API int32_t htn_builder_intern_key(htn_builder* builder, const char* name, int32_t* out_key);
+/** Interns a String literal; ids are 0 to N-1 in interning order, the same text gives the same id. */
+HTN_API int32_t htn_builder_intern_string(htn_builder* builder, const char* text, int32_t* out_id);
+/** Adds a data constraint as a C# ConstraintLibrary adds it, registered for references by name: `count`
+ * conditions in evaluation order (none allowed) checked in order (the first failure wins), then the name
+ * (trimmed; not blank), then its uniqueness among registered names. Returns its library id, final in
+ * the built domain. Nothing is added on failure. */
+HTN_API int32_t htn_builder_add_constraint(htn_builder* builder, const char* name, const htn_condition* conditions,
+                                           int32_t count, int32_t* out_constraint);
+/** Adds a free-logic constraint the same way, evaluated by `check`. `origin` is the source file of a
+ * lambda (any path, "" when unknown) or the full type name of a class; `source_line` is the lambda's
+ * line (0 when unknown, never negative). */
+HTN_API int32_t htn_builder_add_constraint_callback(htn_builder* builder, const char* name, int32_t origin_kind,
+                                                    const char* origin, int32_t source_line, htn_check_fn check,
+                                                    void* user, int32_t* out_constraint);
+/** Adds a data effect set the same way: effects checked in order, then the name, the type, its uniqueness. */
+HTN_API int32_t htn_builder_add_effect_set(htn_builder* builder, const char* name, int32_t type,
+                                           const htn_effect* effects, int32_t count, int32_t* out_effect_set);
+/** Adds a free-logic effect set the same way, applied by `apply`. */
+HTN_API int32_t htn_builder_add_effect_set_callback(htn_builder* builder, const char* name, int32_t type,
+                                                    int32_t origin_kind, const char* origin, int32_t source_line,
+                                                    htn_apply_fn apply, void* user, int32_t* out_effect_set);
+/** Creates a data constraint object (C# Constraint.Named): conditions, then the name. Not registered. */
+HTN_API int32_t htn_builder_new_constraint(htn_builder* builder, const char* name, const htn_condition* conditions,
+                                           int32_t count, int32_t* out_object);
+/** Creates a free-logic constraint object (C# Constraint.Custom or Constraint.FromClass). */
+HTN_API int32_t htn_builder_new_constraint_callback(htn_builder* builder, const char* name, int32_t origin_kind,
+                                                    const char* origin, int32_t source_line, htn_check_fn check,
+                                                    void* user, int32_t* out_object);
+/** Creates a data effect set object (C# EffectSet.Named). */
+HTN_API int32_t htn_builder_new_effect_set(htn_builder* builder, const char* name, int32_t type,
+                                           const htn_effect* effects, int32_t count, int32_t* out_object);
+/** Creates a free-logic effect set object (C# EffectSet.Custom or EffectSet.FromClass). */
+HTN_API int32_t htn_builder_new_effect_set_callback(htn_builder* builder, const char* name, int32_t type,
+                                                    int32_t origin_kind, const char* origin, int32_t source_line,
+                                                    htn_apply_fn apply, void* user, int32_t* out_object);
+/** Registers a constraint object for references by name (C# AddConstraint): an equal definition under a
+ * registered name is kept once, a different one is a build problem. Its library id goes to *out_constraint. */
+HTN_API int32_t htn_builder_register_constraint(htn_builder* builder, int32_t object, int32_t* out_constraint);
+/** Registers an effect set object (C# AddEffectSet). */
+HTN_API int32_t htn_builder_register_effect_set(htn_builder* builder, int32_t object, int32_t* out_effect_set);
+/** Includes every element of a built domain under qualified IDs and names (C# Include); the same domain
+ * twice is a no-op. The domain is copied now and need not outlive the call. */
+HTN_API int32_t htn_builder_include(htn_builder* builder, const htn_domain* other);
+/** Declares a compound (C# Compound(name, id)). */
+HTN_API int32_t htn_builder_compound(htn_builder* builder, const char* name, const char* id, int32_t* out_compound);
+/** Tags a compound as a Behavior. */
+HTN_API int32_t htn_builder_behavior(htn_builder* builder, int32_t compound);
+/** Declares the next method (port) of a compound (C# Method(name, id)). */
+HTN_API int32_t htn_builder_method(htn_builder* builder, int32_t compound, const char* name, const char* id,
+                                   int32_t* out_method);
+/** Adds a method precondition by object, or by constraint name resolved when building. */
+HTN_API int32_t htn_builder_condition(htn_builder* builder, int32_t method, int32_t object);
+HTN_API int32_t htn_builder_condition_named(htn_builder* builder, int32_t method, const char* constraint_name);
+/** Adds a method invariant by object, or by constraint name. */
+HTN_API int32_t htn_builder_invariant(htn_builder* builder, int32_t method, int32_t object);
+HTN_API int32_t htn_builder_invariant_named(htn_builder* builder, int32_t method, const char* constraint_name);
+/** Declares a new primitive as the method's next subtask (C# Action(name, id)). */
+HTN_API int32_t htn_builder_action(htn_builder* builder, int32_t method, const char* name, const char* id,
+                                   int32_t* out_primitive);
+/** Adds a declared or included primitive by name or ID as the next subtask (C# UsePrimitive). */
+HTN_API int32_t htn_builder_use_primitive(htn_builder* builder, int32_t method, const char* name_or_id);
+/** Adds a call to a declared or included compound by name or ID as the next subtask (C# Call). */
+HTN_API int32_t htn_builder_call(htn_builder* builder, int32_t method, const char* compound_name_or_id);
+/** Binds a primitive's action ID (C# Do); a second one is HTN_ERR_INVALID_OPERATION. */
+HTN_API int32_t htn_builder_do(htn_builder* builder, int32_t primitive, const char* action_id);
+/** Adds a primitive precondition by object, or by constraint name. */
+HTN_API int32_t htn_builder_primitive_condition(htn_builder* builder, int32_t primitive, int32_t object);
+HTN_API int32_t htn_builder_primitive_condition_named(htn_builder* builder, int32_t primitive,
+                                                      const char* constraint_name);
+/** Adds a primitive effect set by object, or by effect set name. */
+HTN_API int32_t htn_builder_effect(htn_builder* builder, int32_t primitive, int32_t object);
+HTN_API int32_t htn_builder_effect_named(htn_builder* builder, int32_t primitive, const char* effect_set_name);
+/** Builds the domain once (C# Build): HTN_OK with a new domain in *out_domain (destroy it with
+ * htn_domain_destroy), or HTN_ERR_DEFINITION with every problem in order (htn_builder_problem_count,
+ * htn_builder_problem_utf8; the formatted message in htn_builder_last_error_message). */
+HTN_API int32_t htn_builder_build(htn_builder* builder, htn_domain** out_domain);
+/** Number of problems of the last build, or an error. */
+HTN_API int32_t htn_builder_problem_count(const htn_builder* builder);
+/** Copies one problem of the last build ("Compound ID 'attack' is declared twice"). */
+HTN_API int32_t htn_builder_problem_utf8(const htn_builder* builder, int32_t index, char* buffer, int32_t capacity,
+                                         int32_t* out_length);
+HTN_API int32_t htn_builder_last_error(const htn_builder* builder, htn_error* out);
+/** Copies the message of the builder's last failure (empty when the core words none). */
+HTN_API int32_t htn_builder_last_error_message(const htn_builder* builder, char* buffer, int32_t capacity,
+                                               int32_t* out_length);
+
+/* Domain (immutable; every function only reads it). */
+HTN_API void htn_domain_destroy(htn_domain* domain);
+HTN_API int32_t htn_domain_id_utf8(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length);
+HTN_API int32_t htn_domain_name_utf8(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length);
+/** Number of interned keys, or an error. */
+HTN_API int32_t htn_domain_key_count(const htn_domain* domain);
+HTN_API int32_t htn_domain_key_utf8(const htn_domain* domain, int32_t key, char* buffer, int32_t capacity,
+                                    int32_t* out_length);
+/** Returns 1 and the id of the key named `name`, 0 when there is none. */
+HTN_API int32_t htn_domain_find_key(const htn_domain* domain, const char* name, int32_t* out_key);
+/** Number of String literals, or an error. */
+HTN_API int32_t htn_domain_string_count(const htn_domain* domain);
+HTN_API int32_t htn_domain_string_utf8(const htn_domain* domain, int32_t id, char* buffer, int32_t capacity,
+                                       int32_t* out_length);
+
+/* Constraint and effect set libraries of a domain. */
 /** Number of constraints, or an error. */
 HTN_API int32_t htn_domain_constraint_count(const htn_domain* domain);
 /** Returns 1 and the id of the constraint named `name` (byte for byte), 0 when there is none. */
@@ -284,8 +425,66 @@ HTN_API int32_t htn_effect_set_effect(const htn_domain* domain, int32_t effect_s
 HTN_API int32_t htn_effect_set_effect_text_utf8(const htn_domain* domain, int32_t effect_set, int32_t index,
                                                 char* buffer, int32_t capacity, int32_t* out_length);
 
-/* World state (single owner). Creating a state freezes the domain. */
-HTN_API htn_state* htn_state_create(htn_domain* domain);
+/* Tasks of a domain (C# Domain.Compounds, Primitives, Methods): compounds declared first then reached,
+ * primitives in discovery order, methods compound by compound in port order. */
+HTN_API int32_t htn_domain_compound_count(const htn_domain* domain);
+HTN_API int32_t htn_domain_primitive_count(const htn_domain* domain);
+HTN_API int32_t htn_domain_method_count(const htn_domain* domain);
+/** Return 1 and the index of the compound, primitive or method with this ID (ordinal), 0 when there is none. */
+HTN_API int32_t htn_domain_find_compound(const htn_domain* domain, const char* id, int32_t* out_compound);
+HTN_API int32_t htn_domain_find_primitive(const htn_domain* domain, const char* id, int32_t* out_primitive);
+HTN_API int32_t htn_domain_find_method(const htn_domain* domain, const char* id, int32_t* out_method);
+HTN_API int32_t htn_compound_info(const htn_domain* domain, int32_t compound, htn_compound_summary* out);
+HTN_API int32_t htn_compound_id_utf8(const htn_domain* domain, int32_t compound, char* buffer, int32_t capacity,
+                                     int32_t* out_length);
+HTN_API int32_t htn_compound_name_utf8(const htn_domain* domain, int32_t compound, char* buffer, int32_t capacity,
+                                       int32_t* out_length);
+/** The index of the compound's method at port `index`. */
+HTN_API int32_t htn_compound_method(const htn_domain* domain, int32_t compound, int32_t index, int32_t* out_method);
+HTN_API int32_t htn_method_info(const htn_domain* domain, int32_t method, htn_method_summary* out);
+HTN_API int32_t htn_method_id_utf8(const htn_domain* domain, int32_t method, char* buffer, int32_t capacity,
+                                   int32_t* out_length);
+HTN_API int32_t htn_method_name_utf8(const htn_domain* domain, int32_t method, char* buffer, int32_t capacity,
+                                     int32_t* out_length);
+/** The constraint id of a method's precondition or invariant at `index`. */
+HTN_API int32_t htn_method_precondition(const htn_domain* domain, int32_t method, int32_t index,
+                                        int32_t* out_constraint);
+HTN_API int32_t htn_method_invariant(const htn_domain* domain, int32_t method, int32_t index, int32_t* out_constraint);
+/** The method's subtask at port `index`. */
+HTN_API int32_t htn_method_subtask(const htn_domain* domain, int32_t method, int32_t index, htn_task_ref* out);
+HTN_API int32_t htn_primitive_info(const htn_domain* domain, int32_t primitive, htn_primitive_summary* out);
+HTN_API int32_t htn_primitive_id_utf8(const htn_domain* domain, int32_t primitive, char* buffer, int32_t capacity,
+                                      int32_t* out_length);
+HTN_API int32_t htn_primitive_name_utf8(const htn_domain* domain, int32_t primitive, char* buffer, int32_t capacity,
+                                        int32_t* out_length);
+/** Copies the primitive's action ID (empty when none is bound). */
+HTN_API int32_t htn_primitive_action_id_utf8(const htn_domain* domain, int32_t primitive, char* buffer,
+                                             int32_t capacity, int32_t* out_length);
+HTN_API int32_t htn_primitive_precondition(const htn_domain* domain, int32_t primitive, int32_t index,
+                                           int32_t* out_constraint);
+HTN_API int32_t htn_primitive_effect_set(const htn_domain* domain, int32_t primitive, int32_t index,
+                                         int32_t* out_effect_set);
+
+/* Validation (C# DomainValidator and ValidationReport; a report has a single owner). */
+/** Validates the domain with the built-in rules in order. `action_ids` is the action catalog: `count`
+ * registered action IDs, each NUL-terminated, back to back; NULL for no catalog (the unregistered-action
+ * rule is then skipped). The report, ordered by severity, goes to *out_report. */
+HTN_API int32_t htn_domain_validate(const htn_domain* domain, const char* action_ids, int32_t count,
+                                    htn_report** out_report);
+HTN_API void htn_report_destroy(htn_report* report);
+/** Number of issues, or an error. */
+HTN_API int32_t htn_report_count(const htn_report* report);
+HTN_API int32_t htn_report_issue(const htn_report* report, int32_t index, htn_issue* out);
+/** Copies an issue's code ("unguarded-recursion"), element ID and message. */
+HTN_API int32_t htn_report_code_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                                     int32_t* out_length);
+HTN_API int32_t htn_report_element_id_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                                           int32_t* out_length);
+HTN_API int32_t htn_report_message_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                                        int32_t* out_length);
+
+/* World state (single owner). */
+HTN_API htn_state* htn_state_create(const htn_domain* domain);
 HTN_API void htn_state_destroy(htn_state* state);
 /** Returns an independent copy of `state`: same values and strings, no open trial, version 0. */
 HTN_API htn_state* htn_state_copy(const htn_state* state);
@@ -295,6 +494,9 @@ HTN_API int32_t htn_state_set(htn_state* state, int32_t key, const htn_value* va
 HTN_API int32_t htn_state_set_string(htn_state* state, int32_t key, const char* text);
 /** Returns 1 and writes `out` when the key has a value, 0 when it is missing, or an error. */
 HTN_API int32_t htn_state_get(const htn_state* state, int32_t key, htn_value* out);
+/** Returns 1 and the id of the key named `name` in the state's domain, 0 when there is none (free logic
+ * that looks keys up by name works in any domain that includes its own). */
+HTN_API int32_t htn_state_find_key(const htn_state* state, const char* name, int32_t* out_key);
 /** Number of keys present, or an error. */
 HTN_API int32_t htn_state_count(const htn_state* state);
 /** Counter incremented by every write and by every rollback that undid a write. */
@@ -355,14 +557,14 @@ HTN_API int32_t htn_unsatisfied_text_utf8(const htn_domain* domain, const htn_st
 /** Applies an effect set's effects in order (not atomic: earlier effects stay written on failure). */
 HTN_API int32_t htn_effect_set_apply(const htn_domain* domain, htn_state* state, int32_t effect_set, void* context);
 
-/* Planning (single owner). Creating a planner freezes the domain; max_depth is in [1, 1024]. */
-HTN_API htn_planner* htn_planner_create(htn_domain* domain, int32_t max_depth);
+/* Planning (single owner); max_depth is in [1, 1024]. */
+HTN_API htn_planner* htn_planner_create(const htn_domain* domain, int32_t max_depth);
 HTN_API void htn_planner_destroy(htn_planner* planner);
 /** Plans `roots` in order from a copy of `state`; HTN_OK when every root planned, HTN_NO_PLAN
  * when one failed (the result keeps the planned prefix), or an error. */
-HTN_API int32_t htn_plan(htn_planner* planner, const htn_state* state, const int32_t* roots, int32_t root_count,
+HTN_API int32_t htn_plan(htn_planner* planner, const htn_state* state, const htn_task_ref* roots, int32_t root_count,
                          void* context);
-/** Copies the last plan's task ids; *out_count is always the full count, HTN_ERR_CAPACITY when
+/** Copies the last plan's primitive indices; *out_count is always the full count, HTN_ERR_CAPACITY when
  * `capacity` is smaller. */
 HTN_API int32_t htn_planner_tasks(const htn_planner* planner, int32_t* out, int32_t capacity, int32_t* out_count);
 HTN_API int32_t htn_planner_records(const htn_planner* planner, htn_record* out, int32_t capacity, int32_t* out_count);

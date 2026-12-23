@@ -158,6 +158,15 @@ bool Constraint::equals(const Constraint& other) const {
     return true;
 }
 
+Constraint Constraint::with_name(std::string_view name, std::vector<Condition> conditions) const {
+    Constraint copy = *this;
+    copy.name_.assign(trim_whitespace(name));
+    if (!is_opaque()) {
+        copy.conditions_ = std::move(conditions);
+    }
+    return copy;
+}
+
 void append_text(std::string& out, const Unsatisfied& entry, const Constraint& constraint, const WorldState& state) {
     out.append(constraint.name());
     if (entry.is_opaque()) {

@@ -27,13 +27,16 @@ enum class Status : int32_t {
     DivideByZero = -13,
     InvalidOperation = -14,
     NotFound = -15,
+    /** A domain definition with problems (C# DomainDefinitionException); the list is the builder's. */
+    Definition = -16,
 };
 
 /** What ErrorInfo::element refers to. Values equal the C ABI's HTN_ELEMENT_* codes. */
 enum class ElementKind : int32_t {
     None = 0,
-    Task = 1,
+    Primitive = 1,
     Method = 2,
+    Compound = 3,
 };
 
 /** What ErrorInfo::op refers to. Values equal the C ABI's HTN_OP_* codes. */
@@ -74,12 +77,35 @@ enum class ArgumentKind : int32_t {
     Library = 8,
     /** A key id that the symbols do not know. */
     Key = 9,
+    /** A constraint referenced by name (C# `constraintName`). */
+    ConstraintName = 10,
+    /** An effect set referenced by name (C# `effectSetName`). */
+    EffectSetName = 11,
+    /** A primitive referenced by name or ID (C# `nameOrId`). */
+    NameOrId = 12,
+    /** A compound referenced by name or ID (C# `compoundNameOrId`). */
+    CompoundNameOrId = 13,
+    /** An action ID (C# `actionId`). */
+    ActionId = 14,
+    /** The qualifier of StableId.Qualify (C# `prefix`). */
+    Prefix = 15,
+    /** The ID of StableId.Qualify (C# `id`). */
+    Id = 16,
+    /** A validation issue's code (C# `code`). */
+    Code = 17,
+    /** A validation issue's element ID (C# `elementId`). */
+    ElementId = 18,
+    /** A validation issue's message (C# `message`). */
+    Message = 19,
+    /** A builder element (compound, method or primitive declaration) or a constraint or effect set object that does not
+       exist. */
+    Element = 20,
 };
 
 /** Details of the last failure; fields that do not apply are -1 or 0. */
 struct ErrorInfo {
     Status code = Status::Ok;
-    /** Task or method involved, or -1. */
+    /** Primitive, method or compound involved, or -1. */
     int32_t element = -1;
     ElementKind element_kind = ElementKind::None;
     /** Interned key involved, or -1. */

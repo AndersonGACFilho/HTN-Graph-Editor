@@ -39,6 +39,25 @@ namespace HtnGraph.Native
             return false;
         }
 
+        /// <summary>
+        /// Reads the value of a key by name in the state's own domain; false when the domain has no
+        /// such key or the key is missing. Unlike key ids, names stay valid when another domain
+        /// includes the one that registered the logic.
+        /// </summary>
+        /// <param name="key">The key name.</param>
+        /// <param name="value">The value, or default when missing.</param>
+        /// <returns>True when the key has a value.</returns>
+        public bool TryGet(string key, out WorldValue value)
+        {
+            if (HtnNative.StateFindKey(_state, NativeValues.Utf8(key), out var id) == 1)
+            {
+                return TryGet(id, out value);
+            }
+
+            value = default;
+            return false;
+        }
+
         /// <summary>True when the key holds the Bool <paramref name="expected"/>.</summary>
         /// <param name="key">A key id from <see cref="NativeDomain.InternKey"/>.</param>
         /// <param name="expected">The expected Bool.</param>

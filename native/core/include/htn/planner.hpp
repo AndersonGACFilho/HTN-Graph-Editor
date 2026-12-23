@@ -14,8 +14,10 @@ namespace htn {
 
 /** A method that succeeded: its primitives are plan[start, end). */
 struct Decomposition {
-    MethodId method = -1;
-    TaskId compound = -1;
+    /** Method index in the domain. */
+    int32_t method = -1;
+    /** Compound index in the domain. */
+    int32_t compound = -1;
     int32_t start = 0;
     int32_t end = 0;
     int32_t depth = 0;
@@ -34,19 +36,20 @@ public:
     /** Default depth limit. */
     static constexpr int32_t kDefaultDepth = 64;
 
-    /** Binds the planner to `domain` (frozen by the caller) and a depth limit in [1, 1024]. */
+    /** Binds the planner to `domain`, which must outlive it, and a depth limit in [1, 1024]. */
     Planner(const Domain& domain, int32_t max_depth);
 
     /**
      * Plans `roots` in order from a copy of `state` (a state of the planner's domain, else
-     * Argument), which is never written. Returns Ok when
-     * every root planned, NoPlan when a root failed (the result holds the prefix), or an error
-     * (details in last_error()). `context` is passed to every free-logic constraint and effect set.
+     * Argument), which is never written. A method is feasible when its preconditions and then its
+     * invariants hold. Returns Ok when every root planned, NoPlan when a root failed (the result
+     * holds the prefix), or an error (details in last_error()). `context` is passed to every
+     * free-logic constraint and effect set.
      */
-    Status plan(const WorldState& state, std::span<const TaskId> roots, void* context = nullptr);
+    Status plan(const WorldState& state, std::span<const TaskRef> roots, void* context = nullptr);
 
-    /** Primitive task ids of the last plan call. */
-    const std::vector<TaskId>& tasks() const { return tasks_; }
+    /** Primitive indices of the last plan call. */
+    const std::vector<int32_t>& tasks() const { return tasks_; }
 
     /** Decomposition records of the last plan call, inner methods first. */
     const std::vector<Decomposition>& records() const { return records_; }
@@ -60,20 +63,27 @@ public:
     /** Depth limit. */
     int32_t max_depth() const { return max_depth_; }
 
+    /** True during a plan call (a nested call is Reentrant). */
+    bool is_planning() const { return planning_; }
+
+    /** A buffer for adapters that convert roots before plan(); reused, so converting does not allocate after warm-up.
+     */
+    std::vector<TaskRef>& root_buffer() { return root_buffer_; }
+
 private:
     enum class Outcome { Planned, Failed, Error };
 
-    Outcome plan_task(TaskId task, int32_t depth);
-    Outcome plan_primitive(TaskId task);
-    Outcome plan_compound(TaskId task, int32_t depth);
-    Outcome method_feasible(const Method& method, bool& feasible);
+    Outcome plan_task(TaskRef task, int32_t depth);
+    Outcome plan_primitive(int32_t primitive);
+    Outcome plan_compound(int32_t compound, int32_t depth);
 
     const Domain& domain_;
     int32_t max_depth_;
     WorldState work_;
-    std::vector<TaskId> tasks_;
+    std::vector<int32_t> tasks_;
     std::vector<Decomposition> records_;
-    std::vector<MethodId> feasible_;
+    std::vector<int32_t> feasible_;
+    std::vector<TaskRef> root_buffer_;
     ErrorInfo error_;
     void* context_ = nullptr;
     int32_t planned_roots_ = 0;
