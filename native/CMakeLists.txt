@@ -60,6 +60,7 @@ function(htn_configure_target target)
 endfunction()
 
 set(HTN_CORE_SOURCES
+    core/src/agent.cpp
     core/src/builder.cpp
     core/src/conditions.cpp
     core/src/constraints.cpp
@@ -169,6 +170,15 @@ if(HTN_BUILD_TESTS)
         tests/callback_strategy_tests.cpp
         tests/executable_plan_tests.cpp
         tests/plan_validator_tests.cpp
+        tests/action_registry_tests.cpp
+        tests/action_execution_tests.cpp
+        tests/htn_agent_tick_tests.cpp
+        tests/htn_agent_stop_tests.cpp
+        tests/htn_agent_control_tests.cpp
+        tests/shared_fact_channel_tests.cpp
+        tests/planning_queue_tests.cpp
+        tests/authority_tests.cpp
+        tests/two_worlds_tests.cpp
         tests/capi_tests.cpp
         tests/capi_strategy_tests.cpp
         tests/capi_planner_tests.cpp

@@ -122,6 +122,14 @@ enum class ArgumentKind : int32_t {
     Decompositions = 28,
     /** A record ending beyond the remaining tasks given to the validator (C# `remainingDecompositions`). */
     RemainingDecompositions = 29,
+    /** An agent's stall limit below 1 (C# `stallLimit`; the value is in ErrorInfo::a). */
+    StallLimit = 30,
+    /** A planning queue's plans per frame below 1 (C# `maxPlansPerFrame`; the value is in ErrorInfo::a). */
+    MaxPlansPerFrame = 31,
+    /** A planning queue's time budget that is negative or NaN (C# `maxMillisecondsPerFrame`). */
+    MaxMillisecondsPerFrame = 32,
+    /** A blank shared fact key (C# `key`). */
+    SharedFactKey = 33,
 };
 
 /** Details of the last failure; fields that do not apply are -1 or 0. */
