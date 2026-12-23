@@ -7,19 +7,21 @@ skeleton and Unity proof (#146), the glibc floor of its Linux binaries (#152), w
 world state with the full semantics of the C# core (#60, behavior in [world](world.md)),
 conditions, constraints, effects and effect sets with their free logic (#61, behavior in
 [conditions](conditions.md) and [effects](effects.md)), and the domain model, its builder and its
-validator (#62, behavior in [domain](domain.md)), and typed events with RAII subscriptions (#63,
-behavior in [events](events.md)). It covers the `native/` layout and CMake build,
+validator (#62, behavior in [domain](domain.md)), typed events with RAII subscriptions (#63,
+behavior in [events](events.md)), and the method selection strategies with a reproduction of .NET's
+seeded `System.Random` (#64, behavior in [planning](planning.md)). It covers the `native/` layout and CMake build,
 world values of the four kinds with every condition and effect operator, interned strings, a world
 state with an undo log of nested trials, conditions and named constraints with their library,
 evaluation and unsatisfied-condition report, effects and named effect sets with their library,
 free-logic constraints and effect sets through C callbacks, stable IDs, the task model (compounds,
 methods with preconditions, invariants and ordered subtasks, primitives with an action ID), the
 domain builder with `Include` and the merge of equal definitions, the validator, a depth-first
-planner with method backtracking, events, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
+planner with method backtracking, events, the depth-first, random and declared heuristic strategies
+and strategies written in an engine's language, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
 Unreal adapter module that compiles the core with UBT (#150, engine note below), and the
-per-platform build matrix with what was verified. The rest of the core (#64 onward: planning
-strategies and the full planner with its events, execution), replacing the C# core, and the Godot adapter are out
-of scope.
+per-platform build matrix with what was verified. The rest of the core (#65 onward: the full
+planner with its strategy and events, execution), replacing the C# core, and the Godot adapter are
+out of scope.
 
 ## Concepts
 
@@ -52,8 +54,8 @@ of scope.
 - **Free logic**: a constraint or an effect set written in the engine's language and called back by
   the core (`htn_check_fn` reads the state, `htn_apply_fn` writes it), with a name and an origin
   (the source file and line of a lambda, or the full type name of a class).
-- **Call context**: a pointer given to one plan, evaluation or application call and passed to every
-  free-logic callback of that call; adapters use it to route a caught exception back to the planner
+- **Call context**: a pointer given to one plan, evaluation, application or ordering call and passed
+  to every free-logic, score and strategy callback of that call; adapters use it to route a caught exception back to the planner
   or state that made the call.
 
 ```text
@@ -62,15 +64,17 @@ native/
   core/include/htn/       api.hpp status.hpp operators.hpp value.hpp text.hpp string_pool.hpp
                           world_state.hpp free_logic.hpp conditions.hpp constraints.hpp effects.hpp
                           stable_id.hpp domain.hpp builder.hpp validation.hpp planner.hpp
-                          events.hpp
+                          events.hpp strategies.hpp
   core/src/               one .cpp per header except api.hpp, status.hpp and events.hpp
                           (header-only); stable_id_tables.inc (generated)
   capi/include/htn/htn.h  the C ABI
   capi/src/htn_capi.cpp
   tests/                  self-contained runner (test_framework.hpp), one executable htn_tests;
-                          one file per C# test class of #7 to #14 and of #59 (world_value_tests.cpp,
-                          constraint_tests.cpp, domain_builder_tests.cpp, event_tests.cpp, ...),
-                          logic_support.hpp
+                          one file per C# test class of #7 to #15, #17 and #59 (world_value_tests.cpp,
+                          constraint_tests.cpp, domain_builder_tests.cpp, event_tests.cpp,
+                          random_strategy_tests.cpp, ...), system_random_tests.cpp,
+                          callback_strategy_tests.cpp, capi_strategy_tests.cpp,
+                          logic_support.hpp, strategy_support.hpp
                           (free logic written in C++), domain_support.hpp (builders, definitions),
                           allocation_counter.cpp (counts operator new)
   tools/build_unity_plugins.sh   all Unity plugin binaries
@@ -108,8 +112,8 @@ native/
    with no third-party code. `htn_tests <filter>` runs the cases whose name contains the filter.
    Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
    loader belongs to the native conformance runner that replaces the C# one, not to this skeleton.
-   `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 to #14 test plans and of
-   #59 has a case with the same name (`Throws<X>Exception` in a name reads as the status the core
+   `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 to #15 and #17 test plans
+   and of #59 has a case with the same name (`Throws<X>Exception` in a name reads as the status the core
    returns; a free-logic exception reads as a negative callback code; a C# object built with `new`
    reads as a `DomainDefinition` element); only the cases of C#-only API are left out (null strings,
    keys, conditions, effects, builders' `define` and constraint-entry conditions, implicit
@@ -206,6 +210,18 @@ native/
     left the Linux `libhtncore.so` byte-identical (host gcc and clang builds, and the container
     build equal to the committed plugin), so the Unity plugins were not rebuilt.
 
+### Strategies
+
+17b. `htn/strategies.hpp` has the strategy contract (`htn::MethodSelectionStrategy`), the
+    depth-first, random and declared heuristic strategies with their scores, `htn::SystemRandom`
+    (.NET's seeded `System.Random`, reproduced bit for bit so random orders equal the C# core's in
+    every engine) and `htn::CallbackStrategy`, whose orders the core checks with the C# planner's
+    permutation rule and message ([planning](planning.md) rules 1 to 10 and 30 to 36, Native engine
+    note there). Strategies are not bound to a domain; each call names its domain, compound, feasible
+    method indices, depth, read-only state and context and writes into a caller buffer. Depth-first
+    holds nothing; the others reuse their buffers (no allocation after warm-up) and refuse a nested
+    call on the same instance (`HTN_ERR_REENTRANT`). The planner calls strategies from #65 on.
+
 ### C ABI
 
 18. Every argument is blittable: integers, doubles, pointers and plain structs passed by pointer.
@@ -243,18 +259,23 @@ native/
     constraints and applying effect sets on a state report their failures in that state's last
     error. `htn_error.argument` names the C# parameter an `HTN_ERR_ARGUMENT` is about (`HTN_ARG_*`;
     ABI 4 adds `CONSTRAINT_NAME`, `EFFECT_SET_NAME`, `NAME_OR_ID`, `COMPOUND_NAME_OR_ID`, `ACTION_ID`,
-    `PREFIX`, `ID` and `ELEMENT` for a declaration index or object id the builder does not know),
+    `PREFIX`, `ID` and `ELEMENT` for a declaration index or object id the builder does not know; ABI 5
+    adds `SCORES` for a repeated method ID or a missing score function and `SCORE_KEY` for a blank
+    score key),
     `htn_error.element` the primitive (`HTN_ELEMENT_PRIMITIVE`, 1), method (2) or compound (3) a
     failure came from, and `htn_error.group` the constraint or effect set (for a repeated name,
     `group_kind` names the library). No C++ exception crosses the boundary: built with exceptions,
     every entry point catches; built without (WebGL), allocation failure aborts.
-21. Builders, states, planners and reports are single-owner; a domain must outlive its states,
-    planners and reports, and its free-logic user pointers must outlive every domain that includes
-    it. `htn_abi_version` returns `HTN_ABI_VERSION` (4; 3 was #61, 2 #60, 1 the skeleton of #146).
+21. Builders, states, planners, reports and strategies are single-owner; a domain must outlive its
+    states, planners and reports, and its free-logic user pointers must outlive every domain that
+    includes it. `htn_abi_version` returns `HTN_ABI_VERSION` (5; 4 was #62, 3 #61, 2 #60, 1 the
+    skeleton of #146). ABI 5 (#64) added the strategies (rule 21a), the status
+    `HTN_ERR_METHOD_ORDERING` (-17) and the arguments `HTN_ARG_SCORES` and `HTN_ARG_SCORE_KEY`; no
+    existing function or struct changed.
     ABI 4 replaced the incremental domain (`htn_domain_create`, `_intern_*`, `_add_*`,
     `htn_primitive_add_*`, `htn_method_add_*`, `htn_domain_last_error*`, freezing by the first state
     or planner) with a builder and an immutable domain, made roots `htn_task_ref`s, and added stable
-    IDs, task queries, validation and `htn_state_find_key`. The ABI has 126 functions:
+    IDs, task queries, validation and `htn_state_find_key`. The ABI has 142 functions (126 in ABI 4):
     - stable IDs: `htn_stable_id_from_name`, `htn_stable_id_qualify`;
     - builder: `htn_builder_create` (name, optional ID; NULL for a blank name), `_destroy`,
       `_intern_key`, `_intern_string`, `_add_constraint`, `_add_constraint_callback`,
@@ -288,8 +309,23 @@ native/
       (`htn_unsatisfied` entries), `htn_constraints_find_unsatisfied_keys`,
       `htn_unsatisfied_text_utf8`, `htn_effect_set_apply`;
     - planner: `htn_planner_create`, `_destroy`, `htn_plan`, `htn_planner_tasks` (primitive
-      indices), `_records`, `_planned_roots`, `_last_error`, `_last_error_message`; and
-      `htn_abi_version`.
+      indices), `_records`, `_planned_roots`, `_last_error`, `_last_error_message`;
+    - strategies (ABI 5): `htn_strategy_create_depth_first`, `_create_random` (seed),
+      `_create_declared_heuristic`, `_create_callback` (name, `htn_strategy_fn`, user), `_destroy`,
+      `htn_strategy_order`, `_last_draws`, `_last_scores`, `_last_error`, `_last_error_message`, and
+      `htn_heuristic_add_constant`, `_add_key`, `_add_callback` (`htn_score_fn`, user),
+      `_scored_count`, `_scored_id_utf8`, `_find_unknown_method_ids`; and `htn_abi_version`.
+21a. A strategy handle (`htn_strategy`) holds one core strategy and its last error. `htn_strategy_order`
+    takes the domain, a state of it, the compound, `count` feasible method indices (port order), the
+    depth, the call context and an output buffer of `count` entries; failures land in the handle's
+    last error (`htn_error.element` the method of a score failure or the compound of a callback
+    strategy failure). `htn_strategy_last_draws` (random only) and `htn_strategy_last_scores`
+    (declared heuristic only; `HTN_ERR_ARGUMENT` for another kind) copy the diagnostics with the
+    full count, `HTN_ERR_CAPACITY` when the buffer is smaller. Scores are added after creating a
+    declared heuristic (the C# dictionary, entry by entry). `htn_heuristic_find_unknown_method_ids`
+    writes the IDs sorted ordinally, each NUL-terminated, back to back: `*out_length` is the byte
+    count with every terminator, `*out_count` the number of IDs, and nothing is written when the
+    buffer is smaller (`HTN_ERR_CAPACITY`).
 
 ### Callbacks
 
@@ -304,7 +340,15 @@ native/
     during the call, so an open trial undoes its writes; it returns 0, or a negative value
     (`HTN_ERR_CALLBACK`); a change of the trial depth is `HTN_ERR_INVALID_OPERATION`. Both receive the
     `user` pointer given at registration and the `context` given to the plan, evaluation or
-    application call, and must not unwind: an engine exception never crosses them.
+    application call, and must not unwind: an engine exception never crosses them. Since ABI 5 a
+    method score is `htn_score_fn(const htn_state* state, void* user, void* context, double*
+    out_score)` (0, or a negative value for `HTN_ERR_CALLBACK`) and a strategy written in an engine's
+    language is `htn_strategy_fn(const htn_domain* domain, const htn_state* state, int32_t compound,
+    const int32_t* feasible, int32_t count, int32_t depth, int32_t* out_order, void* user, void*
+    context)`: it writes up to `count` method indices and returns the length of its order (a length
+    other than `count`, or an order that is not a permutation, is `HTN_ERR_METHOD_ORDERING` with the
+    C# planner's message), or a negative value (`HTN_ERR_CALLBACK`, the value in `htn_error.a`). Both
+    must only read `state`.
 23. The C# adapter registers one static entry point per callback kind (`FreeLogicCallbacks.Check`
     and `.Apply`, `[MonoPInvokeCallback]`), with a `GCHandle` to the managed registration as `user`,
     freed with the last domain that uses it (an including domain keeps the registrations of the
@@ -313,7 +357,12 @@ native/
     call returns, `NativePlanner.Plan` and the `NativeWorldState` evaluation methods rethrow that same
     exception object with its original stack. The effect entry point hands the managed logic a
     `NativeStateWriter` bound to a per-registration call scope, so a writer kept after its call
-    throws `InvalidOperationException` instead of touching freed native memory.
+    throws `InvalidOperationException` instead of touching freed native memory. Scores and strategies
+    have their own entry points (`StrategyCallbacks.Score` and `.Order`, ABI 5), with a `GCHandle` to
+    the registration freed when the strategy is disposed; the sink of the ordering call also names
+    its domain, and the managed score or strategy gets an `IReadOnlyWorldState` view of the native
+    state that throws `InvalidOperationException` after the call. `NativeStrategy.OrderMethods`
+    rethrows a caught exception the same way.
 
 ### C# adapter
 
@@ -328,10 +377,14 @@ native/
     `NativeDecomposition`, `NativeConditionListBuilder`, `NativeEffectListBuilder`,
     `NativeConstraint`, `NativeEffectSet`, `NativeUnsatisfiedCondition`, `NativeTaskRef`,
     `NativeCompound`, `NativeMethod`, `NativePrimitive`, the builders `NativeDomainBuilder`,
-    `NativeCompoundBuilder`, `NativeMethodBuilder` and `NativePrimitiveBuilder`, and the free-logic
-    bases `NativeConstraintBase` and `NativeEffectBase` (equal as `ConstraintBase` and `EffectBase`
+    `NativeCompoundBuilder`, `NativeMethodBuilder` and `NativePrimitiveBuilder`, the strategies
+    `NativeStrategy`, `NativeDepthFirstStrategy`, `NativeRandomStrategy`,
+    `NativeDeclaredHeuristicStrategy` and `NativeStrategyBridge` with `NativeMethodScore`,
+    `NativeMethodScoreKind` and `NativeMethodScores` (ABI 5, [planning](planning.md) Native engine
+    note), and the free-logic bases `NativeConstraintBase` and `NativeEffectBase` (equal as `ConstraintBase` and `EffectBase`
     are: same type and `Name`, and `Type`). The domain, builder, state and planner wrappers are
-    `IDisposable`; a domain refuses to dispose while one of its states or planners is alive.
+    `IDisposable`, as are the strategies; a domain refuses to dispose while one of its states or
+    planners is alive.
 25. The adapter translates codes into the C# core's exceptions (Errors below) and uses the core
     message as the exception message, so callers of the C# core and of the native core see the same
     contract; it builds the text only of the failures the core leaves unworded. `NativeDomain`
@@ -393,29 +446,31 @@ native/
 
 | Code | Value | Meaning | Adapter throws |
 |---|---|---|---|
-| `HTN_ERR_ARGUMENT` | -1 | null handle, id out of range, invalid operator, kind or String id, repeated entry key (`Duplicate world state key '<key>'`); for conditions, effects, constraints and effect sets the C# core's argument errors with `htn_error.argument`: `Invalid condition operator`, `Invalid effect operator`, `Invalid effect type`, `Source line must not be negative`, `Constraint name must not be empty`, `Effect set name must not be empty`, `Constraint class '<type>' has an empty Name`, `Effect set class '<type>' has an empty Name`, `Operator '=' does not use a Default (key '<key>').`, `Operator '<op>' on key '<key>' would divide by zero.`, `Duplicate constraint name '<name>'`, `Duplicate effect set name '<name>'`; for the builder `Name must not be blank` and an unknown declaration index or object id (`HTN_ARG_ELEMENT`); for stable IDs `Cannot derive a stable ID from the name '<name>'`, `Invalid qualifier '<prefix>': expected a task ID`, `Invalid ID '<id>': expected a task ID or a method ID` | `ArgumentException` with the core message and the C# parameter name (`name`, `value`, `defaultValue`, `logic`, `constraints`, `effectSets`, `constraintName`, `effectSetName`, `nameOrId`, `compoundNameOrId`, `actionId`, `prefix`, `id`), or `ArgumentOutOfRangeException` with the parameter and the value (`op`, `type`, `sourceLine`); also `ArgumentOutOfRangeException` for an unknown key in `NativeWorldState.Set` or `NativeStateWriter.Set`, an operator outside the enum in `Compare`/`Apply`, or a depth limit outside `[1, 1024]` |
+| `HTN_ERR_ARGUMENT` | -1 | null handle, id out of range, invalid operator, kind or String id, repeated entry key (`Duplicate world state key '<key>'`); for conditions, effects, constraints and effect sets the C# core's argument errors with `htn_error.argument`: `Invalid condition operator`, `Invalid effect operator`, `Invalid effect type`, `Source line must not be negative`, `Constraint name must not be empty`, `Effect set name must not be empty`, `Constraint class '<type>' has an empty Name`, `Effect set class '<type>' has an empty Name`, `Operator '=' does not use a Default (key '<key>').`, `Operator '<op>' on key '<key>' would divide by zero.`, `Duplicate constraint name '<name>'`, `Duplicate effect set name '<name>'`; for the builder `Name must not be blank` and an unknown declaration index or object id (`HTN_ARG_ELEMENT`); for stable IDs `Cannot derive a stable ID from the name '<name>'`, `Invalid qualifier '<prefix>': expected a task ID`, `Invalid ID '<id>': expected a task ID or a method ID`; for strategies (ABI 5) `The score key must not be blank` (`HTN_ARG_SCORE_KEY`), `Score of method '<id>' is null.` and `Method '<id>' already has a score` (`HTN_ARG_SCORES`), and an unworded one for a compound or method index outside the domain, a state of another domain or a diagnostics call on another kind of strategy | `ArgumentException` with the core message and the C# parameter name (`name`, `value`, `defaultValue`, `logic`, `constraints`, `effectSets`, `constraintName`, `effectSetName`, `nameOrId`, `compoundNameOrId`, `actionId`, `prefix`, `id`, `key`, `scores`), or `ArgumentOutOfRangeException` with the parameter and the value (`op`, `type`, `sourceLine`); also `ArgumentOutOfRangeException` for an unknown key in `NativeWorldState.Set` or `NativeStateWriter.Set`, an operator outside the enum in `Compare`/`Apply`, or a depth limit outside `[1, 1024]` |
 | `HTN_ERR_CAPACITY` | -2 | caller buffer too small | handled inside the adapter (buffer grows) |
 | `HTN_ERR_INVALID_ID` | -3 | not returned since ABI 4 (an invalid ID is a build problem) | — |
 | `HTN_ERR_DUPLICATE_ID` | -4 | not returned since ABI 4 (a duplicate ID is a build problem) | — |
-| `HTN_ERR_TYPE` | -5 | operator on a kind it does not accept, or a power with no real result; a condition or effect created with a kind its operator rejects | `WorldValueException` with the core message: `Operator '<op>' requires numeric values. Got <Kind> and <Kind>.`, `Operator 'not' requires a Bool value. Got <Kind>.` or `Operator '**' has no real result for base <a> and exponent <b>.`, prefixed with `Condition '<condition>': ` or `Effect '<effect>': ` when a condition or effect evaluates it; at creation `Operator '<op>' requires a numeric expected value for key '<key>'. Got <Kind>.`, `Operator '<op>' requires a numeric value for key '<key>'. Got <Kind>.` or `Operator 'not' requires a Bool default for key '<key>'. Got <Kind>.` |
-| `HTN_ERR_MISSING_KEY` | -6 | an effect other than Set on a missing key without a default | `MissingWorldKeyException(key, op)`, whose message equals the core's: `Cannot apply operator '<op>' to missing world state key '<key>' without a Default.` |
+| `HTN_ERR_TYPE` | -5 | operator on a kind it does not accept, or a power with no real result; a condition or effect created with a kind its operator rejects | `WorldValueException` with the core message: `Operator '<op>' requires numeric values. Got <Kind> and <Kind>.`, `Operator 'not' requires a Bool value. Got <Kind>.` or `Operator '**' has no real result for base <a> and exponent <b>.`, or for a key score `Score key '<key>' holds <Kind>; expected Int or Float.`, prefixed with `Condition '<condition>': ` or `Effect '<effect>': ` when a condition or effect evaluates it; at creation `Operator '<op>' requires a numeric expected value for key '<key>'. Got <Kind>.`, `Operator '<op>' requires a numeric value for key '<key>'. Got <Kind>.` or `Operator 'not' requires a Bool default for key '<key>'. Got <Kind>.` |
+| `HTN_ERR_MISSING_KEY` | -6 | an effect other than Set on a missing key without a default; since ABI 5 a key score on a missing key (`htn_error.op_kind` `HTN_OP_NONE`, `htn_error.key` the key or -1 when the domain does not know it) | `MissingWorldKeyException(key, op)`, whose message equals the core's: `Cannot apply operator '<op>' to missing world state key '<key>' without a Default.`; for a score `KeyNotFoundException` with the core message `Score key '<key>' is missing from the world state.` |
 | `HTN_ERR_OVERFLOW` | -7 | Int result outside 64 bits, or a Float power overflows | `OverflowException` with the core message: `Operator '<op>' overflows a 64-bit integer: <a> <op> <b>.` or `Operator '**' overflows a double: <a> ** <b>.` |
 | `HTN_ERR_CALLBACK` | -8 | free logic returned a negative value | the exception the managed logic threw, unchanged; otherwise (a raw callback) `InvalidOperationException`: `Free-logic constraint '<name>' failed with code <n>.` or `Free-logic effect set '<name>' failed with code <n>.` |
 | `HTN_ERR_OUT_OF_MEMORY` | -9 | allocation failed | `OutOfMemoryException` |
 | `HTN_ERR_FROZEN` | -10 | a builder call after `htn_builder_build` (the core words it: `The builder has already built its domain`) | `InvalidOperationException`: `The builder has already built its domain` |
 | `HTN_ERR_UNSUPPORTED` | -11 | reserved for features not in the core; no current call returns it (the skeleton used it for effect operators beyond Subtract) | `NotSupportedException` |
-| `HTN_ERR_REENTRANT` | -12 | plan call from inside the same planner's plan call | `InvalidOperationException`: `Planner.Plan is not reentrant.` |
+| `HTN_ERR_REENTRANT` | -12 | plan call from inside the same planner's plan call; ordering call from inside the same strategy's ordering call (the core words that one: `Strategy '<name>' is not reentrant.`) | `InvalidOperationException`: `Planner.Plan is not reentrant.`, or the core message |
 | `HTN_ERR_DIVIDE_BY_ZERO` | -13 | divide, modulo or floor-divide by zero, zero to a negative power | `DivideByZeroException` with the core message: `Cannot divide by zero`, `Cannot modulo by zero`, `Cannot floor-divide by zero` or `Cannot raise zero to a negative power` |
-| `HTN_ERR_INVALID_OPERATION` | -14 | a second action bound to a primitive; committing a closed trial, closing a trial while a later one is open; free logic that changed the state it must only read, or the trial depth | `InvalidOperationException` with the core message: `Primitive '<name>' already has an action`, `The trial is not open`, `Trials must be disposed in reverse order of creation`, `Free-logic constraint '<name>' (<origin>) changed the world state; constraints must only read it.` or `Free-logic effect set '<name>' (<origin>) changed the trial depth from <before> to <after>; effects must not open or close trials.` |
+| `HTN_ERR_INVALID_OPERATION` | -14 | a second action bound to a primitive; committing a closed trial, closing a trial while a later one is open; free logic that changed the state it must only read, or the trial depth | `InvalidOperationException` with the core message: `Primitive '<name>' already has an action`, `The trial is not open`, `Trials must be disposed in reverse order of creation`, `Free-logic constraint '<name>' (<origin>) changed the world state; constraints must only read it.` or `Free-logic effect set '<name>' (<origin>) changed the trial depth from <before> to <after>; effects must not open or close trials.`; since ABI 5 a NaN score: `Score of method '<id>' is NaN.` |
 | `HTN_ERR_NOT_FOUND` | -15 | no constraint or effect set has the name | `KeyNotFoundException` with the core message: `No constraint named '<name>'` or `No effect set named '<name>'` |
 | `HTN_ERR_DEFINITION` | -16 | a build with problems ([domain](domain.md) rules 12 and 19 to 30), listed by `htn_builder_problem_count` and `htn_builder_problem_utf8` in order; the builder's last error message is the formatted text | `DomainDefinitionException` with the problems (its message `Domain definition is invalid:` and one `- <problem>` line each) |
+| `HTN_ERR_METHOD_ORDERING` | -17 | a callback strategy's order is not a permutation of the feasible methods (ABI 5; `htn_error.element` the compound) | `MethodOrderingException` with the core message, the C# planner's: `Strategy <name> returned an invalid order for task '<id>': expected a permutation of [<ids>], got [<ids>].` |
 
 Messages in the table are the C# core's own: the core formats those of world values, the world state,
 missing keys, conditions, effects, constraints, effect sets, libraries and free logic (numbers as the
 C# core prints them, [world](world.md) Native engine note), the adapter builds the others;
 `Tests/EditMode/Native/` compares them with the C# core's (`WorldValueParityTests` for every worked
 example of [world](world.md) rules 8 and 12 to 17, `ConditionEffectParityTests` for the worked
-examples of [conditions](conditions.md) and [effects](effects.md)).
+examples of [conditions](conditions.md) and [effects](effects.md), `StrategyParityTests` for those of
+[planning](planning.md) rules 1 to 10 and 30 to 36).
 
 Build tools (exit code 1 each):
 
@@ -428,8 +483,10 @@ Build tools (exit code 1 each):
 None from the spec, and none from the C# core for world values, the world state, conditions,
 constraints, effects, effect sets, the domain model, its builder and its validator (the inherited
 D-C1-1 to D-C1-5, D-C3-1, D-C3-2, D-C4-1 to D-C4-4, D-C5-1 to D-C5-5, D-C7-1, D-C24-1 and D-C24-2
-apply). The core still lacks features the C# core has (execution and lambda actions, candidates and
-failed lists in records, strategies, the planner's and agent's events); they arrive with the
+apply), and none for the strategies (D-C9-1 to D-C9-4 and D-C11-1 to D-C11-3 apply; the random
+strategy reproduces the C# core's generator, so D-C9-2 holds for every engine alike). The core still
+lacks features the C# core has (execution and lambda actions, candidates and failed lists in records,
+the planner's use of a strategy, the planner's and agent's events); they arrive with the
 native-core issues from #64 onward. `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its
 runtime's ([domain](domain.md) Native engine note). The Float text of rare doubles can differ from the C# core's on
 Mono, whose own formatting is not correctly rounded ([world](world.md) Native engine note); values
@@ -476,11 +533,11 @@ and Android modules; the Linux binary built in the manylinux_2_28 container with
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
-| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 735 KB with ABI 4 (483 KB with ABI 3, 375 KB with ABI 2, about 180 KB before #60, see Binary size); highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the ABI 4 binary of #62: 325 EditMode tests (`HtnGraph.Tests.Native`, 78 of them `DomainParityTests`) build fixture 01 with the native builder and plan it, and compare domains, builder problems, argument errors and validation reports with the C# core; the full EditMode suite passes (1740 tests). The ABI 3 binary was verified in #61: 246 EditMode tests (`HtnGraph.Tests.Native`, 86 of them `WorldValueParityTests`, 101 `ConditionEffectParityTests`) plan fixture 01 over constraints and effect sets, run free-logic constraints and effect sets, compare values, strings, trials, constraint and effect results, reports and messages with the C# core; the full EditMode suite passes (1661 tests). The ABI 2 binary was verified the same way in #60 (132 native tests, 1547 in all), the ABI 1 binary in #146 and #152 |
-| WebGL, IL2CPP | `libhtncore.a` (about 478 KB with ABI 4; 186 KB with ABI 3, 105 KB with ABI 2, 58 KB before), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | ABI 4 archive rebuilt with the same toolchain in #62 (warnings as errors; it defines the 126 `htn_*` functions), as the ABI 3 and ABI 2 archives were in #61 and #60; the player was not rebuilt then. ABI 1 (#146): build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
+| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 799 KB with ABI 5 (735 KB with ABI 4, 483 KB with ABI 3, 375 KB with ABI 2, about 180 KB before #60, see Binary size); highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the ABI 5 binary of #64: 397 EditMode tests (`HtnGraph.Tests.Native`, 61 of them `StrategyParityTests`, 11 `NativeStrategyTests`) order methods with the native strategies and the bridge and compare orders, draws (with Mono's `System.Random`), scores and exceptions with the C# core; the full EditMode suite passes (1812 tests). The ABI 4 binary was verified in #62: 325 EditMode tests (`HtnGraph.Tests.Native`, 78 of them `DomainParityTests`) build fixture 01 with the native builder and plan it, and compare domains, builder problems, argument errors and validation reports with the C# core; the full EditMode suite passes (1740 tests). The ABI 3 binary was verified in #61: 246 EditMode tests (`HtnGraph.Tests.Native`, 86 of them `WorldValueParityTests`, 101 `ConditionEffectParityTests`) plan fixture 01 over constraints and effect sets, run free-logic constraints and effect sets, compare values, strings, trials, constraint and effect results, reports and messages with the C# core; the full EditMode suite passes (1661 tests). The ABI 2 binary was verified the same way in #60 (132 native tests, 1547 in all), the ABI 1 binary in #146 and #152 |
+| WebGL, IL2CPP | `libhtncore.a` (about 533 KB with ABI 5; 478 KB with ABI 4, 186 KB with ABI 3, 105 KB with ABI 2, 58 KB before), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | ABI 5 archive rebuilt with the same toolchain in #64 (warnings as errors; it defines the 142 `htn_*` functions), as the ABI 4 archive was in #62 and the ABI 3 and ABI 2 archives were in #61 and #60; the player was not rebuilt then. ABI 1 (#146): build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
-| Linux player, Mono | same `.so` | ABI 4 binary (#62) verified inside Steam Linux Runtime sniper the same way: the proof builds fixture 01 with `NativeDomainBuilder`, plans it and logs the line below. ABI 1 binary (#152) verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
-| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 636 KB with ABI 4; 457 KB with ABI 3, 410 KB with ABI 2, 255 KB before), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | ABI 4 plugin rebuilt in #62: it exports the 126 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so` (`llvm-readelf`); no APK was built then (nor for ABI 3 and 2 in #61 and #60). ABI 1 (#146): build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
+| Linux player, Mono | same `.so` | ABI 5 binary (#64) and ABI 4 binary (#62) verified inside Steam Linux Runtime sniper the same way: the proof builds fixture 01 with `NativeDomainBuilder`, plans it and logs the line below. ABI 1 binary (#152) verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
+| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 667 KB with ABI 5; 636 KB with ABI 4, 457 KB with ABI 3, 410 KB with ABI 2, 255 KB before), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | ABI 5 plugin rebuilt in #64: it exports the 142 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so` (`llvm-readelf`), as for the ABI 4 plugin of #62; no APK was built then (nor for ABI 4, 3 and 2 in #62, #61 and #60). ABI 1 (#146): build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
 
 **Binary size.** #60 roughly doubled the Linux and Android plugins (180 KB to 375 KB, 255 KB to
@@ -495,14 +552,15 @@ with their Unicode tables, the task model, the builder and its assembler, the va
 functions instead of 68) added about 250 KB to the Linux plugin, 180 KB to the Android plugin and
 290 KB to the WebGL archive: mostly the instantiations of the standard containers and strings the
 builder and validator use (maps keyed by text, vectors of declarations, sorting); the Unicode tables
-are about 3 KB.
+are about 3 KB. #64 (the strategies, the generator and 142 ABI functions instead of 126) added about
+64 KB to the Linux plugin, 32 KB to the Android plugin and 55 KB to the WebGL archive.
 
 **Steam Runtime check** (rule 26; Steam Linux Runtime 3.0 "sniper", depot 3.0.20261110.268881,
 pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Steam need not run):
 
 - `htn_tests` built by `build_linux_release.sh --tests <folder>` runs with
-  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/htn_tests`: 602 tests, 0 failed in
-  #62 (38 in #152)
+  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/htn_tests`: 728 tests, 0 failed in
+  #64 (602 in #62, 38 in #152)
   (the container's `/etc/os-release` reads `Steam Runtime 3 (sniper)`).
 - pressure-vessel uses the host's glibc when it is newer than the runtime's (here 2.44), so that run
   checks the runtime's library stack, not the floor. The floor is checked with the runtime's own
@@ -572,7 +630,8 @@ pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Stea
   `llvm-readelf -lW libhtncore.so` (alignment `0x4000`). `c++_static` links libc++ into the plugin
   with its symbols hidden, so the only dependencies are `libc.so`, `libm.so` and `libdl.so`, and
   the plugin neither ships nor depends on a `libc++_shared.so` whose version could differ from the
-  one Unity puts in the APK. The resulting file exports only the `htn_*` functions (68 with ABI 3).
+  one Unity puts in the APK. The resulting file exports only the `htn_*` functions (142 with ABI 5,
+  68 with ABI 3).
   On the build host the NDK installed by Unity Hub had 35 absolute symbolic links (among them
   `clang`, `clang++`, `ld.lld`, `llvm-readelf`, `llvm-strip`) pointing into an `android-ndk-r27c`
   folder that does not exist after installation, so the NDK could not compile anything until they
