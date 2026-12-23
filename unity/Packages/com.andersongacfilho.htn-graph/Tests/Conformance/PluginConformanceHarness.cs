@@ -6,6 +6,7 @@ namespace HtnGraph.Tests.Conformance
     using HtnGraph.Conditions;
     using HtnGraph.Domain;
     using HtnGraph.Execution;
+    using HtnGraph.Native;
     using HtnGraph.Planning;
     using HtnGraph.World;
 
@@ -27,12 +28,20 @@ namespace HtnGraph.Tests.Conformance
         /// </summary>
         internal Func<HtnGraph.Domain.Domain, Func<ExecutablePlan, IReadOnlyWorldState, PlanValidation>> ValidatorFactory { get; set; }
 
+        /// <summary>
+        /// Whether the episode runs on the native core's agent (<see cref="NativeCoreAgent"/> over a
+        /// <see cref="NativeCorePlanner"/>, the cost summed from the planner's C# events) instead of the C# core's
+        /// (#68); full replanning only, and the validator factory is not used.
+        /// </summary>
+        internal bool NativeAgent { get; set; }
+
         /// <summary>Builds the domain, strategy, planner, actions and agent, replays the scenario and returns the result.</summary>
         /// <param name="scenario">The scenario.</param>
         /// <returns>The observed result, in the fixture's shape.</returns>
         public ScenarioResult Run(Scenario scenario)
         {
-            return new Episode(scenario, ValidateOnlyWhenChanged, ValidatorFactory, observations => LastObservations = observations).Run();
+            using var episode = new Episode(scenario, ValidateOnlyWhenChanged, ValidatorFactory, NativeAgent, observations => LastObservations = observations);
+            return episode.Run();
         }
 
         private static string StatusText(TaskStatus? status)
@@ -108,7 +117,7 @@ namespace HtnGraph.Tests.Conformance
         }
 
         /// <summary>One replay of a scenario: the spec's episode loop around one agent.</summary>
-        private sealed class Episode
+        private sealed class Episode : IDisposable
         {
             private readonly Scenario _scenario;
             private readonly Action<HarnessObservations> _report;
@@ -126,7 +135,11 @@ namespace HtnGraph.Tests.Conformance
             private readonly WorldState _blackboard = new WorldState();
             private readonly Constraint[] _goal;
             private readonly Constraint[] _terminal;
+            private readonly Func<AgentTickResult> _tickAgent;
+            private readonly Func<AgentStopReason?> _stopReason;
             private readonly HtnAgent _agent;
+            private readonly NativeCoreAgent _nativeAgent;
+            private readonly NativeCorePlanner _nativePlanner;
             private int _tick;
             private bool _done;
             private bool _succeeded;
@@ -137,6 +150,7 @@ namespace HtnGraph.Tests.Conformance
                 Scenario scenario,
                 bool validateOnlyWhenChanged,
                 Func<HtnGraph.Domain.Domain, Func<ExecutablePlan, IReadOnlyWorldState, PlanValidation>> validatorFactory,
+                bool nativeAgent,
                 Action<HarnessObservations> report)
             {
                 _scenario = scenario;
@@ -144,38 +158,90 @@ namespace HtnGraph.Tests.Conformance
                 _goal = ScenarioDomainFactory.Group("goal", scenario.Goal);
                 _terminal = ScenarioDomainFactory.Group("terminal", scenario.Terminal);
                 var (domain, roots) = ScenarioDomainFactory.Build(scenario);
-                var planner = new Planner(domain, Strategy(scenario), scenario.MaxDepth.HasValue ? new PlannerOptions(scenario.MaxDepth.Value) : null);
-                _recorder.Attach(planner);
-                planner.PlanBuilt.Subscribe(stats => _result.PlanStats.Add(new ExpectedPlanStats
+                var options = scenario.MaxDepth.HasValue ? new PlannerOptions(scenario.MaxDepth.Value) : null;
+                Planner planner = null;
+                HtnGraph.Events.HtnEvent<PlanningStats> planBuilt;
+                HtnGraph.Events.HtnEvent<IReadOnlyList<MethodDecomposition>> planDecided;
+                if (nativeAgent)
+                {
+                    _nativePlanner = new NativeCorePlanner(domain, Strategy(scenario), options);
+                    planBuilt = _nativePlanner.PlanBuilt;
+                    planDecided = _nativePlanner.PlanDecided;
+                    planBuilt.Subscribe(_recorder.OnPlanBuilt);
+                    planDecided.Subscribe(_recorder.OnPlanDecided);
+                }
+                else
+                {
+                    planner = new Planner(domain, Strategy(scenario), options);
+                    planBuilt = planner.PlanBuilt;
+                    planDecided = planner.PlanDecided;
+                    _recorder.Attach(planner);
+                }
+
+                planBuilt.Subscribe(stats => _result.PlanStats.Add(new ExpectedPlanStats
                 {
                     Feasible = stats.FeasibleMethodIds.ToList(),
                     Tried = stats.TriedMethodIds.ToList(),
                     Backtracks = stats.Backtracks,
                     MaxDepth = stats.MaxDepth,
                 }));
-                planner.PlanDecided.Subscribe(records => _result.Plans.Add(records.Select(ToDecomposition).ToList()));
+                planDecided.Subscribe(records => _result.Plans.Add(records.Select(ToDecomposition).ToList()));
                 foreach (var fact in scenario.InitialState)
                 {
                     _blackboard.Set(fact.Key, ScenarioDomainFactory.ToWorldValue(fact.Value));
                 }
 
                 ApplyChanges(0);
-                _agent = new HtnAgent(
-                    planner,
-                    Actions(scenario),
-                    new AgentContext(scenario.Id, _blackboard, new Random(0)),
-                    roots,
-                    new HtnAgentOptions(
-                        stallLimit: scenario.StallLimit,
-                        validateOnlyWhenChanged: validateOnlyWhenChanged,
-                        replanMode: scenario.ReplanMode == "partial" ? ReplanMode.Partial : ReplanMode.Full),
-                    validatorFactory == null ? new PlanValidator().Validate : validatorFactory(domain));
+                HtnGraph.Events.HtnEvent<PlanChange> planChanged;
+                HtnGraph.Events.HtnEvent<AgentTickResult> ticked;
+                if (nativeAgent)
+                {
+                    if (scenario.ReplanMode == "partial")
+                    {
+                        throw new NotSupportedException("The native agent has no partial replanning yet (#74).");
+                    }
+
+                    _nativeAgent = new NativeCoreAgent(
+                        _nativePlanner,
+                        Actions(scenario),
+                        new AgentContext(scenario.Id, _blackboard, new Random(0)),
+                        roots,
+                        new NativeAgentOptions(stallLimit: scenario.StallLimit, validateOnlyWhenChanged: validateOnlyWhenChanged));
+                    _tickAgent = _nativeAgent.Tick;
+                    _stopReason = () => _nativeAgent.StopReason;
+                    planChanged = _nativeAgent.PlanChanged;
+                    ticked = _nativeAgent.Ticked;
+                }
+                else
+                {
+                    _agent = new HtnAgent(
+                        planner,
+                        Actions(scenario),
+                        new AgentContext(scenario.Id, _blackboard, new Random(0)),
+                        roots,
+                        new HtnAgentOptions(
+                            stallLimit: scenario.StallLimit,
+                            validateOnlyWhenChanged: validateOnlyWhenChanged,
+                            replanMode: scenario.ReplanMode == "partial" ? ReplanMode.Partial : ReplanMode.Full),
+                        validatorFactory == null ? new PlanValidator().Validate : validatorFactory(domain));
+                    _tickAgent = _agent.Tick;
+                    _stopReason = () => _agent.StopReason;
+                    planChanged = _agent.PlanChanged;
+                    ticked = _agent.Ticked;
+                }
+
                 if (scenario.Rewards != null && scenario.Rewards.Count > 0)
                 {
                     _result.Returns = new List<ExpectedPlanReturns>();
-                    _agent.PlanChanged.Subscribe(OnPlanChanged);
-                    _agent.Ticked.Subscribe(OnTicked);
+                    planChanged.Subscribe(OnPlanChanged);
+                    ticked.Subscribe(OnTicked);
                 }
+            }
+
+            public void Dispose()
+            {
+                _nativeAgent?.Dispose();
+                _nativePlanner?.Dispose();
             }
 
             public ScenarioResult Run()
@@ -186,7 +252,7 @@ namespace HtnGraph.Tests.Conformance
                 while (!_done && _tick < _scenario.MaxTicks)
                 {
                     _tick++;
-                    var tick = _agent.Tick();
+                    var tick = _tickAgent();
                     if (tick.Replan != null)
                     {
                         _result.Replans.Add(ToReplan(_tick, tick.Replan));
@@ -233,7 +299,7 @@ namespace HtnGraph.Tests.Conformance
                     MaxDepth = cost.MaxDepth,
                     Decisions = cost.Decisions,
                 };
-                _report(new HarnessObservations(_aborts, _agent.StopReason));
+                _report(new HarnessObservations(_aborts, _stopReason()));
                 return _result;
             }
 
