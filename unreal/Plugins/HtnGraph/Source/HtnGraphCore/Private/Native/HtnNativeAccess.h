@@ -1,0 +1,109 @@
+#pragma once
+
+#include "Containers/Array.h"
+#include "Containers/StringView.h"
+#include "Containers/UnrealString.h"
+#include "CoreTypes.h"
+#include "HtnError.h"
+#include "Native/HtnKeyTable.h"
+#include "Native/HtnNativeConditionListBuilder.h"
+#include "Native/HtnNativeDecomposition.h"
+#include "Native/HtnNativeDomain.h"
+#include "Native/HtnNativeDomainBuilder.h"
+#include "Native/HtnNativeEffectListBuilder.h"
+#include "Native/HtnNativeTrialScope.h"
+#include "Native/HtnNativeWorldState.h"
+#include "Native/HtnNativeWorldStateView.h"
+#include "Native/HtnNativeWorldStateWriter.h"
+#include "Templates/SharedPointer.h"
+#include "UObject/NameTypes.h"
+#include "World/HtnWorldValue.h"
+
+#include "Native/HtnNativeCore.h"
+
+#include <cstdint>
+#include <memory>
+#include <optional>
+#include <string>
+#include <string_view>
+#include <vector>
+
+/** The native core's domain, owned by the adapter's domain. */
+struct FHtnNativeDomain::FImpl
+{
+	std::unique_ptr<htn::Domain> Native;
+};
+
+/** The core's fluent builder and the FName table of the keys interned through it. */
+struct FHtnNativeDomainBuilder::FImpl
+{
+	FImpl(std::string_view Name, std::optional<std::string_view> Id) : Builder(Name, Id) {}
+
+	htn::DomainBuilder Builder;
+	FHtnKeyTable Keys;
+};
+
+/** The core's world state (heap-allocated so trial scopes survive a move of the wrapper) and its domain. */
+struct FHtnNativeWorldState::FImpl
+{
+	FImpl(TSharedRef<const FHtnNativeDomain> InDomain, std::unique_ptr<htn::WorldState> InState)
+	    : Domain(MoveTemp(InDomain)), State(std::move(InState)) {}
+
+	TSharedRef<const FHtnNativeDomain> Domain;
+	std::unique_ptr<htn::WorldState> State;
+};
+
+namespace UE::HtnGraph::Private
+{
+	/** Passed as the core's call context to free logic: the keys of the domain being planned or evaluated. */
+	struct FCallContext
+	{
+		const FHtnKeyTable* Keys = nullptr;
+	};
+
+	/** Access to the adapter's private parts and conversions between adapter and core types. */
+	struct FNativeAccess
+	{
+		static const htn::Domain& Native(const FHtnNativeDomain& Domain) { return *Domain.Impl->Native; }
+		static htn::WorldState& Native(FHtnNativeWorldState& State) { return *State.Impl->State; }
+		static const htn::WorldState& Native(const FHtnNativeWorldState& State) { return *State.Impl->State; }
+		static FHtnNativeDomainBuilder::FImpl& Impl(FHtnNativeDomainBuilder& Builder);
+
+		static FHtnNativeWorldStateView MakeView(const htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateView(State, Keys); }
+		static FHtnNativeWorldStateWriter MakeWriter(htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateWriter(State, Keys); }
+		static FHtnNativeTrialScope MakeTrial(htn::WorldState& State) { return FHtnNativeTrialScope(State, State.begin_trial()); }
+		static FHtnNativeConditionListBuilder MakeConditions(htn::ConditionListBuilder& Conditions, FHtnNativeDomainBuilder& Owner) { return FHtnNativeConditionListBuilder(Conditions, Owner); }
+		static FHtnNativeEffectListBuilder MakeEffects(htn::EffectListBuilder& Effects, FHtnNativeDomainBuilder& Owner) { return FHtnNativeEffectListBuilder(Effects, Owner); }
+		static TSharedRef<const FHtnNativeDomain> MakeDomain(std::unique_ptr<htn::Domain> Native, FHtnKeyTable Keys);
+	};
+
+	/** Text as UTF-8. */
+	std::string ToUtf8(FStringView Text);
+	/** The text of a name as UTF-8. */
+	std::string ToUtf8(FName Name);
+	/** UTF-8 text as an FString. */
+	FString FromUtf8(std::string_view Text);
+	/** UTF-8 text as an FName. */
+	FName NameFromUtf8(std::string_view Text);
+
+	/** The core value of a Bool, Int or Float, or of a String whose text has the interned id StringId. */
+	htn::Value ToNative(const FHtnWorldValue& Value, int32 StringId = 0);
+	/** The adapter value of a core value; a String's text is read from State. */
+	FHtnWorldValue FromNative(const htn::Value& Value, const htn::WorldState& State);
+	/** The adapter value of a core value; a String's text is a literal of Symbols. */
+	FHtnWorldValue FromNativeLiteral(const htn::Value& Value, const htn::Symbols& Symbols);
+
+	/**
+	 * The adapter error of a failed core call: the kind mapped from the status, the core's message, or
+	 * the C# core's message for the failures the core leaves unworded. Domain (optional) names the
+	 * constraint or effect set of a callback failure; Keys (optional) the key of a missing-key failure.
+	 */
+	FHtnError ToHtnError(const htn::ErrorInfo& Error, const htn::Domain* Domain, const FHtnKeyTable* Keys);
+	/** As ToHtnError, for a build: a DomainDefinition error lists every problem. */
+	FHtnError ToBuildError(const htn::ErrorInfo& Error, const std::vector<std::string>& Problems);
+
+	/** Free logic of a constraint written as a TFunction; the core calls it directly. */
+	std::shared_ptr<const htn::ConstraintLogic> MakeConstraintLogic(FHtnNativeConstraintFunction Check);
+	/** Free logic of an effect set written as a TFunction; the core calls it directly. */
+	std::shared_ptr<const htn::EffectLogic> MakeEffectLogic(FHtnNativeEffectFunction Apply);
+} // namespace UE::HtnGraph::Private
