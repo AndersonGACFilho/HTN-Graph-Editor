@@ -4,6 +4,7 @@ project(htn_native VERSION 0.1.0 LANGUAGES C CXX)
 option(HTN_BUILD_SHARED "Build the shared C ABI library (htncore)" ON)
 option(HTN_BUILD_TESTS "Build the native tests" ON)
 option(HTN_WARNINGS_AS_ERRORS "Treat compiler warnings as errors" OFF)
+option(HTN_SANITIZE_THREAD "Build every target with ThreadSanitizer (gcc or clang)" OFF)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
@@ -14,6 +15,20 @@ set(CMAKE_CXX_VISIBILITY_PRESET hidden)
 set(CMAKE_VISIBILITY_INLINES_HIDDEN ON)
 if(NOT CMAKE_BUILD_TYPE AND NOT CMAKE_CONFIGURATION_TYPES)
     set(CMAKE_BUILD_TYPE Release)
+endif()
+
+if(HTN_SANITIZE_THREAD)
+    add_compile_options(-fsanitize=thread)
+    add_link_options(-fsanitize=thread)
+    if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
+        # clang links its static runtime by default, whose operator new collides with the tests'
+        # counting one (tests/allocation_counter.cpp); the executable's operator new interposes the
+        # shared runtime's, as with gcc, which links libtsan.so by default.
+        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.tsan.so
+                        OUTPUT_VARIABLE HTN_TSAN_RUNTIME OUTPUT_STRIP_TRAILING_WHITESPACE)
+        get_filename_component(HTN_TSAN_RUNTIME_DIR "${HTN_TSAN_RUNTIME}" DIRECTORY)
+        add_link_options(-shared-libsan "LINKER:-rpath,${HTN_TSAN_RUNTIME_DIR}")
+    endif()
 endif()
 
 # Deterministic floating point: no fast-math and no contraction into fused multiply-add anywhere;
@@ -126,9 +141,12 @@ if(HTN_BUILD_TESTS)
         tests/validation_issue_tests.cpp
         tests/validation_report_tests.cpp
         tests/planner_tests.cpp
+        tests/event_tests.cpp
         tests/capi_tests.cpp
         tests/c_header_check.c)
-    target_link_libraries(htn_tests PRIVATE htncore_static)
+    # The event tests start threads (glibc before 2.34 needs libpthread for them).
+    find_package(Threads REQUIRED)
+    target_link_libraries(htn_tests PRIVATE htncore_static Threads::Threads)
     htn_configure_target(htn_tests)
     add_test(NAME htn_tests COMMAND htn_tests)
 endif()
