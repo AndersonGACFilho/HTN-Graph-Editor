@@ -20,8 +20,14 @@ Status argument(ArgumentKind kind, int64_t value, std::string message, ErrorInfo
     return Status::Argument;
 }
 
-Status check_record(int32_t start, int32_t end, int32_t depth, std::size_t candidates, int32_t failed_count,
-                    ErrorInfo& error) {
+bool contains(std::span<const int32_t> items, int32_t item) {
+    return std::find(items.begin(), items.end(), item) != items.end();
+}
+
+}  // namespace
+
+Status check_decomposition(int32_t start, int32_t end, int32_t depth, std::size_t candidates, int32_t failed_count,
+                           ErrorInfo& error) {
     if (start < 0) {
         return argument(ArgumentKind::StartIndex, start, "The start index must not be negative.", error);
     }
@@ -42,12 +48,6 @@ Status check_record(int32_t start, int32_t end, int32_t depth, std::size_t candi
     return Status::Ok;
 }
 
-bool contains(std::span<const int32_t> items, int32_t item) {
-    return std::find(items.begin(), items.end(), item) != items.end();
-}
-
-}  // namespace
-
 Status PlannerOptions::make(int32_t max_depth, PlannerOptions& out, ErrorInfo& error) {
     if (max_depth < 1 || max_depth > kMaxSupportedDepth) {
         std::string message = "MaxDepth must lie in [1, ";
@@ -64,7 +64,7 @@ Status PlannerOptions::make(int32_t max_depth, PlannerOptions& out, ErrorInfo& e
 Status MethodDecomposition::make(int32_t method, int32_t compound, int32_t start, int32_t end, int32_t depth,
                                  std::vector<int32_t> candidates, int32_t failed_count, bool opened,
                                  MethodDecomposition& out, ErrorInfo& error) {
-    const Status status = check_record(start, end, depth, candidates.size(), failed_count, error);
+    const Status status = check_decomposition(start, end, depth, candidates.size(), failed_count, error);
     if (status != Status::Ok) {
         return status;
     }
