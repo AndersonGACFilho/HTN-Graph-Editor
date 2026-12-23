@@ -8,15 +8,18 @@
 #include "Native/HtnNativeDomain.h"
 #include "Native/HtnNativeDomainBuilder.h"
 #include "Native/HtnNativeEffectListBuilder.h"
-#include "Native/HtnNativePlanner.h"
+#include "Planning/HtnDeclaredHeuristicStrategy.h"
+#include "Planning/HtnDepthFirstStrategy.h"
+#include "Planning/HtnPlanner.h"
+#include "Planning/HtnPlanningCostRecorder.h"
 #include "Native/HtnNativeWorldState.h"
 #include "World/HtnOperatorSymbols.h"
 #include "World/HtnWorldValue.h"
 
 namespace UE::HtnGraph::Private::ConformanceNativePath
 {
-	/** Fixtures whose expectations the native core can produce today (#150 rule 11). */
-	constexpr const TCHAR* Supported[] = {TEXT("01-key-door-single-plan")};
+	/** The strategy kinds the native path builds (those of the C# harness). */
+	constexpr const TCHAR* StrategyKinds[] = {TEXT("depthFirst"), TEXT("declaredHeuristic")};
 
 	FHtnWorldValue ToValue(const FHtnScenarioValue& Value)
 	{
@@ -44,15 +47,69 @@ namespace UE::HtnGraph::Private::ConformanceNativePath
 		}
 	}
 
-	FString Text(const TArray<FString>& Tasks, const TArray<FString>& Records)
+	FString Text(const TArray<FString>& Tasks, const TArray<FString>& Records, const FString& Stats, const FString& Cost)
 	{
-		return FString::Printf(TEXT("tasks: %s; records: %s"), *FString::Join(Tasks, TEXT(", ")), *FString::Join(Records, TEXT(", ")));
+		FString Result = FString::Printf(TEXT("tasks: %s; records: %s; stats: %s"), *FString::Join(Tasks, TEXT(", ")), *FString::Join(Records, TEXT(", ")), *Stats);
+		return Cost.IsEmpty() ? Result : Result + TEXT("; cost: ") + Cost;
 	}
 
 	FString JsonText(const TSharedPtr<FJsonValue>& Value)
 	{
 		FString Result;
+		if (Value.IsValid() && Value->Type == EJson::Number)
+		{
+			return FString::Printf(TEXT("%lld"), static_cast<long long>(Value->AsNumber()));
+		}
 		return Value.IsValid() && Value->TryGetString(Result) ? Result : FString(TEXT("?"));
+	}
+
+	/** "a, b" from a JSON array of strings. */
+	FString JsonList(const TSharedPtr<FJsonObject>& Object, const TCHAR* Field)
+	{
+		TArray<FString> Items;
+		const TArray<TSharedPtr<FJsonValue>>* Values = nullptr;
+		if (Object.IsValid() && Object->TryGetArrayField(Field, Values))
+		{
+			for (const TSharedPtr<FJsonValue>& Value : *Values)
+			{
+				Items.Add(JsonText(Value));
+			}
+		}
+		return FString::Join(Items, TEXT(", "));
+	}
+
+	FString StatsText(const FString& Feasible, const FString& Tried, const int64 Backtracks, const int64 MaxDepth)
+	{
+		return FString::Printf(TEXT("feasible [%s] tried [%s] backtracks %lld depth %lld"), *Feasible, *Tried, static_cast<long long>(Backtracks), static_cast<long long>(MaxDepth));
+	}
+
+	FString CostText(const int64 Plans, const int64 Feasible, const int64 Tried, const int64 Backtracks, const int64 MaxDepth, const int64 Decisions)
+	{
+		return FString::Printf(TEXT("plans %lld feasible %lld tried %lld backtracks %lld depth %lld decisions %lld"), static_cast<long long>(Plans), static_cast<long long>(Feasible),
+		                       static_cast<long long>(Tried), static_cast<long long>(Backtracks), static_cast<long long>(MaxDepth), static_cast<long long>(Decisions));
+	}
+
+	/** Whether the fixture builds exactly one plan, so its cost is the first plan's. */
+	bool SinglePlan(const FHtnScenario& Scenario)
+	{
+		const TSharedPtr<FJsonObject>* Cost = nullptr;
+		double Plans = 0;
+		return Scenario.Expected.IsValid() && Scenario.Expected->TryGetObjectField(TEXT("cost"), Cost) && (*Cost)->TryGetNumberField(TEXT("plansBuilt"), Plans) && Plans == 1;
+	}
+
+	/** The scenario's strategy, as the C# harness builds it. */
+	TSharedRef<IHtnMethodSelectionStrategy> MakeStrategy(const FHtnScenario& Scenario)
+	{
+		if (Scenario.Strategy.Kind != TEXT("declaredHeuristic"))
+		{
+			return MakeShared<FHtnDepthFirstStrategy>();
+		}
+		TMap<FName, FHtnMethodScore> Scores;
+		for (const FHtnScenarioScore& Score : Scenario.Strategy.Scores)
+		{
+			Scores.Add(Score.MethodId, Score.Constant.IsSet() ? FHtnMethodScores::Constant(Score.Constant.GetValue()) : FHtnMethodScores::FromKey(Score.StateKey));
+		}
+		return MakeShared<FHtnDeclaredHeuristicStrategy>(Scores);
 	}
 
 	/** The scenario's domain through the adapter's builder, or the build error. */
@@ -143,9 +200,10 @@ namespace UE::HtnGraph::Private::ConformanceNativePath
 FString FHtnConformanceNativePath::DisabledReason(const FHtnScenario& Scenario)
 {
 	using namespace UE::HtnGraph::Private::ConformanceNativePath;
-	for (const TCHAR* Id : Supported)
+	const FString Kind = Scenario.Strategy.Kind.IsEmpty() ? FString(TEXT("depthFirst")) : Scenario.Strategy.Kind;
+	for (const TCHAR* Supported : StrategyKinds)
 	{
-		if (Scenario.Id == Id)
+		if (Kind == Supported)
 		{
 			return FString();
 		}
@@ -177,24 +235,63 @@ FString FHtnConformanceNativePath::Run(const FHtnScenario& Scenario)
 		const int32 Compound = Domain->FindCompound(Root);
 		Roots.Add(Compound != INDEX_NONE ? FHtnNativeTaskRef::Compound(Compound) : FHtnNativeTaskRef::Primitive(Domain->FindPrimitive(Root)));
 	}
-	FHtnNativePlanner Planner(Domain, Scenario.MaxDepth.Get(FHtnNativePlanner::DefaultMaxDepth));
-	const THtnResult<bool> Planned = Planner.Plan(State, Roots);
+	FHtnPlannerOptions Options;
+	if (Scenario.MaxDepth.IsSet())
+	{
+		THtnResult<FHtnPlannerOptions> Made = FHtnPlannerOptions::Make(Scenario.MaxDepth.GetValue());
+		if (Made.HasError())
+		{
+			return Made.GetError().ToString();
+		}
+		Options = Made.GetValue();
+	}
+	FHtnPlanner Planner(Domain, MakeStrategy(Scenario), Options);
+	FHtnPlanningCostRecorder Recorder;
+	const FHtnEventSubscriptionSet Attached = Recorder.Attach(Planner);
+	FString Stats;
+	const FHtnEventSubscription StatsSubscription = Planner.OnPlanBuilt().Subscribe([&Stats](const FHtnPlanningStats& Payload)
+	{
+		TArray<FString> Feasible;
+		TArray<FString> Tried;
+		for (const FName Id : Payload.FeasibleMethodIds)
+		{
+			Feasible.Add(Id.ToString());
+		}
+		for (const FName Id : Payload.TriedMethodIds)
+		{
+			Tried.Add(Id.ToString());
+		}
+		Stats = StatsText(FString::Join(Feasible, TEXT(", ")), FString::Join(Tried, TEXT(", ")), Payload.Backtracks, Payload.MaxDepth);
+	});
+	const THtnResult<FHtnPlanningResult> Planned = Planner.Plan(Roots, State);
 	if (Planned.HasError())
 	{
 		return Planned.GetError().ToString();
 	}
 	TArray<FString> Tasks;
-	for (const int32 Task : Planner.GetTasks())
+	for (const int32 Task : Planned.GetValue().Tasks)
 	{
 		Tasks.Add(Domain->GetPrimitives()[Task].Id.ToString());
 	}
-	TArray<FString> Records;
-	for (const FHtnNativeDecomposition& Record : Planner.GetRecords())
+	auto MethodList = [&Domain](const TConstArrayView<int32> Methods)
 	{
-		Records.Add(FString::Printf(TEXT("%s %s [%d,%d) %d"), *Domain->GetMethods()[Record.Method].Id.ToString(),
-		                            *Domain->GetCompounds()[Record.Compound].Id.ToString(), Record.Start, Record.End, Record.Depth));
+		TArray<FString> Ids;
+		for (const int32 Method : Methods)
+		{
+			Ids.Add(Domain->GetMethods()[Method].Id.ToString());
+		}
+		return FString::Join(Ids, TEXT(", "));
+	};
+	TArray<FString> Records;
+	for (const FHtnMethodDecomposition& Record : Planned.GetValue().Decompositions)
+	{
+		Records.Add(FString::Printf(TEXT("%s %s [%d,%d) %d candidates [%s] failed [%s]"), *Domain->GetMethods()[Record.GetMethod()].Id.ToString(),
+		                            *Domain->GetCompounds()[Record.GetCompoundTask()].Id.ToString(), Record.GetStartIndex(), Record.GetEndIndex(), Record.GetDepth(),
+		                            *MethodList(Record.GetCandidates()), *MethodList(Record.GetFailed())));
 	}
-	return Text(Tasks, Records);
+	const FHtnPlanningCost Cost = Recorder.Snapshot();
+	return Text(Tasks, Records, Stats,
+	            SinglePlan(Scenario) ? CostText(Cost.PlansBuilt, Cost.FeasibleMethods, Cost.TriedMethods, Cost.Backtracks, Cost.MaxDepth, Cost.Decisions) : FString());
 }
 
 FString FHtnConformanceNativePath::Expected(const FHtnScenario& Scenario)
@@ -223,10 +320,29 @@ FString FHtnConformanceNativePath::Expected(const FHtnScenario& Scenario)
 			{
 				continue;
 			}
-			Records.Add(FString::Printf(TEXT("%s %s [%s,%s) %s"), *JsonText((*Record)->TryGetField(TEXT("method"))),
+			Records.Add(FString::Printf(TEXT("%s %s [%s,%s) %s candidates [%s] failed [%s]"), *JsonText((*Record)->TryGetField(TEXT("method"))),
 			                            *JsonText((*Record)->TryGetField(TEXT("compound"))), *JsonText((*Record)->TryGetField(TEXT("start"))),
-			                            *JsonText((*Record)->TryGetField(TEXT("end"))), *JsonText((*Record)->TryGetField(TEXT("depth")))));
+			                            *JsonText((*Record)->TryGetField(TEXT("end"))), *JsonText((*Record)->TryGetField(TEXT("depth"))), *JsonList(*Record, TEXT("candidates")),
+			                            *JsonList(*Record, TEXT("failed"))));
 		}
 	}
-	return Text(Tasks, Records);
+	FString Stats;
+	const TArray<TSharedPtr<FJsonValue>>* AllStats = nullptr;
+	const TSharedPtr<FJsonObject>* FirstStats = nullptr;
+	if (Scenario.Expected.IsValid() && Scenario.Expected->TryGetArrayField(TEXT("planStats"), AllStats) && !AllStats->IsEmpty() && (*AllStats)[0]->TryGetObject(FirstStats))
+	{
+		Stats = StatsText(JsonList(*FirstStats, TEXT("feasible")), JsonList(*FirstStats, TEXT("tried")), static_cast<int64>((*FirstStats)->GetNumberField(TEXT("backtracks"))),
+		                  static_cast<int64>((*FirstStats)->GetNumberField(TEXT("maxDepth"))));
+	}
+	FString Cost;
+	const TSharedPtr<FJsonObject>* CostObject = nullptr;
+	if (SinglePlan(Scenario) && Scenario.Expected->TryGetObjectField(TEXT("cost"), CostObject))
+	{
+		auto Field = [CostObject](const TCHAR* Name)
+		{
+			return static_cast<int64>((*CostObject)->GetNumberField(Name));
+		};
+		Cost = CostText(Field(TEXT("plansBuilt")), Field(TEXT("feasible")), Field(TEXT("tried")), Field(TEXT("backtracks")), Field(TEXT("maxDepth")), Field(TEXT("decisions")));
+	}
+	return Text(Tasks, Records, Stats, Cost);
 }
