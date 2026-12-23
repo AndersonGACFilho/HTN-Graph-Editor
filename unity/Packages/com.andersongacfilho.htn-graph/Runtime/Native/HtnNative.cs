@@ -12,7 +12,7 @@ namespace HtnGraph.Native
     public static class HtnNative
     {
         /// <summary>The ABI version these bindings were written for (<c>HTN_ABI_VERSION</c>).</summary>
-        public const int AbiVersion = 6;
+        public const int AbiVersion = 7;
 
         /// <summary>Default planner depth limit, as in the C# core.</summary>
         public const int DefaultMaxDepth = 64;
@@ -623,6 +623,108 @@ namespace HtnGraph.Native
         /// <summary>Copies the message of the planner's last failure.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_last_error_message")]
         public static extern int PlannerLastErrorMessage(IntPtr planner, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates the empty plan of a built domain; IntPtr.Zero for a null domain or when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_create")]
+        public static extern IntPtr ExecutablePlanCreate(IntPtr domain);
+
+        /// <summary>Creates an independent handle on the same plan value (tasks and records shared); IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_copy")]
+        public static extern IntPtr ExecutablePlanCopy(IntPtr plan);
+
+        /// <summary>Destroys an executable plan handle.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_destroy")]
+        public static extern void ExecutablePlanDestroy(IntPtr plan);
+
+        /// <summary>Replaces the plan with tasks and records (candidates in a pool) at cursor 0.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_assign")]
+        public static extern int ExecutablePlanAssign(
+            IntPtr plan, [In] int[] tasks, int taskCount, [In] HtnNativeRecord[] records, int recordCount, [In] int[] candidates, int candidateCount);
+
+        /// <summary>Replaces the plan with the last plan of a planner of the same domain.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_assign_planner")]
+        public static extern int ExecutablePlanAssignPlanner(IntPtr plan, IntPtr planner);
+
+        /// <summary>Marks the current task executed: the cursor moves by one, the next task not started.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_advance")]
+        public static extern int ExecutablePlanAdvance(IntPtr plan);
+
+        /// <summary>Marks the current task running.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_start_current")]
+        public static extern int ExecutablePlanStartCurrent(IntPtr plan);
+
+        /// <summary>Copies the shape and cursor of a plan.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_cursor")]
+        public static extern int ExecutablePlanCursor(IntPtr plan, out HtnNativePlanCursor cursor);
+
+        /// <summary>Copies every task of a plan into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_tasks")]
+        public static extern int ExecutablePlanTasks(IntPtr plan, [Out] int[] tasks, int capacity, out int count);
+
+        /// <summary>Copies the records of a plan (absolute spans) into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_records")]
+        public static extern int ExecutablePlanRecords(IntPtr plan, [Out] HtnNativeRecord[] records, int capacity, out int count);
+
+        /// <summary>Copies the candidate pool of a plan into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_candidates")]
+        public static extern int ExecutablePlanCandidates(IntPtr plan, [Out] int[] candidates, int capacity, out int count);
+
+        /// <summary>Copies the remaining records (rebased spans) and their opened flags into caller buffers.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_remaining_records")]
+        public static extern int ExecutablePlanRemainingRecords(IntPtr plan, [Out] HtnNativeRecord[] records, [Out] int[] opened, int capacity, out int count);
+
+        /// <summary>Whether execution entered the span of a record (absolute indices); 1 or 0 in <paramref name="opened"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_is_opened")]
+        public static extern int ExecutablePlanIsOpened(IntPtr plan, ref HtnNativeRecord record, out int opened);
+
+        /// <summary>Copies the details of the plan handle's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_last_error")]
+        public static extern int ExecutablePlanLastError(IntPtr plan, out HtnNativeError error);
+
+        /// <summary>Copies the message of the plan handle's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_executable_plan_last_error_message")]
+        public static extern int ExecutablePlanLastErrorMessage(IntPtr plan, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates a validation of states of a built domain; IntPtr.Zero for a null domain or when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_create")]
+        public static extern IntPtr ValidationCreate(IntPtr domain);
+
+        /// <summary>Destroys a validation.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_destroy")]
+        public static extern void ValidationDestroy(IntPtr validation);
+
+        /// <summary>Validates the remaining tasks and records of a plan from a copy of a state.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validate_plan")]
+        public static extern int ValidatePlan(IntPtr validation, IntPtr plan, IntPtr state, IntPtr context);
+
+        /// <summary>Validates remaining tasks and rebased records with their opened flags from a copy of a state.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validate_remaining")]
+        public static extern int ValidateRemaining(
+            IntPtr validation, [In] int[] tasks, int taskCount, [In] HtnNativeRecord[] records, [In] int[] opened, int recordCount, IntPtr state, IntPtr context);
+
+        /// <summary>Returns 1 and the violation of the last validation, 0 when it found none, or an error.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_violation")]
+        public static extern int ValidationViolation(IntPtr validation, out HtnNativeViolation violation);
+
+        /// <summary>Copies the failed conditions of the last violation into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_conditions")]
+        public static extern int ValidationConditions(IntPtr validation, [Out] HtnNativeUnsatisfied[] conditions, int capacity, out int count);
+
+        /// <summary>Copies the distinct failed keys of the last violation into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_keys")]
+        public static extern int ValidationKeys(IntPtr validation, [Out] int[] keys, int capacity, out int count);
+
+        /// <summary>Returns the simulated state reaching the last violation, read-only, valid until the next validation.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_state")]
+        public static extern IntPtr ValidationState(IntPtr validation);
+
+        /// <summary>Copies the details of the validation's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_last_error")]
+        public static extern int ValidationLastError(IntPtr validation, out HtnNativeError error);
+
+        /// <summary>Copies the message of the validation's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_validation_last_error_message")]
+        public static extern int ValidationLastErrorMessage(IntPtr validation, [Out] byte[] buffer, int capacity, out int length);
 
         /// <summary>Creates the depth-first strategy (port order); IntPtr.Zero when out of memory.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_create_depth_first")]

@@ -38,6 +38,8 @@ namespace HtnGraph.Native
         private const int ArgumentId = 16;
         private const int ArgumentScores = 21;
         private const int ArgumentScoreKey = 22;
+        private const int ArgumentDecompositions = 28;
+        private const int ArgumentRemainingDecompositions = 29;
 
         /// <summary>The C# core's message for a change after the domain was built.</summary>
         public const string FrozenMessage = "The builder has already built its domain";
@@ -138,6 +140,10 @@ namespace HtnGraph.Native
                     return new ArgumentException(message, "scores");
                 case ArgumentScoreKey:
                     return new ArgumentException(message, "key");
+                case ArgumentDecompositions:
+                    return new ArgumentOutOfRangeException("decompositions", message);
+                case ArgumentRemainingDecompositions:
+                    return new ArgumentOutOfRangeException("remainingDecompositions", message);
                 default:
                     return new ArgumentException(string.IsNullOrEmpty(message)
                         ? "Native HTN call failed with status " + HtnNativeStatus.Argument + "."

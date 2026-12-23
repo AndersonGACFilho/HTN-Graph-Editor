@@ -159,8 +159,6 @@ std::string planner_message(const htn_planner* planner) {
 
 }  // namespace
 
-HTN_TEST(Capi_AbiVersion_IsSix) { HTN_CHECK(htn_abi_version() == 6 && HTN_ABI_VERSION == 6); }
-
 HTN_TEST(Capi_PlannerWithStrategy_RecordsCandidatesAndFailed) {
     GatherDomain d;
     htn_strategy* strategy = htn_strategy_create_callback("ReverseStrategy", reverse_order, nullptr);

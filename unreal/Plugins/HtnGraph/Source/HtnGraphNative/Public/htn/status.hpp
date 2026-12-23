@@ -118,6 +118,10 @@ enum class ArgumentKind : int32_t {
     Depth = 26,
     /** A decomposition record's failed count, outside [0, candidates] (the value is in ErrorInfo::a). */
     Failed = 27,
+    /** A record ending beyond an executable plan's tasks (C# `decompositions`; its position in ErrorInfo::a). */
+    Decompositions = 28,
+    /** A record ending beyond the remaining tasks given to the validator (C# `remainingDecompositions`). */
+    RemainingDecompositions = 29,
 };
 
 /** Details of the last failure; fields that do not apply are -1 or 0. */

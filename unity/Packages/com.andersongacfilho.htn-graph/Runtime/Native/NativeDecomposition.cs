@@ -6,7 +6,8 @@ namespace HtnGraph.Native
 
     /// <summary>
     /// A method chosen by the native planner: its primitives are plan[Start, End); its candidates are the
-    /// strategy's order and its failed methods the candidates tried before it.
+    /// strategy's order and its failed methods the candidates tried before it. In the remaining records of an
+    /// executable plan, the span is rebased on the cursor and <see cref="Opened"/> tells whether execution entered it.
     /// </summary>
     public readonly struct NativeDecomposition
     {
@@ -36,6 +37,22 @@ namespace HtnGraph.Native
         /// <exception cref="ArgumentNullException">candidates is null.</exception>
         /// <exception cref="ArgumentOutOfRangeException">failedCount is outside [0, candidates.Count].</exception>
         public NativeDecomposition(int method, int compound, int start, int end, int depth, IReadOnlyList<int> candidates, int failedCount)
+            : this(method, compound, start, end, depth, candidates, failedCount, false)
+        {
+        }
+
+        /// <summary>Creates a record with an opened flag.</summary>
+        /// <param name="method">Method id.</param>
+        /// <param name="compound">Compound task id.</param>
+        /// <param name="start">First plan index of the span.</param>
+        /// <param name="end">Plan index after the span.</param>
+        /// <param name="depth">Depth of the compound.</param>
+        /// <param name="candidates">Method ids in the order the strategy offered them (copied).</param>
+        /// <param name="failedCount">Number of failed methods: the first <paramref name="failedCount"/> candidates.</param>
+        /// <param name="opened">Whether execution entered the span.</param>
+        /// <exception cref="ArgumentNullException">candidates is null.</exception>
+        /// <exception cref="ArgumentOutOfRangeException">failedCount is outside [0, candidates.Count].</exception>
+        public NativeDecomposition(int method, int compound, int start, int end, int depth, IReadOnlyList<int> candidates, int failedCount, bool opened)
         {
             if (candidates == null)
             {
@@ -54,6 +71,7 @@ namespace HtnGraph.Native
             Depth = depth;
             _candidates = candidates.ToArray();
             FailedCount = failedCount;
+            Opened = opened;
         }
 
         /// <summary>Method id; see <see cref="NativeDomain.MethodId"/>.</summary>
@@ -76,6 +94,9 @@ namespace HtnGraph.Native
 
         /// <summary>Number of failed methods.</summary>
         public int FailedCount { get; }
+
+        /// <summary>Whether execution entered the span (remaining records of an executable plan); false in planner output.</summary>
+        public bool Opened { get; }
 
         /// <summary>Method ids tried before <see cref="Method"/> and discarded by backtracking (a prefix of <see cref="Candidates"/>).</summary>
         public IReadOnlyList<int> Failed => Candidates.Take(FailedCount).ToArray();

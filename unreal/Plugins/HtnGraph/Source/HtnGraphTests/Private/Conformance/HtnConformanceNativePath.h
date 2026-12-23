@@ -8,7 +8,7 @@
  * adapter (FHtnNativeDomainBuilder), plans its roots once from the initial state with FHtnPlanner and the
  * scenario's strategy and depth limit, and compares the first plan (tasks, records with candidates and
  * failed methods), its planning stats and, for a fixture that builds one plan, the planning cost with the
- * fixture. Execution and replanning are not native yet (#66, #68); a scenario whose strategy kind the
+ * fixture. The agent and replanning are not native yet (#68); a scenario whose strategy kind the
  * path does not build is disabled.
  */
 struct FHtnConformanceNativePath

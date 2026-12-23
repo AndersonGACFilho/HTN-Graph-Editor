@@ -60,6 +60,15 @@ struct Decomposition {
 };
 
 /**
+ * Checks the ranges of a record as MethodDecomposition::make does (C# MethodDecomposition's constructor):
+ * Ok, or Argument with `The start index must not be negative.` (ArgumentKind::StartIndex), `The end index
+ * must not be below the start index.` (EndIndex), `The depth must not be negative.` (Depth) or `The failed
+ * count must lie in [0, <candidates>], got <value>.` (Failed); the value in `error.a`.
+ */
+HTN_CORE_API Status check_decomposition(int32_t start, int32_t end, int32_t depth, std::size_t candidates,
+                                        int32_t failed_count, ErrorInfo& error);
+
+/**
  * A self-contained decomposition record (C# MethodDecomposition): method, compound, half-open span,
  * depth, candidates, failed methods (a prefix of the candidates) and the opened flag the executable
  * plan sets. Immutable value.
@@ -273,6 +282,9 @@ public:
 
     /** Details of the last failed plan call. */
     const ErrorInfo& last_error() const { return error_; }
+
+    /** The domain the planner plans in. */
+    const Domain& domain() const { return domain_; }
 
     /** Depth limit. */
     int32_t max_depth() const { return options_.max_depth; }

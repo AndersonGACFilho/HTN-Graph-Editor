@@ -4,6 +4,7 @@
 #include "Containers/StringView.h"
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
+#include "Execution/HtnExecutablePlan.h"
 #include "HtnError.h"
 #include "Misc/Optional.h"
 #include "Native/HtnKeyTable.h"
@@ -56,6 +57,13 @@ struct FHtnNativeWorldState::FImpl
 	std::unique_ptr<htn::WorldState> State;
 };
 
+/** The core's plan value at the plan's cursor and the engine records every copy of the plan shares. */
+struct FHtnExecutablePlan::FState
+{
+	htn::ExecutablePlan Native;
+	TSharedPtr<const TArray<FHtnMethodDecomposition>> Decompositions;
+};
+
 namespace UE::HtnGraph::Private
 {
 	/**
@@ -74,6 +82,10 @@ namespace UE::HtnGraph::Private
 		static const htn::Domain& Native(const FHtnNativeDomain& Domain) { return *Domain.Impl->Native; }
 		static htn::WorldState& Native(FHtnNativeWorldState& State) { return *State.Impl->State; }
 		static const htn::WorldState& Native(const FHtnNativeWorldState& State) { return *State.Impl->State; }
+		/** The domain a state belongs to, as the shared reference the state holds. */
+		static const TSharedRef<const FHtnNativeDomain>& DomainOf(const FHtnNativeWorldState& State) { return State.Impl->Domain; }
+		/** The core plan of an executable plan; null for the empty plan. */
+		static const htn::ExecutablePlan* Native(const FHtnExecutablePlan& Plan) { return Plan.State.IsValid() ? &Plan.State->Native : nullptr; }
 		static FHtnNativeDomainBuilder::FImpl& Impl(FHtnNativeDomainBuilder& Builder);
 
 		static FHtnNativeWorldStateView MakeView(const htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateView(State, Keys); }

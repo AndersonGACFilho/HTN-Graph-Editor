@@ -5,7 +5,8 @@
 How an agent holds and runs a plan: the executable plan with its cursor and opened methods (#19),
 the two-level validation of the remaining plan (#20), the actions that run primitive tasks (#21),
 the agent tick loop (#22), and shared facts with the planning queue (#23). Authority (#24),
-partial replanning (#35) and the replan policy (#36) extend this file.
+partial replanning (#35) and the replan policy (#36) extend this file; the native core's executable
+plan and validation with their Unity and Unreal adapters (#66) are in the engine notes.
 
 ## Concepts
 
@@ -329,3 +330,112 @@ Each tick of a running agent goes through these steps in order:
   `PendingCount`, `IsQueued`, `ProcessFrame` and `FrameProcessed` (`PlanningQueueFrame`), the option
   `HtnAgentOptions.PlanningQueue` and `AgentTickResult.WaitingForPlanning`. The Unity component that
   owns a world's channel and queue and calls `ProcessFrame` comes with #26.
+
+### Native
+
+The native core (`native/core/include/htn/execution.hpp`, namespace `htn`, [native](native.md)) holds
+the executable plan and the plan validation of #19 and #20 (#66): every rule of "Executable plan" and
+"Plan validation" above, with the C# messages; nothing in them is new behavior, so no divergence is
+added (D-C13-1, D-C13-2 and D-C14-1 to D-C14-3 apply as in the C# core).
+
+- **Executable plan.** `htn::ExecutablePlan` is an immutable value: a shared pointer to the tasks
+  (primitive indices), the records (`htn::Decomposition`, absolute spans) and their candidate pool,
+  plus the cursor and the started flag. Copying, `advance` and `start_current` add a reference and
+  allocate nothing; `shares_data` tells whether two plans share their arrays. `make(domain, tasks,
+  records, candidates, ...)` (or from self-contained `htn::MethodDecomposition`s) checks the indices
+  against the domain and the record ranges with the C# `MethodDecomposition` messages, then a record
+  ending beyond the tasks is `Status::Argument` (`ArgumentKind::Decompositions`) with `Decomposition of
+  method '<id>' spans [<start>,<end>) outside a plan of <count> tasks.`; `from_planner(planner, ...)` is
+  C# `FromResult`. The default value is the empty plan (no domain, complete, `current()` -1).
+  `advance` and `start_current` on a complete plan are `Status::InvalidOperation` with `The plan has no
+  current task.` `remaining_records(out)` writes `htn::RemainingDecomposition`s (method, compound,
+  rebased span, depth, opened flag and the index of the source record, whose candidates the plan
+  keeps) into a reused buffer; `is_opened(start, end)` is rule 6.
+- **Validation.** `htn::PlanValidator` holds nothing, so one validator serves every agent and thread;
+  `validate(domain, remaining_tasks, remaining_records, state, context, out, error)` and
+  `validate(plan, state, context, out, error)` write into an `htn::PlanValidation`, the single-owner
+  result that also holds the buffers the walk reuses: the simulated state (one `assign` of the input
+  per call), the remaining records, the opening order (a stable bottom-up merge sort by start, then
+  depth, rules 2 and 13), the checked constraint list and the report. Its `violation()` is an
+  `htn::PlanViolation` (kind, position, replan target compound or -1, method or -1, primitive or -1),
+  `failed_conditions()` the `htn::Unsatisfied` entries of the checked list (`find_unsatisfied`, then
+  `find_unsatisfied_keys` gives `failed_condition_keys()`, as the C# validator calls them), and
+  `state_before_violation()` the simulated state itself: the walk stops at the first violation, so it
+  already is the snapshot of rule 16, and nothing writes it until the next validation into the same
+  result (adapters copy it). A record ending beyond the remaining tasks is `ArgumentKind::
+  RemainingDecompositions` with `... outside a remaining plan of <count> tasks.`; condition, effect
+  and free-logic errors propagate with the primitive or method in `error.element`, and leave the
+  result valid. `context` reaches every free-logic callback.
+- **Allocation.** Validating into a warm `htn::PlanValidation` allocates nothing, whatever the outcome
+  (`Validate_WarmedUp_DoesNotAllocate`, `Capi_ValidatePlan_WarmedUp_DoesNotAllocate`), and neither do
+  `advance`, `start_current` and `remaining_records` into a warm buffer
+  (`Advance_WarmedUp_DoesNotAllocate`); `make` allocates the shared arrays once.
+- **C ABI 7.** `htn_executable_plan_*` and `htn_validation_*`, `htn_validate_plan` and
+  `htn_validate_remaining` ([native](native.md) rule 21c).
+- **Tests.** `native/tests/executable_plan_tests.cpp` and `plan_validator_tests.cpp` have every case of
+  the C# `ExecutablePlanTests` and `PlanValidatorTests` with their C# names (`Throws<X>Exception` read
+  as the status; the free-standing C# tasks and records are declared in a test domain by
+  `execution_support.hpp`), the case 7 walk-through at every cursor state, the five worked examples
+  of rule 20 through executable plans, and the sharing, domain and allocation cases;
+  `capi_execution_tests.cpp` the ABI.
+- **Unity adapter.** `HtnGraph.Native` wraps them ([native](native.md) rule 25c):
+  `NativeExecutablePlan` (the C# `ExecutablePlan` API on native indices, `IDisposable`; `Advance` and
+  `StartCurrent` return new plans sharing the native arrays), `NativePlanValidator` with
+  `NativePlanValidation` and `NativePlanViolation` (native indices, the violation's state as a C# core
+  `WorldState`), and `NativeCorePlanValidator`, the C# `PlanValidator` API (`Validate(remainingTasks,
+  remainingDecompositions, state)`, `Validate(plan, state)` returning the C# `PlanValidation`) over a
+  C# domain mirrored into the native core, with `ToNative(ExecutablePlan)`.
+  `ValidationParityTests` (`HtnGraph.Tests.Native`) runs the #19 walk-throughs (cases 7 and 10 and a
+  planned key-door plan at every cursor state, the empty plan and the errors), every
+  `PlanValidatorTests` scenario, the five worked examples at every cursor state of their plans, and
+  60 seeded random domains (plans at random cursor positions after random world changes, values of
+  the other kind and unknown keys included, and random remaining parts with any span, depth and
+  opened flag) through both cores and compares the full text of remaining parts, outcomes and
+  exceptions; `ValidationFixtureParityTests` (conformance assembly) validates, through both
+  validators, every plan and blackboard the agent validates while running each of the 15 conformance
+  fixtures that assert `INFEASIBLE_TASK` or `UNJUSTIFIED_METHOD`. The agent (`HtnAgent`,
+  `HtnAgentBehaviour`) still validates with the C# core until #68.
+
+### Unreal
+
+Over the native core ([unreal](unreal.md), "Native core adapter"); public headers in
+`HtnGraphCore/Public/Execution/` include no core header. `FHtnExecutablePlan`, `EHtnPlanViolationKind`,
+`FHtnPlanViolation`, `FHtnPlanValidation` and `FHtnPlanValidator` follow the API of #66 adapted to
+native types as in #64 and #65: tasks are primitive indices (`TConstArrayView<int32>`), records
+`FHtnMethodDecomposition`, and the violation's target, method and task are indices (`INDEX_NONE` for
+none).
+
+1. **Sharing.** `FHtnExecutablePlan` holds its domain (`TSharedPtr<const FHtnNativeDomain>`) and a
+   shared cursor state with the core plan (whose tasks, records and candidates every copy shares) and
+   the engine records (`TSharedPtr<const TArray<FHtnMethodDecomposition>>`). `Advance` and
+   `StartCurrent` allocate one small cursor state and never copy the arrays: `GetTasks` and
+   `GetRemainingTasks` are views into the core plan's task array, valid while any copy of the plan
+   lives (`Advance_LargePlan_SharesTaskArray` compares the data pointers). `GetRemainingDecompositions`
+   builds a new array (rebasing creates values). `FromResult` moves the result's records.
+2. **Domain lifetime.** A non-empty plan keeps its domain alive through `GetDomain()`; indices in it
+   stay valid as long as the plan (`GetDomain_NonEmptyPlan_KeepsDomainAlive`).
+3. **Violation payload.** `FHtnPlanViolation` is created once per violation and shared through
+   `TSharedPtr<const FHtnPlanViolation>` by validations (tick results and debug data later); its
+   `StateBeforeViolation` is an independent copy (`TSharedRef<const FHtnNativeWorldState>`) of the core
+   result's state. Its constructor checks the kind's element (`checkf`).
+4. **Errors.** A record beyond the tasks is a data error (`InvalidArgument` with the core's message,
+   `Make` and `Validate`); misuse of a complete plan is `checkf` (`The plan has no current task.`), as
+   is validating a plan against a state of another domain. Condition, effect and free-logic errors
+   propagate as `THtnResult` errors.
+5. **Allocation.** The validator is stateless, so each call makes its own core result (one state copy)
+   and, for a violation, one shared violation with its state copy; the opening order is the core's
+   merge sort over reused buffers, not `Algo::StableSort`. Engines that need a validation without
+   allocation use the core's `htn::PlanValidation` directly (the C ABI and the Unity adapter do).
+6. **Threading.** Plans are immutable and readable from any thread; the validator holds nothing and
+   may serve every agent.
+
+Specs (`HtnGraphTests/Private/Core/Execution/`): `HtnGraph.Core.ExecutablePlan` and
+`HtnGraph.Core.PlanValidator` mirror the C# test classes of #19 and #20 (`Constructor_` read as `Make_`,
+`Throws<X>Exception` as `Returns<Kind>Error`, `Validate_EffectThrows_PropagatesException` as
+`Validate_EffectFails_ReturnsWorldValueError`, `FromResult_CopiesTasksAndRecords` as
+`FromResult_MovesTasksAndRecords`; the two complete-plan cases are `checkf`, so not applicable), with
+the Unreal-specific cases (`Advance_LargePlan_SharesTaskArray`, `GetDomain_NonEmptyPlan_KeepsDomainAlive`,
+`DefaultConstructed_IsComplete`, `Validate_Violation_IsSharedBetweenCopies`), the case 7 walk-through
+at every cursor state, the five worked examples on planned plans and the snapshot-equals-input case;
+`HtnTestPlans.h`/`.cpp` declare the free-standing tasks and records in a domain and plan the case 3, 4,
+6, 7 and 10 scenarios with `FHtnNativeDomainBuilder` and `FHtnPlanner`.
