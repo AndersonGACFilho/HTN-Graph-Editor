@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/free_logic.hpp"
 #include "htn/operators.hpp"
 #include "htn/status.hpp"
@@ -44,17 +45,17 @@ struct Effect {
  * (ArgumentKind::Key), a String that is not one of their literals Argument (ArgumentKind::Value or
  * Default).
  */
-Status make_effect(const Symbols& symbols, KeyId key, int32_t op, const Value& operand,
-                   const std::optional<Value>& default_value, Effect& out, ErrorInfo& error);
+HTN_CORE_API Status make_effect(const Symbols& symbols, KeyId key, int32_t op, const Value& operand,
+                                const std::optional<Value>& default_value, Effect& out, ErrorInfo& error);
 
 /** Same key, operator, operand and default, strictly equal (C# Effect.Equals). */
-bool equals(const Effect& left, const Effect& right);
+HTN_CORE_API bool equals(const Effect& left, const Effect& right);
 
 /**
  * Appends `HasC = true`, `Ammo - 1`, `Ammo - 1 (default 10)`, `not WeaponReady`, `Gold // 2`, String
  * literals in double quotes (C# Effect.ToString).
  */
-void append_text(std::string& out, const Effect& effect, const Symbols& symbols);
+HTN_CORE_API void append_text(std::string& out, const Effect& effect, const Symbols& symbols);
 
 /**
  * Applies an effect (C# Effect.Apply, #10 rule 6): `=` writes the operand; any other operator reads
@@ -63,14 +64,14 @@ void append_text(std::string& out, const Effect& effect, const Symbols& symbols)
  * errors carry the world value message prefixed with `Effect '<effect>': `; DivideByZero and
  * Overflow keep theirs. Nothing is written on failure. Allocates nothing unless it fails.
  */
-Status apply(const Effect& effect, WorldState& state, ErrorInfo& error);
+HTN_CORE_API Status apply(const Effect& effect, WorldState& state, ErrorInfo& error);
 
 /**
  * Builds an effect list, one method per operator (C# EffectListBuilder, #10 rule 13). Each call
  * creates its effect at once; the first failure is kept (status(), error()) and every later call is
  * ignored.
  */
-class EffectListBuilder {
+class HTN_CORE_API EffectListBuilder {
 public:
     /** An empty builder over the keys and literals of `symbols`, which must outlive it. */
     explicit EffectListBuilder(const Symbols& symbols) : symbols_(&symbols) {}
@@ -160,7 +161,7 @@ enum class EffectType : int32_t {
 };
 
 /** True when `type` is an EffectType. */
-bool is_effect_type(int32_t type);
+HTN_CORE_API bool is_effect_type(int32_t type);
 
 /** Dense id of an effect set in a library. */
 using EffectSetId = int32_t;
@@ -183,7 +184,7 @@ public:
 };
 
 /** Immutable named group of effects applied in order, or a named piece of free logic. */
-class EffectSet {
+class HTN_CORE_API EffectSet {
 public:
     /** An unnamed plan-only data set with no effect; assign a set made by make*() to it. */
     EffectSet() = default;
@@ -267,7 +268,7 @@ private:
  * Effect sets addressable by name (C# EffectLibrary, #10 rule 14): ordinal names, order of addition
  * kept, a repeated name rejected even when the sets are equal. Ids are 0 to size() - 1.
  */
-class EffectLibrary {
+class HTN_CORE_API EffectLibrary {
 public:
     /**
      * Adds a set: Ok, or Argument (ArgumentKind::Library, GroupKind::EffectSet with group -1,

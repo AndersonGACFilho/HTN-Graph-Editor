@@ -6,6 +6,7 @@
 #include <cstdint>
 #include <string_view>
 
+#include "htn/api.hpp"
 #include "htn/operators.hpp"
 #include "htn/status.hpp"
 
@@ -26,13 +27,13 @@ enum class ValueKind : int32_t {
 using StringId = int32_t;
 
 /** Name of a kind as the C# core prints it (Bool, Int, Float, String); empty outside the enum. */
-std::string_view kind_name(ValueKind kind);
+HTN_CORE_API std::string_view kind_name(ValueKind kind);
 
 /**
  * Immutable world value: one kind and one 64-bit payload (Bool 0/1, Int the value, Float its
  * bits, String its id). The default value is Bool false. Bool is never a number.
  */
-class Value {
+class HTN_CORE_API Value {
 public:
     /** Bool false. */
     constexpr Value() = default;
@@ -95,26 +96,28 @@ enum class Ordering : int32_t {
 };
 
 /** Orders two numbers exactly (Int against Float without rounding); NaN is unordered. */
-Ordering order_numbers(const Value& left, const Value& right);
+HTN_CORE_API Ordering order_numbers(const Value& left, const Value& right);
 
 /**
  * Equality of the `=` operator: Bool equals only Bool, String only String with the same id,
  * numbers compare by value (Int against Float exactly).
  */
-bool values_equal(const Value& left, const Value& right);
+HTN_CORE_API bool values_equal(const Value& left, const Value& right);
 
 /**
  * Evaluates `current op expected` (C# WorldValue.Compare): Ok with `out` set; Type when an
  * ordering operator gets a non-number; Argument for an operator outside the enum. Details and
  * message in `error`; the caller fills `error.key`.
  */
-Status compare_values(const Value& current, ConditionOp op, const Value& expected, bool& out, ErrorInfo& error);
+HTN_CORE_API Status compare_values(const Value& current, ConditionOp op, const Value& expected, bool& out,
+                                   ErrorInfo& error);
 
 /**
  * Applies `op` with `operand` to `current` (C# WorldValue.Apply): Ok with `out` set; Type,
  * DivideByZero or Overflow as the spec says; Argument for an operator outside the enum. `out` is
  * written only on Ok. Details and message in `error`; the caller fills `error.key`.
  */
-Status apply_operator(const Value& current, EffectOp op, const Value& operand, Value& out, ErrorInfo& error);
+HTN_CORE_API Status apply_operator(const Value& current, EffectOp op, const Value& operand, Value& out,
+                                   ErrorInfo& error);
 
 }  // namespace htn

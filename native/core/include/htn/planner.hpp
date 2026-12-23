@@ -6,6 +6,7 @@
 #include <span>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/domain.hpp"
 #include "htn/status.hpp"
 #include "htn/world_state.hpp"
@@ -27,7 +28,7 @@ struct Decomposition {
  * Plans root tasks against a frozen domain. Single owner: one plan call at a time; its
  * buffers are reused, so planning does not allocate after warm-up.
  */
-class Planner {
+class HTN_CORE_API Planner {
 public:
     /** Smallest and largest depth limit. */
     static constexpr int32_t kMinDepth = 1;

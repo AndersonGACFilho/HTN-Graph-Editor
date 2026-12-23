@@ -15,6 +15,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/conditions.hpp"
 #include "htn/constraints.hpp"
 #include "htn/effects.hpp"
@@ -141,13 +142,13 @@ struct DomainDefinition {
 };
 
 /** "Domain definition is invalid:" followed by one "\n- <problem>" per problem (C# DomainDefinitionException). */
-std::string format_problems(std::span<const std::string> problems);
+HTN_CORE_API std::string format_problems(std::span<const std::string> problems);
 
 /**
  * The immutable domain. Created whole by create() (or DomainBuilder::build); every accessor only
  * reads, so a domain may be shared by planners and states on any thread. It must outlive them.
  */
-class Domain {
+class HTN_CORE_API Domain {
 public:
     Domain(const Domain&) = delete;
     Domain& operator=(const Domain&) = delete;

@@ -9,6 +9,7 @@
 #include <unordered_set>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/domain.hpp"
 #include "htn/status.hpp"
 
@@ -44,13 +45,13 @@ struct ValidationCodes {
 };
 
 /** "Error", "Warning" or "Info". */
-std::string_view to_string(Severity severity);
+HTN_CORE_API std::string_view to_string(Severity severity);
 
 /** "Domain", "Compound", "Method", "Primitive", "Constraint" or "EffectSet". */
-std::string_view to_string(ValidationElementKind kind);
+HTN_CORE_API std::string_view to_string(ValidationElementKind kind);
 
 /** One finding, pointing at one element by kind and ID (for a constraint or effect set, its name). */
-struct ValidationIssue {
+struct HTN_CORE_API ValidationIssue {
     Severity severity = Severity::Error;
     std::string code;
     ValidationElementKind element_kind = ValidationElementKind::Domain;
@@ -69,7 +70,7 @@ struct ValidationIssue {
 };
 
 /** Immutable list of issues: errors, then warnings, then infos, keeping the given order within a severity. */
-class ValidationReport {
+class HTN_CORE_API ValidationReport {
 public:
     /** A report with no issue. */
     ValidationReport() = default;
@@ -140,7 +141,7 @@ public:
  * invariant on one key, method without subtasks, invariant written in the subtree, unguarded
  * recursion, opaque logic. Never fails for domain content; stateless and reusable.
  */
-class DomainValidator {
+class HTN_CORE_API DomainValidator {
 public:
     /** A validator; without a catalog the unregistered-action rule is skipped. The catalog must outlive it. */
     explicit DomainValidator(const ActionIdCatalog* catalog = nullptr,

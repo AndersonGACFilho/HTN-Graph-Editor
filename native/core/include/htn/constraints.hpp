@@ -11,6 +11,7 @@
 #include <unordered_map>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/conditions.hpp"
 #include "htn/free_logic.hpp"
 #include "htn/status.hpp"
@@ -60,7 +61,7 @@ struct Unsatisfied {
  * Immutable named group of conditions that must all hold, or a named piece of free logic. Copies
  * share the free logic.
  */
-class Constraint {
+class HTN_CORE_API Constraint {
 public:
     /** An unnamed data constraint with no condition; assign a constraint made by make*() to it. */
     Constraint() = default;
@@ -147,14 +148,15 @@ private:
  * `Has A or B: free logic not satisfied (lambda at Domain.cs:42)`. `state` is the state the report
  * was made on (it holds the strings of actual values).
  */
-void append_text(std::string& out, const Unsatisfied& entry, const Constraint& constraint, const WorldState& state);
+HTN_CORE_API void append_text(std::string& out, const Unsatisfied& entry, const Constraint& constraint,
+                              const WorldState& state);
 
 /**
  * Constraints addressable by name (C# ConstraintLibrary, #9 rule 14): names compare byte for byte
  * (ordinal), the order of addition is kept, and a repeated name is rejected even when the
  * constraints are equal. Ids are 0 to size() - 1 in order of addition.
  */
-class ConstraintLibrary {
+class HTN_CORE_API ConstraintLibrary {
 public:
     /**
      * Adds a constraint: Ok, or Argument (ArgumentKind::Library, GroupKind::Constraint with group -1,
@@ -188,21 +190,23 @@ private:
  * Argument when reached. A failure names the constraint in ErrorInfo::group. Allocates nothing
  * unless it fails.
  */
-Status are_satisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids, const WorldState& state,
-                     void* context, bool& satisfied, ErrorInfo& error);
+HTN_CORE_API Status are_satisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids,
+                                  const WorldState& state, void* context, bool& satisfied, ErrorInfo& error);
 
 /**
  * Replaces `out` with every failing condition, constraints and conditions in declaration order
  * (C# ConstraintEvaluation.FindUnsatisfied, #9 rule 11), entries labelled with their constraint id.
  */
-Status find_unsatisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids, const WorldState& state,
-                        void* context, std::vector<Unsatisfied>& out, ErrorInfo& error);
+HTN_CORE_API Status find_unsatisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids,
+                                     const WorldState& state, void* context, std::vector<Unsatisfied>& out,
+                                     ErrorInfo& error);
 
 /**
  * Replaces `out` with the keys of the failing conditions, distinct, in order of first appearance
  * (C# ConstraintEvaluation.FindUnsatisfiedKeys, #9 rule 12); free logic adds no key (#59 rule 8).
  */
-Status find_unsatisfied_keys(const ConstraintLibrary& library, std::span<const ConstraintId> ids,
-                             const WorldState& state, void* context, std::vector<KeyId>& out, ErrorInfo& error);
+HTN_CORE_API Status find_unsatisfied_keys(const ConstraintLibrary& library, std::span<const ConstraintId> ids,
+                                          const WorldState& state, void* context, std::vector<KeyId>& out,
+                                          ErrorInfo& error);
 
 }  // namespace htn

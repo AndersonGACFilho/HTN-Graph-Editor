@@ -6,6 +6,7 @@
 #include <string>
 #include <string_view>
 
+#include "htn/api.hpp"
 #include "htn/status.hpp"
 
 namespace htn {
@@ -19,7 +20,7 @@ enum class FreeLogicKind : int32_t {
 };
 
 /** Immutable description of where the code of a free-logic element lives. */
-class FreeLogicOrigin {
+class HTN_CORE_API FreeLogicOrigin {
 public:
     /** A lambda of unknown source ("lambda (source unknown)"). */
     FreeLogicOrigin() = default;

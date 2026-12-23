@@ -15,6 +15,7 @@
 #include <utility>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/conditions.hpp"
 #include "htn/constraints.hpp"
 #include "htn/domain.hpp"
@@ -40,7 +41,7 @@ namespace htn {
  * Names are trimmed; a blank one is Argument (`Name must not be blank`, the ArgumentKind naming the C#
  * parameter). Declaration indices (compounds, methods, primitives) count from 0 in call order.
  */
-class DomainRecorder {
+class HTN_CORE_API DomainRecorder {
 public:
     /** Starts a domain (C# `new DomainBuilder(name, id)`); `id` is trimmed, or derived from the name when absent. */
     DomainRecorder(std::string_view name, std::optional<std::string_view> id);
@@ -279,7 +280,7 @@ class CompoundBuilder;
 class MethodBuilder;
 
 /** Declares the action, preconditions and effects of one primitive (C# PrimitiveBuilder). */
-class PrimitiveBuilder {
+class HTN_CORE_API PrimitiveBuilder {
 public:
     /** Binds the action by its stable ID (C# Do). */
     PrimitiveBuilder& do_action(std::string_view action_id);
@@ -322,7 +323,7 @@ private:
 };
 
 /** Declares the conditions and ordered subtasks of one method (C# MethodBuilder). */
-class MethodBuilder {
+class HTN_CORE_API MethodBuilder {
 public:
     /** Adds a precondition constraint object. */
     MethodBuilder& condition(const Constraint& constraint);
@@ -374,7 +375,7 @@ private:
 };
 
 /** Declares the methods of one compound (C# CompoundBuilder). */
-class CompoundBuilder {
+class HTN_CORE_API CompoundBuilder {
 public:
     /** Tags the compound as a Behavior. */
     CompoundBuilder& behavior();
@@ -403,7 +404,7 @@ private:
  * every later call, and build() returns it. A missing end() changes nothing: declarations are
  * recorded when made.
  */
-class DomainBuilder {
+class HTN_CORE_API DomainBuilder {
 public:
     /** Starts a domain; `id` defaults to the ID derived from the name. */
     explicit DomainBuilder(std::string_view name, std::optional<std::string_view> id = std::nullopt);

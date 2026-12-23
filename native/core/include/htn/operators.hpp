@@ -4,6 +4,8 @@
 #include <cstdint>
 #include <string_view>
 
+#include "htn/api.hpp"
+
 namespace htn {
 
 /** Condition operator. Values equal the C ABI's HTN_COND_* codes and C# ConditionOperator. */
@@ -30,21 +32,21 @@ enum class EffectOp : int32_t {
 };
 
 /** True when a condition operator is defined. */
-bool is_condition_op(int32_t op);
+HTN_CORE_API bool is_condition_op(int32_t op);
 
 /** True when an effect operator is defined. */
-bool is_effect_op(int32_t op);
+HTN_CORE_API bool is_effect_op(int32_t op);
 
 /** The spec symbol of a condition operator (=, !=, >, <, >=, <=); empty outside the enum. */
-std::string_view to_symbol(ConditionOp op);
+HTN_CORE_API std::string_view to_symbol(ConditionOp op);
 
 /** The spec symbol of an effect operator (=, +, -, *, /, %, **, //, not); empty outside the enum. */
-std::string_view to_symbol(EffectOp op);
+HTN_CORE_API std::string_view to_symbol(EffectOp op);
 
 /** Parses a condition symbol; false (and `out` Equal) for anything else. */
-bool try_parse_condition(std::string_view symbol, ConditionOp& out);
+HTN_CORE_API bool try_parse_condition(std::string_view symbol, ConditionOp& out);
 
 /** Parses an effect symbol; false (and `out` Set) for anything else. */
-bool try_parse_effect(std::string_view symbol, EffectOp& out);
+HTN_CORE_API bool try_parse_effect(std::string_view symbol, EffectOp& out);
 
 }  // namespace htn

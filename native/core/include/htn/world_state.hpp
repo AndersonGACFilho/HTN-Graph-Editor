@@ -9,6 +9,7 @@
 #include <string_view>
 #include <vector>
 
+#include "htn/api.hpp"
 #include "htn/status.hpp"
 #include "htn/string_pool.hpp"
 #include "htn/value.hpp"
@@ -34,7 +35,7 @@ struct Entry {
  * equal text has equal id). The symbols (the domain's) must outlive the state. Single owner, not
  * thread-safe.
  */
-class WorldState {
+class HTN_CORE_API WorldState {
 public:
     /** Creates a state with one slot per key of `symbols`, every key missing. */
     explicit WorldState(const Symbols& symbols);
