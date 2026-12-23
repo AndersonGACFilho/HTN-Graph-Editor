@@ -111,8 +111,6 @@ int32_t failing_score(const htn_state*, void*, void*, double*) { return -2; }
 
 }  // namespace
 
-HTN_TEST(Capi_AbiVersion_IsFive) { HTN_CHECK(htn_abi_version() == 5); }
-
 HTN_TEST(Capi_DepthFirstStrategy_KeepsPortOrder) {
     PickDomain d(3);
     htn_strategy* strategy = htn_strategy_create_depth_first();

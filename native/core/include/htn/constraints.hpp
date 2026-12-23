@@ -202,6 +202,14 @@ HTN_CORE_API Status find_unsatisfied(const ConstraintLibrary& library, std::span
                                      ErrorInfo& error);
 
 /**
+ * As find_unsatisfied, appending to `out` instead of replacing it (the planner's trace lists the failed
+ * preconditions and then the failed invariants of a method in one buffer).
+ */
+HTN_CORE_API Status append_unsatisfied(const ConstraintLibrary& library, std::span<const ConstraintId> ids,
+                                       const WorldState& state, void* context, std::vector<Unsatisfied>& out,
+                                       ErrorInfo& error);
+
+/**
  * Replaces `out` with the keys of the failing conditions, distinct, in order of first appearance
  * (C# ConstraintEvaluation.FindUnsatisfiedKeys, #9 rule 12); free logic adds no key (#59 rule 8).
  */

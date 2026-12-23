@@ -16,6 +16,7 @@
 #include "htn/builder.hpp"
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
+#include "htn/planning_cost.hpp"
 #include "htn/stable_id.hpp"
 #include "htn/strategies.hpp"
 #include "htn/validation.hpp"
@@ -23,7 +24,7 @@
 
 // The managed adapters mirror these layouts byte for byte.
 static_assert(sizeof(htn_value) == 16, "htn_value layout");
-static_assert(sizeof(htn_record) == 24, "htn_record layout");
+static_assert(sizeof(htn_record) == 32, "htn_record layout");
 static_assert(sizeof(htn_error) == 64, "htn_error layout");
 static_assert(sizeof(htn_condition) == 24, "htn_condition layout");
 static_assert(sizeof(htn_effect) == 48, "htn_effect layout");
@@ -34,6 +35,12 @@ static_assert(sizeof(htn_compound_summary) == 8, "htn_compound_summary layout");
 static_assert(sizeof(htn_method_summary) == 16, "htn_method_summary layout");
 static_assert(sizeof(htn_primitive_summary) == 16, "htn_primitive_summary layout");
 static_assert(sizeof(htn_issue) == 8, "htn_issue layout");
+static_assert(sizeof(htn_infeasible) == 16, "htn_infeasible layout");
+static_assert(sizeof(htn_planning_cost) == 40, "htn_planning_cost layout");
+// The payload views end with pointers: their sizes depend on the platform's pointer size.
+static_assert(sizeof(htn_planning_stats) == 24 + 2 * sizeof(void*), "htn_planning_stats layout");
+static_assert(sizeof(htn_plan_decision) == 8 + 2 * sizeof(void*), "htn_plan_decision layout");
+static_assert(sizeof(htn_trace_entry) == 48 + 5 * sizeof(void*), "htn_trace_entry layout");
 
 namespace {
 
@@ -44,8 +51,6 @@ const htn::Domain* to_core(const htn_domain* d) { return reinterpret_cast<const 
 const htn::ValidationReport* to_core(const htn_report* r) { return reinterpret_cast<const htn::ValidationReport*>(r); }
 htn::WorldState* to_core(htn_state* s) { return reinterpret_cast<htn::WorldState*>(s); }
 const htn::WorldState* to_core(const htn_state* s) { return reinterpret_cast<const htn::WorldState*>(s); }
-htn::Planner* to_core(htn_planner* p) { return reinterpret_cast<htn::Planner*>(p); }
-const htn::Planner* to_core(const htn_planner* p) { return reinterpret_cast<const htn::Planner*>(p); }
 
 int32_t code(htn::Status status) { return static_cast<int32_t>(status); }
 
@@ -121,6 +126,19 @@ int32_t copy_text(std::string_view text, char* buffer, int32_t capacity, int32_t
     }
     buffer[text.size()] = '\0';
     return HTN_OK;
+}
+
+// The C form of a report entry; the key is read from the constraint's condition.
+htn_unsatisfied to_unsatisfied(const htn::ConstraintLibrary& library, const htn::Unsatisfied& entry) {
+    htn_unsatisfied written{};
+    written.constraint = entry.constraint;
+    written.condition = entry.condition;
+    written.key = entry.is_opaque()
+                      ? -1
+                      : library.at(entry.constraint).conditions()[static_cast<std::size_t>(entry.condition)].key;
+    written.has_actual = entry.has_actual ? 1 : 0;
+    written.actual = entry.has_actual ? from_value(entry.actual) : htn_value{};
+    return written;
 }
 
 bool is_state_key(const htn_state* state, int32_t key) { return state != nullptr && to_core(state)->is_key(key); }
@@ -460,6 +478,113 @@ int32_t copy_doubles(std::span<const double> values, double* out, int32_t capaci
     std::copy(values.begin(), values.end(), out);
     return HTN_OK;
 }
+
+// The object behind an htn_planner: the core planner, the event subscriptions made through the ABI
+// (each forwarding the payload, converted to its C view, to a C handler), and the buffers of those views,
+// reused so that forwarding allocates nothing after warm-up.
+struct PlannerHandle {
+    PlannerHandle(const htn::Domain& d, htn::MethodSelectionStrategy* strategy, htn::PlannerOptions options)
+        : domain(&d), planner(d, strategy, options) {}
+
+    const htn::Domain* domain;
+    htn::Planner planner;
+    std::vector<std::pair<int64_t, htn::EventSubscription>> subscriptions;
+    int64_t next_subscription = 1;
+    std::vector<htn_record> records;
+    std::vector<htn_infeasible> infeasible;
+    std::vector<htn_unsatisfied> conditions;
+};
+
+PlannerHandle* handle_of(htn_planner* p) { return reinterpret_cast<PlannerHandle*>(p); }
+const PlannerHandle* handle_of(const htn_planner* p) { return reinterpret_cast<const PlannerHandle*>(p); }
+htn::Planner* to_core(htn_planner* p) { return &handle_of(p)->planner; }
+const htn::Planner* to_core(const htn_planner* p) { return &handle_of(p)->planner; }
+
+htn_record to_record(const htn::Decomposition& r) {
+    return htn_record{r.method, r.compound,         r.start,           r.end,
+                      r.depth,  r.candidates_start, r.candidate_count, r.failed_count};
+}
+
+template <typename Item>
+const Item* data_or_null(std::span<const Item> items) {
+    return items.empty() ? nullptr : items.data();
+}
+
+// Forwards one event to a C handler; a negative result aborts the plan call.
+void forward(PlannerHandle& handle, htn_event_fn fn, void* user, int32_t kind, const void* payload) {
+    const int32_t result = fn(kind, payload, user, handle.planner.context());
+    if (result < 0) {
+        handle.planner.abort_plan(result);
+    }
+}
+
+htn::EventSubscription subscribe_event(PlannerHandle& handle, int32_t kind, htn_event_fn fn, void* user) {
+    PlannerHandle* h = &handle;
+    switch (kind) {
+        case HTN_EVENT_PLAN_BUILT:
+            return handle.planner.plan_built().subscribe([h, fn, user](const htn::PlanningStats& stats) {
+                const htn_planning_stats view{stats.duration_ticks,
+                                              static_cast<int32_t>(stats.feasible_methods.size()),
+                                              static_cast<int32_t>(stats.tried_methods.size()),
+                                              stats.backtracks,
+                                              stats.max_depth,
+                                              data_or_null(stats.feasible_methods),
+                                              data_or_null(stats.tried_methods)};
+                forward(*h, fn, user, HTN_EVENT_PLAN_BUILT, &view);
+            });
+        case HTN_EVENT_PLAN_DECIDED:
+            return handle.planner.plan_decided().subscribe([h, fn, user](const htn::PlanDecision& decision) {
+                h->records.clear();
+                for (const htn::Decomposition& record : decision.records) {
+                    h->records.push_back(to_record(record));
+                }
+                const htn_plan_decision view{
+                    static_cast<int32_t>(h->records.size()), static_cast<int32_t>(decision.candidates.size()),
+                    h->records.empty() ? nullptr : h->records.data(), data_or_null(decision.candidates)};
+                forward(*h, fn, user, HTN_EVENT_PLAN_DECIDED, &view);
+            });
+        default:
+            return handle.planner.trace_recorded().subscribe([h, fn, user](const htn::PlanningTraceEntry& entry) {
+                const htn::ConstraintLibrary& library = h->domain->constraints();
+                h->conditions.clear();
+                for (const htn::Unsatisfied& condition : entry.conditions) {
+                    h->conditions.push_back(to_unsatisfied(library, condition));
+                }
+                h->infeasible.clear();
+                for (const htn::InfeasibleMethod& method : entry.infeasible) {
+                    h->infeasible.push_back(
+                        htn_infeasible{method.method, method.conditions_start, method.condition_count, 0});
+                }
+                htn_trace_entry view{};
+                view.kind = static_cast<int32_t>(entry.kind);
+                view.depth = entry.depth;
+                view.task = htn_task_ref{static_cast<int32_t>(entry.task.kind), entry.task.index};
+                view.method = entry.method;
+                view.start = entry.start;
+                view.end = entry.end;
+                view.feasible_count = static_cast<int32_t>(entry.feasible.size());
+                view.offered_count = static_cast<int32_t>(entry.offered.size());
+                view.infeasible_count = static_cast<int32_t>(h->infeasible.size());
+                view.condition_count = static_cast<int32_t>(h->conditions.size());
+                view.feasible = data_or_null(entry.feasible);
+                view.offered = data_or_null(entry.offered);
+                view.infeasible = h->infeasible.empty() ? nullptr : h->infeasible.data();
+                view.conditions = h->conditions.empty() ? nullptr : h->conditions.data();
+                view.state = reinterpret_cast<const htn_state*>(entry.state);
+                forward(*h, fn, user, HTN_EVENT_TRACE_RECORDED, &view);
+            });
+    }
+}
+
+// The object behind an htn_cost_recorder: the core recorder and its attachments, reset before it goes.
+struct CostRecorderHandle {
+    htn::PlanningCostRecorder recorder;
+    std::vector<std::pair<int64_t, htn::EventSubscriptionSet>> attachments;
+    int64_t next_attachment = 1;
+};
+
+CostRecorderHandle* to_core(htn_cost_recorder* r) { return reinterpret_cast<CostRecorderHandle*>(r); }
+const CostRecorderHandle* to_core(const htn_cost_recorder* r) { return reinterpret_cast<const CostRecorderHandle*>(r); }
 
 }  // namespace
 
@@ -1477,16 +1602,7 @@ int32_t htn_constraints_find_unsatisfied(const htn_domain* domain, htn_state* st
             return HTN_ERR_CAPACITY;
         }
         for (std::size_t i = 0; i < entries.size(); ++i) {
-            const htn::Unsatisfied& entry = entries[i];
-            htn_unsatisfied& written = out[i];
-            written.constraint = entry.constraint;
-            written.condition = entry.condition;
-            written.key =
-                entry.is_opaque()
-                    ? -1
-                    : library.at(entry.constraint).conditions()[static_cast<std::size_t>(entry.condition)].key;
-            written.has_actual = entry.has_actual ? 1 : 0;
-            written.actual = entry.has_actual ? from_value(entry.actual) : htn_value{};
+            out[i] = to_unsatisfied(library, entries[i]);
         }
         return HTN_OK;
     });
@@ -1553,23 +1669,25 @@ int32_t htn_effect_set_apply(const htn_domain* domain, htn_state* state, int32_t
     });
 }
 
-htn_planner* htn_planner_create(const htn_domain* domain, int32_t max_depth) {
+htn_planner* htn_planner_create(const htn_domain* domain, htn_strategy* strategy, int32_t max_depth) {
     if (domain == nullptr || max_depth < htn::Planner::kMinDepth || max_depth > htn::Planner::kMaxDepth) {
         return nullptr;
     }
     const htn::Domain* core = to_core(domain);
+    htn::MethodSelectionStrategy* order = strategy == nullptr ? nullptr : to_core(strategy)->strategy.get();
+    const htn::PlannerOptions options{max_depth};
 #if defined(__cpp_exceptions)
     try {
-        return reinterpret_cast<htn_planner*>(new htn::Planner(*core, max_depth));
+        return reinterpret_cast<htn_planner*>(new PlannerHandle(*core, order, options));
     } catch (...) {
         return nullptr;
     }
 #else
-    return reinterpret_cast<htn_planner*>(new htn::Planner(*core, max_depth));
+    return reinterpret_cast<htn_planner*>(new PlannerHandle(*core, order, options));
 #endif
 }
 
-void htn_planner_destroy(htn_planner* planner) { delete to_core(planner); }
+void htn_planner_destroy(htn_planner* planner) { delete handle_of(planner); }
 
 int32_t htn_plan(htn_planner* planner, const htn_state* state, const htn_task_ref* roots, int32_t root_count,
                  void* context) {
@@ -1618,8 +1736,56 @@ int32_t htn_planner_records(const htn_planner* planner, htn_record* out, int32_t
         return HTN_ERR_CAPACITY;
     }
     for (std::size_t i = 0; i < records.size(); ++i) {
-        const htn::Decomposition& r = records[i];
-        out[i] = htn_record{r.method, r.compound, r.start, r.end, r.depth, 0};
+        out[i] = to_record(records[i]);
+    }
+    return HTN_OK;
+}
+
+int32_t htn_planner_candidates(const htn_planner* planner, int32_t* out, int32_t capacity, int32_t* out_count) {
+    if (planner == nullptr || out_count == nullptr || capacity < 0 || (capacity > 0 && out == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const auto& candidates = to_core(planner)->candidates();
+    *out_count = static_cast<int32_t>(candidates.size());
+    if (candidates.size() > static_cast<std::size_t>(capacity)) {
+        return HTN_ERR_CAPACITY;
+    }
+    std::copy(candidates.begin(), candidates.end(), out);
+    return HTN_OK;
+}
+
+const htn_state* htn_planner_state(const htn_planner* planner) {
+    return planner == nullptr ? nullptr : reinterpret_cast<const htn_state*>(&to_core(planner)->simulated());
+}
+
+int32_t htn_planner_subscribe(htn_planner* planner, int32_t event_kind, htn_event_fn fn, void* user,
+                              int64_t* out_subscription) {
+    if (planner == nullptr || fn == nullptr || out_subscription == nullptr
+        || (event_kind != HTN_EVENT_PLAN_BUILT && event_kind != HTN_EVENT_PLAN_DECIDED
+            && event_kind != HTN_EVENT_TRACE_RECORDED)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        PlannerHandle& handle = *handle_of(planner);
+        const int64_t id = handle.next_subscription++;
+        handle.subscriptions.emplace_back(id, subscribe_event(handle, event_kind, fn, user));
+        *out_subscription = id;
+        return HTN_OK;
+    });
+}
+
+int32_t htn_planner_unsubscribe(htn_planner* planner, int64_t subscription) {
+    if (planner == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    auto& subscriptions = handle_of(planner)->subscriptions;
+    for (auto it = subscriptions.begin(); it != subscriptions.end(); ++it) {
+        if (it->first == subscription) {
+            htn::EventSubscription removed = std::move(it->second);
+            subscriptions.erase(it);
+            removed.reset();
+            break;
+        }
     }
     return HTN_OK;
 }
@@ -1788,6 +1954,90 @@ int32_t htn_strategy_last_error_message(const htn_strategy* strategy, char* buff
         return HTN_ERR_ARGUMENT;
     }
     return copy_text(to_core(strategy)->error.message, buffer, capacity, out_length);
+}
+
+htn_cost_recorder* htn_cost_recorder_create(void) {
+#if defined(__cpp_exceptions)
+    try {
+        return reinterpret_cast<htn_cost_recorder*>(new CostRecorderHandle());
+    } catch (...) {
+        return nullptr;
+    }
+#else
+    return reinterpret_cast<htn_cost_recorder*>(new CostRecorderHandle());
+#endif
+}
+
+void htn_cost_recorder_destroy(htn_cost_recorder* recorder) { delete to_core(recorder); }
+
+int32_t htn_cost_recorder_attach(htn_cost_recorder* recorder, htn_planner* planner, int64_t* out_attachment) {
+    if (recorder == nullptr || planner == nullptr || out_attachment == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        CostRecorderHandle& handle = *to_core(recorder);
+        const int64_t id = handle.next_attachment++;
+        handle.attachments.emplace_back(id, handle.recorder.attach(*to_core(planner)));
+        *out_attachment = id;
+        return HTN_OK;
+    });
+}
+
+int32_t htn_cost_recorder_detach(htn_cost_recorder* recorder, int64_t attachment) {
+    if (recorder == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    auto& attachments = to_core(recorder)->attachments;
+    for (auto it = attachments.begin(); it != attachments.end(); ++it) {
+        if (it->first == attachment) {
+            htn::EventSubscriptionSet removed = std::move(it->second);
+            attachments.erase(it);
+            removed.reset();
+            break;
+        }
+    }
+    return HTN_OK;
+}
+
+int32_t htn_cost_recorder_reset(htn_cost_recorder* recorder) {
+    if (recorder == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_core(recorder)->recorder.reset();
+    return HTN_OK;
+}
+
+int32_t htn_cost_recorder_snapshot(const htn_cost_recorder* recorder, htn_planning_cost* out) {
+    if (recorder == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::PlanningCost cost = to_core(recorder)->recorder.snapshot();
+    *out = htn_planning_cost{cost.total_duration_ticks,
+                             cost.plans_built,
+                             cost.replans(),
+                             cost.feasible_methods,
+                             cost.tried_methods,
+                             cost.backtracks,
+                             cost.max_depth,
+                             cost.decisions,
+                             0};
+    return HTN_OK;
+}
+
+int32_t htn_planning_cost_text_utf8(const htn_planning_cost* cost, char* buffer, int32_t capacity,
+                                    int32_t* out_length) {
+    if (cost == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    htn::PlanningCost core;
+    core.plans_built = cost->plans_built;
+    core.total_duration_ticks = cost->total_duration_ticks;
+    core.feasible_methods = cost->feasible_methods;
+    core.tried_methods = cost->tried_methods;
+    core.backtracks = cost->backtracks;
+    core.max_depth = cost->max_depth;
+    core.decisions = cost->decisions;
+    return copy_appended([&](std::string& text) { text = core.to_string(); }, buffer, capacity, out_length);
 }
 
 }  // extern "C"

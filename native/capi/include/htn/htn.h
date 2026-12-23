@@ -35,7 +35,7 @@ extern "C" {
 #endif
 
 /** Version of this ABI; bumped on every incompatible change. */
-#define HTN_ABI_VERSION 5
+#define HTN_ABI_VERSION 6
 
 typedef struct htn_builder htn_builder;
 typedef struct htn_domain htn_domain;
@@ -43,6 +43,7 @@ typedef struct htn_state htn_state;
 typedef struct htn_planner htn_planner;
 typedef struct htn_report htn_report;
 typedef struct htn_strategy htn_strategy;
+typedef struct htn_cost_recorder htn_cost_recorder;
 
 /** Status codes. */
 enum {
@@ -64,7 +65,8 @@ enum {
     HTN_ERR_INVALID_OPERATION = -14,
     HTN_ERR_NOT_FOUND = -15,
     HTN_ERR_DEFINITION = -16, /* a build with problems: htn_builder_problem_count, htn_builder_problem_utf8 */
-    HTN_ERR_METHOD_ORDERING = -17 /* a strategy's order is not a permutation of the feasible methods */
+    HTN_ERR_METHOD_ORDERING = -17, /* a strategy's order is not a permutation of the feasible methods */
+    HTN_ERR_UNKNOWN_TASK_TYPE = -18 /* a root of an unknown type (index -1), reached by the planner */
 };
 
 /** Value kinds. */
@@ -125,11 +127,31 @@ enum {
     HTN_ARG_ID = 16,                 /* the ID of htn_stable_id_qualify (C# id) */
     HTN_ARG_ELEMENT = 20,            /* a declaration index or object id the builder does not know */
     HTN_ARG_SCORES = 21,             /* a method score: a repeated method ID or no score (C# scores) */
-    HTN_ARG_SCORE_KEY = 22           /* the key of a key score (C# key) */
+    HTN_ARG_SCORE_KEY = 22,          /* the key of a key score (C# key) */
+    HTN_ARG_MAX_DEPTH = 23,          /* a depth limit outside [1, 1024] (C# maxDepth); the value in htn_error.a */
+    HTN_ARG_START_INDEX = 24,        /* a record's start index (C# startIndex) */
+    HTN_ARG_END_INDEX = 25,          /* a record's end index (C# endIndex) */
+    HTN_ARG_DEPTH = 26,              /* a record's depth (C# depth) */
+    HTN_ARG_FAILED = 27              /* a record's failed count outside [0, candidates] */
 };
 
-/** Task kinds of htn_task_ref. */
+/** Task kinds of htn_task_ref. A root with index -1 is a task of an unknown type (C# a task that is
+ * neither a PrimitiveTask nor a CompoundTask): the planner fails with HTN_ERR_UNKNOWN_TASK_TYPE when it
+ * reaches it. */
 enum { HTN_TASK_PRIMITIVE = 0, HTN_TASK_COMPOUND = 1 };
+
+/** Planner events (htn_planner_subscribe) and the kinds of trace entries (C# PlanningTraceKind). */
+enum { HTN_EVENT_PLAN_BUILT = 0, HTN_EVENT_PLAN_DECIDED = 1, HTN_EVENT_TRACE_RECORDED = 2 };
+enum {
+    HTN_TRACE_ROOT_STARTED = 0,
+    HTN_TRACE_COMPOUND_EXPANDED = 1,
+    HTN_TRACE_METHOD_APPLIED = 2,
+    HTN_TRACE_METHOD_FAILED = 3,
+    HTN_TRACE_PRIMITIVE_PLANNED = 4,
+    HTN_TRACE_PRIMITIVE_REJECTED = 5,
+    HTN_TRACE_DEPTH_LIMIT_REACHED = 6,
+    HTN_TRACE_ROOT_UNPLANNED = 7
+};
 
 /** Validation severities (C# ValidationSeverity) and element kinds (C# ValidationElementKind). */
 enum { HTN_SEVERITY_ERROR = 0, HTN_SEVERITY_WARNING = 1, HTN_SEVERITY_INFO = 2 };
@@ -188,14 +210,18 @@ typedef struct htn_issue {
     int32_t element_kind; /* HTN_VALIDATION_* */
 } htn_issue;
 
-/** A decomposition record: plan[start, end) came from method `method` of compound `compound` at `depth`. */
+/** A decomposition record, 32 bytes: plan[start, end) came from method `method` of compound `compound` at
+ * `depth`; its candidates (the strategy's order) are candidates[candidate_start, candidate_start +
+ * candidate_count) of the planner's candidate pool, and its failed methods the first failed_count of them. */
 typedef struct htn_record {
     int32_t method;
     int32_t compound;
     int32_t start;
     int32_t end;
     int32_t depth;
-    int32_t reserved;
+    int32_t candidate_start;
+    int32_t candidate_count;
+    int32_t failed_count;
 } htn_record;
 
 /** Details of the last failure, 64 bytes; fields that do not apply are -1 (ids, kinds) or 0. */
@@ -253,6 +279,69 @@ typedef struct htn_group_info {
     int32_t reserved;
 } htn_group_info;
 
+/** Payload of HTN_EVENT_PLAN_BUILT (C# PlanningStats): a view valid only during the callback. */
+typedef struct htn_planning_stats {
+    int64_t duration_ticks;           /* 100 ns ticks (C# TimeSpan ticks) */
+    int32_t feasible_count;
+    int32_t tried_count;
+    int32_t backtracks;
+    int32_t max_depth;
+    const int32_t* feasible_methods;  /* method indices of every expansion, in expansion order */
+    const int32_t* tried_methods;     /* method indices, in attempt order */
+} htn_planning_stats;
+
+/** Payload of HTN_EVENT_PLAN_DECIDED: the returned records and their candidate pool, valid only during the
+ * callback. */
+typedef struct htn_plan_decision {
+    int32_t record_count;
+    int32_t candidate_count;
+    const htn_record* records;
+    const int32_t* candidates;
+} htn_plan_decision;
+
+/** A method filtered out of an expansion, 16 bytes: its failed conditions are conditions[condition_start,
+ * condition_start + condition_count) of the trace entry. */
+typedef struct htn_infeasible {
+    int32_t method;
+    int32_t condition_start;
+    int32_t condition_count;
+    int32_t reserved;
+} htn_infeasible;
+
+/** Payload of HTN_EVENT_TRACE_RECORDED (C# PlanningTraceEntry): a view valid only during the callback.
+ * Fields that do not apply to the kind are -1 or empty. */
+typedef struct htn_trace_entry {
+    int32_t kind;            /* HTN_TRACE_* */
+    int32_t depth;
+    htn_task_ref task;       /* root, compound or primitive (index -1 for a root of an unknown type) */
+    int32_t method;          /* METHOD_APPLIED, METHOD_FAILED */
+    int32_t start;           /* PRIMITIVE_PLANNED: plan index; METHOD_APPLIED: span start */
+    int32_t end;             /* METHOD_APPLIED: span end */
+    int32_t feasible_count;  /* COMPOUND_EXPANDED */
+    int32_t offered_count;
+    int32_t infeasible_count;
+    int32_t condition_count; /* PRIMITIVE_REJECTED: failed preconditions; COMPOUND_EXPANDED: all infeasible methods' */
+    int32_t reserved;
+    const int32_t* feasible; /* feasible methods, port order */
+    const int32_t* offered; /* the strategy's order */
+    const htn_infeasible* infeasible; /* methods filtered out, port order */
+    const htn_unsatisfied* conditions; /* failed conditions, preconditions then invariants per method */
+    const htn_state* state; /* the simulated state, read-only (String actuals are its ids) */
+} htn_trace_entry;
+
+/** Planning cost accumulated by a recorder (C# PlanningCost), 40 bytes. */
+typedef struct htn_planning_cost {
+    int64_t total_duration_ticks;
+    int32_t plans_built;
+    int32_t replans;
+    int32_t feasible_methods;
+    int32_t tried_methods;
+    int32_t backtracks;
+    int32_t max_depth;
+    int32_t decisions;
+    int32_t reserved;
+} htn_planning_cost;
+
 /** Free logic of a constraint. Returns 1 when the constraint holds, 0 when not, a negative value to
  * abort the call with HTN_ERR_CALLBACK. Must only read `state` (through htn_state_get; a change of
  * its version is HTN_ERR_INVALID_OPERATION), must not unwind (catch everything), and receives the
@@ -282,6 +371,12 @@ typedef int32_t (*htn_score_fn)(const htn_state* state, void* user, void* contex
 typedef int32_t (*htn_strategy_fn)(const htn_domain* domain, const htn_state* state, int32_t compound,
                                    const int32_t* feasible, int32_t count, int32_t depth, int32_t* out_order,
                                    void* user, void* context);
+
+/** A planner event handler (htn_planner_subscribe). `payload` is an htn_planning_stats, htn_plan_decision or
+ * htn_trace_entry by `kind`, valid only during the call; `user` is the pointer given at subscription and
+ * `context` the plan call's. Returns 0, or a negative value to abort the plan call with HTN_ERR_CALLBACK
+ * (the value in htn_error.a; the counterpart of a C# handler that throws). Must not unwind. */
+typedef int32_t (*htn_event_fn)(int32_t kind, const void* payload, void* user, void* context);
 
 /** Returns HTN_ABI_VERSION of the loaded library. */
 HTN_API int32_t htn_abi_version(void);
@@ -578,19 +673,39 @@ HTN_API int32_t htn_unsatisfied_text_utf8(const htn_domain* domain, const htn_st
 /** Applies an effect set's effects in order (not atomic: earlier effects stay written on failure). */
 HTN_API int32_t htn_effect_set_apply(const htn_domain* domain, htn_state* state, int32_t effect_set, void* context);
 
-/* Planning (single owner); max_depth is in [1, 1024]. */
-HTN_API htn_planner* htn_planner_create(const htn_domain* domain, int32_t max_depth);
+/* Planning (single owner). */
+/** A planner of `domain` ordering methods with `strategy` (depth-first when NULL; it must outlive the planner
+ * and serve one plan call at a time); max_depth is in [1, 1024]. NULL for a NULL domain, a depth outside the
+ * range, or when out of memory. */
+HTN_API htn_planner* htn_planner_create(const htn_domain* domain, htn_strategy* strategy, int32_t max_depth);
 HTN_API void htn_planner_destroy(htn_planner* planner);
 /** Plans `roots` in order from a copy of `state`; HTN_OK when every root planned, HTN_NO_PLAN
- * when one failed (the result keeps the planned prefix), or an error. */
+ * when one failed (the result keeps the planned prefix), or an error (the result is then empty): a
+ * condition, effect, free logic, score or strategy failure, HTN_ERR_METHOD_ORDERING,
+ * HTN_ERR_UNKNOWN_TASK_TYPE (htn_planner_planned_roots is the root's position), HTN_ERR_CALLBACK from an
+ * event handler, or HTN_ERR_REENTRANT. Strategy failures land in the planner's last error. */
 HTN_API int32_t htn_plan(htn_planner* planner, const htn_state* state, const htn_task_ref* roots, int32_t root_count,
                          void* context);
 /** Copies the last plan's primitive indices; *out_count is always the full count, HTN_ERR_CAPACITY when
  * `capacity` is smaller. */
 HTN_API int32_t htn_planner_tasks(const htn_planner* planner, int32_t* out, int32_t capacity, int32_t* out_count);
 HTN_API int32_t htn_planner_records(const htn_planner* planner, htn_record* out, int32_t capacity, int32_t* out_count);
-/** Number of roots the last htn_plan planned, or an error. */
+/** Copies the candidate pool of the last plan's records, as htn_planner_tasks. */
+HTN_API int32_t htn_planner_candidates(const htn_planner* planner, int32_t* out, int32_t capacity, int32_t* out_count);
+/** Number of roots the last htn_plan planned (after an error, the position of the root it failed in), or an
+ * error. */
 HTN_API int32_t htn_planner_planned_roots(const htn_planner* planner);
+/** The simulated state after the last htn_plan, read-only, valid until the next plan call or the planner's
+ * destruction; NULL for a NULL planner. */
+HTN_API const htn_state* htn_planner_state(const htn_planner* planner);
+/** Subscribes `fn` to a planner event (HTN_EVENT_*); *out_subscription receives its id (never 0). Handlers
+ * run in subscription order; the planner reads whether an event has subscribers at the start of each plan
+ * call, and builds a payload only then. HTN_ERR_ARGUMENT for a NULL function or an unknown kind. */
+HTN_API int32_t htn_planner_subscribe(htn_planner* planner, int32_t event_kind, htn_event_fn fn, void* user,
+                                      int64_t* out_subscription);
+/** Removes a subscription; a no-op for an id that is already gone. Safe during a plan call (the current
+ * invocation is unaffected). */
+HTN_API int32_t htn_planner_unsubscribe(htn_planner* planner, int64_t subscription);
 HTN_API int32_t htn_planner_last_error(const htn_planner* planner, htn_error* out);
 /** Copies the message of the planner's last failure (empty when the core words none). */
 HTN_API int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer, int32_t capacity,
@@ -653,6 +768,24 @@ HTN_API int32_t htn_strategy_last_error(const htn_strategy* strategy, htn_error*
 /** Copies the message of the strategy's last failure (empty when the core words none). */
 HTN_API int32_t htn_strategy_last_error_message(const htn_strategy* strategy, char* buffer, int32_t capacity,
                                                 int32_t* out_length);
+
+/* Planning cost (C# PlanningCostRecorder, PlanningCost; single owner). A recorder sums the plan-built and
+ * plan-decided events of the planners it is attached to; destroying it detaches it everywhere. */
+HTN_API htn_cost_recorder* htn_cost_recorder_create(void);
+HTN_API void htn_cost_recorder_destroy(htn_cost_recorder* recorder);
+/** Attaches the recorder to `planner`; *out_attachment receives an id (never 0) for htn_cost_recorder_detach.
+ * The planner may be destroyed first. */
+HTN_API int32_t htn_cost_recorder_attach(htn_cost_recorder* recorder, htn_planner* planner, int64_t* out_attachment);
+/** Removes both subscriptions of an attachment; a no-op for an id that is already gone. */
+HTN_API int32_t htn_cost_recorder_detach(htn_cost_recorder* recorder, int64_t attachment);
+/** Forgets everything recorded (attachments stay). */
+HTN_API int32_t htn_cost_recorder_reset(htn_cost_recorder* recorder);
+/** Copies the cost summed so far. */
+HTN_API int32_t htn_cost_recorder_snapshot(const htn_cost_recorder* recorder, htn_planning_cost* out);
+/** Copies the C# core's text of a cost ("Planning: 3 plans (2 replans), 4 of 7 feasible methods tried, ...");
+ * `replans` is derived from plans_built, not read. */
+HTN_API int32_t htn_planning_cost_text_utf8(const htn_planning_cost* cost, char* buffer, int32_t capacity,
+                                            int32_t* out_length);
 
 #ifdef __cplusplus
 }

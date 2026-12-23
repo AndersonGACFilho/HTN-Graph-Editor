@@ -31,6 +31,8 @@ enum class Status : int32_t {
     Definition = -16,
     /** A strategy's order is not a permutation of the feasible methods (C# MethodOrderingException). */
     MethodOrdering = -17,
+    /** A root that is neither a primitive nor a compound (C# UnknownTaskTypeException); the adapter words it. */
+    UnknownTaskType = -18,
 };
 
 /** What ErrorInfo::element refers to. Values equal the C ABI's HTN_ELEMENT_* codes. */
@@ -106,6 +108,16 @@ enum class ArgumentKind : int32_t {
     Scores = 21,
     /** The key of MethodScores.FromKey (C# `key`). */
     ScoreKey = 22,
+    /** A planner depth limit outside [1, 1024] (C# `maxDepth`; the value is in ErrorInfo::a). */
+    MaxDepth = 23,
+    /** A decomposition record's start index (C# `startIndex`; the value is in ErrorInfo::a). */
+    StartIndex = 24,
+    /** A decomposition record's end index (C# `endIndex`; the value is in ErrorInfo::a). */
+    EndIndex = 25,
+    /** A decomposition record's depth (C# `depth`; the value is in ErrorInfo::a). */
+    Depth = 26,
+    /** A decomposition record's failed count, outside [0, candidates] (the value is in ErrorInfo::a). */
+    Failed = 27,
 };
 
 /** Details of the last failure; fields that do not apply are -1 or 0. */

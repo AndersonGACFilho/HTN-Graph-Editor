@@ -174,7 +174,7 @@ struct KeyDoor {
     // Plans from the fixture's initial state; returns the status and fills task IDs and records.
     int32_t plan(std::vector<std::string>& plan_names, std::vector<std::string>& record_text, void* context) {
         htn_state* state = initial_state();
-        htn_planner* planner = htn_planner_create(domain, 64);
+        htn_planner* planner = htn_planner_create(domain, nullptr, 64);
         const int32_t status = htn_plan(planner, state, &root, 1, context);
         int32_t ids[16];
         int32_t count = 0;
@@ -268,7 +268,7 @@ HTN_TEST(Fixture01_FreeLogicReturningFalse_LeavesNoPlan) {
 HTN_TEST(Fixture01_FailingCallback_ReturnsCallbackErrorWithMethodAndCode) {
     KeyDoor d("ensure_has_key.acquire_key", &fails, nullptr);
     htn_state* state = d.initial_state();
-    htn_planner* planner = htn_planner_create(d.domain, 64);
+    htn_planner* planner = htn_planner_create(d.domain, nullptr, 64);
     const int32_t status = htn_plan(planner, state, &d.root, 1, nullptr);
     htn_error error{};
     htn_planner_last_error(planner, &error);
@@ -281,7 +281,7 @@ HTN_TEST(Fixture01_FailingCallback_ReturnsCallbackErrorWithMethodAndCode) {
 HTN_TEST(Capi_SmallBuffer_ReturnsCapacityAndTheNeededCount) {
     KeyDoor d(nullptr, nullptr, nullptr);
     htn_state* state = d.initial_state();
-    htn_planner* planner = htn_planner_create(d.domain, 64);
+    htn_planner* planner = htn_planner_create(d.domain, nullptr, 64);
     htn_plan(planner, state, &d.root, 1, nullptr);
     int32_t ids[2];
     int32_t count = 0;
@@ -308,7 +308,7 @@ HTN_TEST(Capi_AddOnMissingKey_ReportsMissingKeyWithKeyAndOperator) {
     htn_builder_effect_named(builder, earn, "Earn");
     htn_domain* domain = finish(builder);
     htn_state* state = htn_state_create(domain);
-    htn_planner* planner = htn_planner_create(domain, 64);
+    htn_planner* planner = htn_planner_create(domain, nullptr, 64);
     const htn_task_ref root{HTN_TASK_PRIMITIVE, 0};
     const int32_t status = htn_plan(planner, state, &root, 1, nullptr);
     htn_error error{};
@@ -336,7 +336,7 @@ HTN_TEST(Capi_AddAfterBuild_IsFrozen) {
 
 HTN_TEST(Capi_DepthLimitOutOfRange_CreatesNoPlanner) {
     htn_domain* domain = finish(htn_builder_create("D", nullptr));
-    HTN_CHECK(htn_planner_create(domain, 1025) == nullptr);
+    HTN_CHECK(htn_planner_create(domain, nullptr, 1025) == nullptr);
     htn_domain_destroy(domain);
 }
 
@@ -349,7 +349,7 @@ HTN_TEST(Capi_PlanFromInsideACallback_IsReentrant) {
     htn_builder_condition(builder, method, again);
     htn_domain* domain = finish(builder);
     htn_state* state = htn_state_create(domain);
-    htn_planner* planner = htn_planner_create(domain, 64);
+    htn_planner* planner = htn_planner_create(domain, nullptr, 64);
     Reentry reentry{planner, state, htn_task_ref{HTN_TASK_COMPOUND, 0}, HTN_OK};
     htn_plan(planner, state, &reentry.root, 1, &reentry);
     HTN_CHECK(reentry.inner_status == HTN_ERR_REENTRANT);
@@ -613,7 +613,7 @@ struct EarnWorld {
 HTN_TEST(Capi_MultiplyEffectInAPlan_WritesTheProduct) {
     EarnWorld w(with_default(make_effect(0, HTN_EFFECT_MULTIPLY, int_value(3)), int_value(2)));
     htn_state* state = htn_state_create(w.built());
-    htn_planner* planner = htn_planner_create(w.domain, 64);
+    htn_planner* planner = htn_planner_create(w.domain, nullptr, 64);
     const int32_t status = htn_plan(planner, state, &w.earn, 1, nullptr);
     HTN_CHECK(w.added == HTN_OK && status == HTN_OK && htn_planner_planned_roots(planner) == 1);
     htn_planner_destroy(planner);
@@ -625,7 +625,7 @@ HTN_TEST(Capi_PlannerOverflow_ReportsTheCoreMessage) {
     htn_state* state = htn_state_create(w.built());
     const htn_value big = int_value(INT64_MAX);
     htn_state_set(state, w.gold, &big);
-    htn_planner* planner = htn_planner_create(w.domain, 64);
+    htn_planner* planner = htn_planner_create(w.domain, nullptr, 64);
     const int32_t status = htn_plan(planner, state, &w.earn, 1, nullptr);
     char buffer[128];
     int32_t length = 0;
