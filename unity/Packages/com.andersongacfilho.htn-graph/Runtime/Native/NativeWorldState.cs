@@ -64,6 +64,9 @@ namespace HtnGraph.Native
 
         internal IntPtr Handle => _handle != IntPtr.Zero ? _handle : throw new ObjectDisposedException(nameof(NativeWorldState));
 
+        /// <summary>The domain whose keys the state holds.</summary>
+        internal NativeDomain Domain => _domain;
+
         /// <summary>Writes a value; the only way to change the state. Logged while a trial is open.</summary>
         /// <param name="key">Key id.</param>
         /// <param name="value">The value.</param>

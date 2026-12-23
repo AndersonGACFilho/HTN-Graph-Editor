@@ -20,6 +20,7 @@ namespace HtnGraph.Native
         private const int GroupConstraint = 1;
         private const int GroupEffectSet = 2;
         private const int OperatorCondition = 1;
+        private const int OperatorEffect = 2;
         private const int ArgumentName = 1;
         private const int ArgumentOperator = 2;
         private const int ArgumentValue = 3;
@@ -35,6 +36,8 @@ namespace HtnGraph.Native
         private const int ArgumentActionId = 14;
         private const int ArgumentPrefix = 15;
         private const int ArgumentId = 16;
+        private const int ArgumentScores = 21;
+        private const int ArgumentScoreKey = 22;
 
         /// <summary>The C# core's message for a change after the domain was built.</summary>
         public const string FrozenMessage = "The builder has already built its domain";
@@ -59,10 +62,15 @@ namespace HtnGraph.Native
                 case HtnNativeStatus.Frozen:
                     return new InvalidOperationException(FrozenMessage);
                 case HtnNativeStatus.Reentrant:
-                    return new InvalidOperationException(ReentrantMessage);
+                    return new InvalidOperationException(string.IsNullOrEmpty(message) ? ReentrantMessage : message);
+                case HtnNativeStatus.MissingKey when error.OperatorKind != OperatorEffect:
+                    // A score's key (C# MethodScores.FromKey throws KeyNotFoundException).
+                    return new KeyNotFoundException(message);
                 case HtnNativeStatus.MissingKey:
                     // Same text as the native message; the exception also carries the key and operator.
                     return new MissingWorldKeyException(domain.KeyName(error.Key), (EffectOperator)error.Operator);
+                case HtnNativeStatus.MethodOrdering:
+                    return new MethodOrderingException(message);
                 case HtnNativeStatus.Type:
                     return new WorldValueException(message);
                 case HtnNativeStatus.Overflow:
@@ -126,6 +134,10 @@ namespace HtnGraph.Native
                     return new ArgumentException(message, "prefix");
                 case ArgumentId:
                     return new ArgumentException(message, "id");
+                case ArgumentScores:
+                    return new ArgumentException(message, "scores");
+                case ArgumentScoreKey:
+                    return new ArgumentException(message, "key");
                 default:
                     return new ArgumentException(string.IsNullOrEmpty(message)
                         ? "Native HTN call failed with status " + HtnNativeStatus.Argument + "."

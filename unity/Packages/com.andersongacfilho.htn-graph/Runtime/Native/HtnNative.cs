@@ -12,7 +12,7 @@ namespace HtnGraph.Native
     public static class HtnNative
     {
         /// <summary>The ABI version these bindings were written for (<c>HTN_ABI_VERSION</c>).</summary>
-        public const int AbiVersion = 4;
+        public const int AbiVersion = 5;
 
         /// <summary>Default planner depth limit, as in the C# core.</summary>
         public const int DefaultMaxDepth = 64;
@@ -45,6 +45,38 @@ namespace HtnGraph.Native
         /// <returns>0, or a negative failure code.</returns>
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int ApplyFunction(IntPtr state, IntPtr user, IntPtr context);
+
+        /// <summary>
+        /// Free logic of a method score, called by the native core: writes the score and returns 0, or a
+        /// negative value to abort the call. It must only read the state and never let an exception escape.
+        /// </summary>
+        /// <param name="state">The simulated state, readable during the call only.</param>
+        /// <param name="user">The pointer registered with <see cref="HeuristicAddCallback"/>.</param>
+        /// <param name="context">The pointer passed to the ordering call.</param>
+        /// <param name="score">The score.</param>
+        /// <returns>0, or a negative failure code.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ScoreFunction(IntPtr state, IntPtr user, IntPtr context, out double score);
+
+        /// <summary>
+        /// A method selection strategy called by the native core: writes its order of the feasible methods
+        /// (room for <paramref name="count"/> entries) and returns the length of its order, or a negative
+        /// value to abort the call. The core checks that the order is a permutation of the input. It must
+        /// only read the state and never let an exception escape.
+        /// </summary>
+        /// <param name="domain">The domain the methods belong to.</param>
+        /// <param name="state">The simulated state, readable during the call only.</param>
+        /// <param name="compound">The compound being decomposed.</param>
+        /// <param name="feasible">The feasible method indices, in port order.</param>
+        /// <param name="count">Number of feasible methods.</param>
+        /// <param name="depth">Decomposition depth of the compound.</param>
+        /// <param name="order">Where the order goes.</param>
+        /// <param name="user">The pointer registered with <see cref="StrategyCreateCallback"/>.</param>
+        /// <param name="context">The pointer passed to the ordering call.</param>
+        /// <returns>The length of the order, or a negative failure code.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int OrderFunction(
+            IntPtr domain, IntPtr state, int compound, IntPtr feasible, int count, int depth, IntPtr order, IntPtr user, IntPtr context);
 
         /// <summary>Returns the ABI version of the loaded library.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_abi_version")]
@@ -558,5 +590,70 @@ namespace HtnGraph.Native
         /// <summary>Copies the message of the planner's last failure.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_last_error_message")]
         public static extern int PlannerLastErrorMessage(IntPtr planner, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates the depth-first strategy (port order); IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_create_depth_first")]
+        public static extern IntPtr StrategyCreateDepthFirst();
+
+        /// <summary>Creates the random strategy over .NET's seeded System.Random algorithm; IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_create_random")]
+        public static extern IntPtr StrategyCreateRandom(int seed);
+
+        /// <summary>Creates a declared heuristic without scores; IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_create_declared_heuristic")]
+        public static extern IntPtr StrategyCreateDeclaredHeuristic();
+
+        /// <summary>Declares a constant score of a method ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_add_constant")]
+        public static extern int HeuristicAddConstant(IntPtr strategy, byte[] methodId, double value);
+
+        /// <summary>Declares a score reading a numeric key.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_add_key")]
+        public static extern int HeuristicAddKey(IntPtr strategy, byte[] methodId, byte[] key);
+
+        /// <summary>Declares a score computed by a <see cref="ScoreFunction"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_add_callback")]
+        public static extern int HeuristicAddCallback(IntPtr strategy, byte[] methodId, IntPtr score, IntPtr user);
+
+        /// <summary>Returns the number of declared scores, or an error.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_scored_count")]
+        public static extern int HeuristicScoredCount(IntPtr strategy);
+
+        /// <summary>Copies the method ID of a declared score (declaration order).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_scored_id_utf8")]
+        public static extern int HeuristicScoredIdUtf8(IntPtr strategy, int index, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies the declared IDs that name no method of the domain, sorted ordinally, each NUL-terminated.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_heuristic_find_unknown_method_ids")]
+        public static extern int HeuristicFindUnknownMethodIds(IntPtr strategy, IntPtr domain, [Out] byte[] buffer, int capacity, out int length, out int count);
+
+        /// <summary>Creates a strategy that calls an <see cref="OrderFunction"/>; IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_create_callback")]
+        public static extern IntPtr StrategyCreateCallback(byte[] name, IntPtr order, IntPtr user);
+
+        /// <summary>Destroys a strategy.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_destroy")]
+        public static extern void StrategyDestroy(IntPtr strategy);
+
+        /// <summary>Orders the feasible methods of a compound on a state of the domain.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_order")]
+        public static extern int StrategyOrder(
+            IntPtr strategy, IntPtr domain, IntPtr state, int compound, [In] int[] feasible, int count, int depth, IntPtr context, [Out] int[] order);
+
+        /// <summary>Copies the draws of a random strategy's last call, in input order.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_last_draws")]
+        public static extern int StrategyLastDraws(IntPtr strategy, [Out] double[] draws, int capacity, out int count);
+
+        /// <summary>Copies the scores of a declared heuristic's last call, in returned order.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_last_scores")]
+        public static extern int StrategyLastScores(IntPtr strategy, [Out] double[] scores, int capacity, out int count);
+
+        /// <summary>Copies the details of the strategy's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_last_error")]
+        public static extern int StrategyLastError(IntPtr strategy, out HtnNativeError error);
+
+        /// <summary>Copies the message of the strategy's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_strategy_last_error_message")]
+        public static extern int StrategyLastErrorMessage(IntPtr strategy, [Out] byte[] buffer, int capacity, out int length);
     }
 }

@@ -59,5 +59,8 @@ namespace HtnGraph.Native
 
         /// <summary>A build found problems in the domain definition, listed by the builder.</summary>
         Definition = -16,
+
+        /// <summary>A strategy's order is not a permutation of the feasible methods.</summary>
+        MethodOrdering = -17,
     }
 }

@@ -1088,8 +1088,8 @@ namespace HtnGraph.Native
             return _builder;
         }
 
-        // The built domain, building it first when needed.
-        private IntPtr Built()
+        /// <summary>The built domain, building it first when needed.</summary>
+        internal IntPtr Built()
         {
             Live();
             if (Handle == IntPtr.Zero)

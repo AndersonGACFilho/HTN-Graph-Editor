@@ -55,7 +55,8 @@ namespace HtnGraph.Native
             }
         }
 
-        private static void Report(IntPtr context, Exception exception)
+        /// <summary>Stores an exception in the sink the call context names, if any.</summary>
+        internal static void Report(IntPtr context, Exception exception)
         {
             try
             {
