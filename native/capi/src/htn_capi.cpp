@@ -3,6 +3,7 @@
 // htn_state*.
 #include "htn/htn.h"
 
+#include <algorithm>
 #include <cstring>
 #include <limits>
 #include <memory>
@@ -15,6 +16,7 @@
 
 #include "htn/builder.hpp"
 #include "htn/domain.hpp"
+#include "htn/execution.hpp"
 #include "htn/planner.hpp"
 #include "htn/planning_cost.hpp"
 #include "htn/stable_id.hpp"
@@ -37,6 +39,8 @@ static_assert(sizeof(htn_primitive_summary) == 16, "htn_primitive_summary layout
 static_assert(sizeof(htn_issue) == 8, "htn_issue layout");
 static_assert(sizeof(htn_infeasible) == 16, "htn_infeasible layout");
 static_assert(sizeof(htn_planning_cost) == 40, "htn_planning_cost layout");
+static_assert(sizeof(htn_plan_cursor) == 24, "htn_plan_cursor layout");
+static_assert(sizeof(htn_violation) == 32, "htn_violation layout");
 // The payload views end with pointers: their sizes depend on the platform's pointer size.
 static_assert(sizeof(htn_planning_stats) == 24 + 2 * sizeof(void*), "htn_planning_stats layout");
 static_assert(sizeof(htn_plan_decision) == 8 + 2 * sizeof(void*), "htn_plan_decision layout");
@@ -585,6 +589,64 @@ struct CostRecorderHandle {
 
 CostRecorderHandle* to_core(htn_cost_recorder* r) { return reinterpret_cast<CostRecorderHandle*>(r); }
 const CostRecorderHandle* to_core(const htn_cost_recorder* r) { return reinterpret_cast<const CostRecorderHandle*>(r); }
+
+// The object behind an htn_executable_plan: its domain, the plan value and the last failure.
+struct PlanHandle {
+    explicit PlanHandle(const htn::Domain& d) : domain(&d) {}
+
+    const htn::Domain* domain;
+    htn::ExecutablePlan plan;
+    htn::ErrorInfo error;
+};
+
+PlanHandle* to_core(htn_executable_plan* p) { return reinterpret_cast<PlanHandle*>(p); }
+const PlanHandle* to_core(const htn_executable_plan* p) { return reinterpret_cast<const PlanHandle*>(p); }
+
+// The object behind an htn_validation: the core result with its reused buffers, the records converted from the ABI
+// and the last failure.
+struct ValidationHandle {
+    explicit ValidationHandle(const htn::Domain& d) : domain(&d), result(d.symbols()) {}
+
+    const htn::Domain* domain;
+    htn::PlanValidation result;
+    std::vector<htn::RemainingDecomposition> records;
+    htn::ErrorInfo error;
+};
+
+ValidationHandle* to_core(htn_validation* v) { return reinterpret_cast<ValidationHandle*>(v); }
+const ValidationHandle* to_core(const htn_validation* v) { return reinterpret_cast<const ValidationHandle*>(v); }
+
+// Creates a handle with `make`, NULL when out of memory.
+template <typename Handle, typename Make>
+Handle* new_handle(Make make) {
+#if defined(__cpp_exceptions)
+    try {
+        return make();
+    } catch (...) {
+        return nullptr;
+    }
+#else
+    return make();
+#endif
+}
+
+// Copies `items` into a caller buffer of `capacity` entries (the ABI's list rule), converted by `convert`.
+template <typename Out, typename Item, typename Convert>
+int32_t copy_list(std::span<const Item> items, Out* out, int32_t capacity, int32_t* out_count, Convert convert) {
+    if (out_count == nullptr || capacity < 0 || (capacity > 0 && out == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_count = static_cast<int32_t>(items.size());
+    if (items.size() > static_cast<std::size_t>(capacity)) {
+        return HTN_ERR_CAPACITY;
+    }
+    for (std::size_t i = 0; i < items.size(); ++i) {
+        out[i] = convert(items[i]);
+    }
+    return HTN_OK;
+}
+
+int32_t identity(int32_t value) { return value; }
 
 }  // namespace
 
@@ -1808,6 +1870,277 @@ int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer,
         return HTN_ERR_ARGUMENT;
     }
     return copy_text(to_core(planner)->last_error().message, buffer, capacity, out_length);
+}
+
+htn_executable_plan* htn_executable_plan_create(const htn_domain* domain) {
+    if (domain == nullptr) {
+        return nullptr;
+    }
+    return new_handle<htn_executable_plan>(
+        [domain] { return reinterpret_cast<htn_executable_plan*>(new PlanHandle(*to_core(domain))); });
+}
+
+htn_executable_plan* htn_executable_plan_copy(const htn_executable_plan* plan) {
+    if (plan == nullptr) {
+        return nullptr;
+    }
+    return new_handle<htn_executable_plan>([plan] {
+        auto* copy = new PlanHandle(*to_core(plan)->domain);
+        copy->plan = to_core(plan)->plan;
+        return reinterpret_cast<htn_executable_plan*>(copy);
+    });
+}
+
+void htn_executable_plan_destroy(htn_executable_plan* plan) { delete to_core(plan); }
+
+int32_t htn_executable_plan_assign(htn_executable_plan* plan, const int32_t* tasks, int32_t task_count,
+                                   const htn_record* records, int32_t record_count, const int32_t* candidates,
+                                   int32_t candidate_count) {
+    if (plan == nullptr || !is_id_list(tasks, task_count) || !is_list(records, record_count)
+        || !is_id_list(candidates, candidate_count)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        PlanHandle& handle = *to_core(plan);
+        std::vector<htn::Decomposition> list;
+        list.reserve(static_cast<std::size_t>(record_count));
+        for (int32_t i = 0; i < record_count; ++i) {
+            const htn_record& r = records[i];
+            list.push_back(htn::Decomposition{r.method, r.compound, r.start, r.end, r.depth, r.candidate_start,
+                                              r.candidate_count, r.failed_count});
+        }
+        htn::ExecutablePlan made;
+        const htn::Status status = htn::ExecutablePlan::make(
+            *handle.domain, std::vector<int32_t>(tasks, tasks + task_count), std::move(list),
+            std::vector<int32_t>(candidates, candidates + candidate_count), made, handle.error);
+        if (status == htn::Status::Ok) {
+            handle.plan = std::move(made);
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_executable_plan_assign_planner(htn_executable_plan* plan, const htn_planner* planner) {
+    if (plan == nullptr || planner == nullptr || &to_core(planner)->domain() != to_core(plan)->domain) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        PlanHandle& handle = *to_core(plan);
+        htn::ExecutablePlan made;
+        const htn::Status status = htn::ExecutablePlan::from_planner(*to_core(planner), made, handle.error);
+        if (status == htn::Status::Ok) {
+            handle.plan = std::move(made);
+        }
+        return code(status);
+    });
+}
+
+int32_t htn_executable_plan_advance(htn_executable_plan* plan) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    PlanHandle& handle = *to_core(plan);
+    return guarded([&]() -> int32_t { return code(handle.plan.advance(handle.plan, handle.error)); });
+}
+
+int32_t htn_executable_plan_start_current(htn_executable_plan* plan) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    PlanHandle& handle = *to_core(plan);
+    return guarded([&]() -> int32_t { return code(handle.plan.start_current(handle.plan, handle.error)); });
+}
+
+int32_t htn_executable_plan_cursor(const htn_executable_plan* plan, htn_plan_cursor* out) {
+    if (plan == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::ExecutablePlan& core = to_core(plan)->plan;
+    out->task_count = static_cast<int32_t>(core.tasks().size());
+    out->record_count = static_cast<int32_t>(core.records().size());
+    out->candidate_count = static_cast<int32_t>(core.candidates().size());
+    out->executed_count = core.executed_count();
+    out->current = core.current();
+    out->current_started = core.current_started() ? 1 : 0;
+    return HTN_OK;
+}
+
+int32_t htn_executable_plan_tasks(const htn_executable_plan* plan, int32_t* out, int32_t capacity, int32_t* out_count) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_list(to_core(plan)->plan.tasks(), out, capacity, out_count, identity);
+}
+
+int32_t htn_executable_plan_records(const htn_executable_plan* plan, htn_record* out, int32_t capacity,
+                                    int32_t* out_count) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_list(to_core(plan)->plan.records(), out, capacity, out_count, to_record);
+}
+
+int32_t htn_executable_plan_candidates(const htn_executable_plan* plan, int32_t* out, int32_t capacity,
+                                       int32_t* out_count) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_list(to_core(plan)->plan.candidates(), out, capacity, out_count, identity);
+}
+
+int32_t htn_executable_plan_remaining_records(const htn_executable_plan* plan, htn_record* out, int32_t* out_opened,
+                                              int32_t capacity, int32_t* out_count) {
+    if (plan == nullptr || out_count == nullptr || capacity < 0
+        || (capacity > 0 && (out == nullptr || out_opened == nullptr))) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::ExecutablePlan& core = to_core(plan)->plan;
+    const std::span<const htn::Decomposition> all = core.records();
+    const int32_t cursor = core.executed_count();
+    int32_t count = 0;
+    for (const htn::Decomposition& record : all) {
+        if (record.end > cursor || (record.start == cursor && record.end == cursor)) {
+            if (count < capacity) {
+                htn_record rebased = to_record(record);
+                rebased.start = std::max(record.start - cursor, 0);
+                rebased.end = record.end - cursor;
+                out[count] = rebased;
+                out_opened[count] = core.is_opened(record) ? 1 : 0;
+            }
+            ++count;
+        }
+    }
+    *out_count = count;
+    return count > capacity ? HTN_ERR_CAPACITY : HTN_OK;
+}
+
+int32_t htn_executable_plan_is_opened(const htn_executable_plan* plan, const htn_record* record, int32_t* out_opened) {
+    if (plan == nullptr || record == nullptr || out_opened == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out_opened = to_core(plan)->plan.is_opened(record->start, record->end) ? 1 : 0;
+    return HTN_OK;
+}
+
+int32_t htn_executable_plan_last_error(const htn_executable_plan* plan, htn_error* out) {
+    if (plan == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(plan)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_executable_plan_last_error_message(const htn_executable_plan* plan, char* buffer, int32_t capacity,
+                                               int32_t* out_length) {
+    if (plan == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(plan)->error.message, buffer, capacity, out_length);
+}
+
+htn_validation* htn_validation_create(const htn_domain* domain) {
+    if (domain == nullptr) {
+        return nullptr;
+    }
+    return new_handle<htn_validation>(
+        [domain] { return reinterpret_cast<htn_validation*>(new ValidationHandle(*to_core(domain))); });
+}
+
+void htn_validation_destroy(htn_validation* validation) { delete to_core(validation); }
+
+int32_t htn_validate_plan(htn_validation* validation, const htn_executable_plan* plan, const htn_state* state,
+                          void* context) {
+    if (validation == nullptr || plan == nullptr || state == nullptr
+        || to_core(plan)->domain != to_core(validation)->domain) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        ValidationHandle& handle = *to_core(validation);
+        handle.error = htn::ErrorInfo{};
+        return code(
+            htn::PlanValidator().validate(to_core(plan)->plan, *to_core(state), context, handle.result, handle.error));
+    });
+}
+
+int32_t htn_validate_remaining(htn_validation* validation, const int32_t* tasks, int32_t task_count,
+                               const htn_record* records, const int32_t* opened, int32_t record_count,
+                               const htn_state* state, void* context) {
+    if (validation == nullptr || state == nullptr || !is_id_list(tasks, task_count) || !is_list(records, record_count)
+        || !is_id_list(opened, record_count)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        ValidationHandle& handle = *to_core(validation);
+        handle.error = htn::ErrorInfo{};
+        handle.records.clear();
+        for (int32_t i = 0; i < record_count; ++i) {
+            const htn_record& r = records[i];
+            handle.records.push_back(
+                htn::RemainingDecomposition{r.method, r.compound, r.start, r.end, r.depth, opened[i] != 0, -1});
+        }
+        return code(htn::PlanValidator().validate(
+            *handle.domain, std::span<const int32_t>(tasks, static_cast<std::size_t>(task_count)), handle.records,
+            *to_core(state), context, handle.result, handle.error));
+    });
+}
+
+int32_t htn_validation_violation(const htn_validation* validation, htn_violation* out) {
+    if (validation == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::PlanValidation& result = to_core(validation)->result;
+    if (result.is_valid()) {
+        return 0;
+    }
+    const htn::PlanViolation& violation = result.violation();
+    out->kind = static_cast<int32_t>(violation.kind);
+    out->plan_index = violation.plan_index;
+    out->replan_target = violation.replan_target;
+    out->method = violation.method;
+    out->task = violation.task;
+    out->condition_count = static_cast<int32_t>(result.failed_conditions().size());
+    out->key_count = static_cast<int32_t>(result.failed_condition_keys().size());
+    out->reserved = 0;
+    return 1;
+}
+
+int32_t htn_validation_conditions(const htn_validation* validation, htn_unsatisfied* out, int32_t capacity,
+                                  int32_t* out_count) {
+    if (validation == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::ConstraintLibrary& library = to_core(validation)->domain->constraints();
+    return copy_list(to_core(validation)->result.failed_conditions(), out, capacity, out_count,
+                     [&library](const htn::Unsatisfied& entry) { return to_unsatisfied(library, entry); });
+}
+
+int32_t htn_validation_keys(const htn_validation* validation, int32_t* out, int32_t capacity, int32_t* out_count) {
+    if (validation == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_list(to_core(validation)->result.failed_condition_keys(), out, capacity, out_count, identity);
+}
+
+const htn_state* htn_validation_state(const htn_validation* validation) {
+    return validation == nullptr
+               ? nullptr
+               : reinterpret_cast<const htn_state*>(&to_core(validation)->result.state_before_violation());
+}
+
+int32_t htn_validation_last_error(const htn_validation* validation, htn_error* out) {
+    if (validation == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    to_error(to_core(validation)->error, out);
+    return HTN_OK;
+}
+
+int32_t htn_validation_last_error_message(const htn_validation* validation, char* buffer, int32_t capacity,
+                                          int32_t* out_length) {
+    if (validation == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(validation)->error.message, buffer, capacity, out_length);
 }
 
 htn_strategy* htn_strategy_create_depth_first(void) {

@@ -5,8 +5,9 @@
  * int32_t status (HTN_OK, HTN_NO_PLAN or a negative HTN_ERR_* code) and never lets a C++
  * exception escape. Handles are opaque. A builder has one owner and builds one domain; a domain is
  * immutable once built and may be shared read-only by any number of threads (no function writes
- * it). Builders, states, planners, reports and strategies have a single owner; a domain must outlive
- * the states, planners and reports made from it.
+ * it). Builders, states, planners, reports, strategies, executable plans and validations have a single
+ * owner; a domain must outlive the states, planners, reports, executable plans and validations made from
+ * it.
  *
  * Text is UTF-8. Functions that return text copy it into a caller buffer of `capacity` bytes:
  * *out_length is always the text's length in bytes (without terminator); the text and a
@@ -35,7 +36,7 @@ extern "C" {
 #endif
 
 /** Version of this ABI; bumped on every incompatible change. */
-#define HTN_ABI_VERSION 6
+#define HTN_ABI_VERSION 7
 
 typedef struct htn_builder htn_builder;
 typedef struct htn_domain htn_domain;
@@ -44,6 +45,8 @@ typedef struct htn_planner htn_planner;
 typedef struct htn_report htn_report;
 typedef struct htn_strategy htn_strategy;
 typedef struct htn_cost_recorder htn_cost_recorder;
+typedef struct htn_executable_plan htn_executable_plan;
+typedef struct htn_validation htn_validation;
 
 /** Status codes. */
 enum {
@@ -132,7 +135,9 @@ enum {
     HTN_ARG_START_INDEX = 24,        /* a record's start index (C# startIndex) */
     HTN_ARG_END_INDEX = 25,          /* a record's end index (C# endIndex) */
     HTN_ARG_DEPTH = 26,              /* a record's depth (C# depth) */
-    HTN_ARG_FAILED = 27              /* a record's failed count outside [0, candidates] */
+    HTN_ARG_FAILED = 27,             /* a record's failed count outside [0, candidates] */
+    HTN_ARG_DECOMPOSITIONS = 28,     /* a record ending beyond an executable plan's tasks (C# decompositions) */
+    HTN_ARG_REMAINING_DECOMPOSITIONS = 29 /* a record ending beyond the remaining tasks (remainingDecompositions) */
 };
 
 /** Task kinds of htn_task_ref. A root with index -1 is a task of an unknown type (C# a task that is
@@ -152,6 +157,9 @@ enum {
     HTN_TRACE_DEPTH_LIMIT_REACHED = 6,
     HTN_TRACE_ROOT_UNPLANNED = 7
 };
+
+/** Kinds of a plan violation (C# PlanViolationKind; fixtures write INFEASIBLE_TASK and UNJUSTIFIED_METHOD). */
+enum { HTN_VIOLATION_INFEASIBLE_TASK = 0, HTN_VIOLATION_UNJUSTIFIED_METHOD = 1 };
 
 /** Validation severities (C# ValidationSeverity) and element kinds (C# ValidationElementKind). */
 enum { HTN_SEVERITY_ERROR = 0, HTN_SEVERITY_WARNING = 1, HTN_SEVERITY_INFO = 2 };
@@ -341,6 +349,29 @@ typedef struct htn_planning_cost {
     int32_t decisions;
     int32_t reserved;
 } htn_planning_cost;
+
+/** The shape and cursor of an executable plan, 24 bytes. */
+typedef struct htn_plan_cursor {
+    int32_t task_count; /* every task, executed ones included */
+    int32_t record_count;
+    int32_t candidate_count; /* size of the plan's candidate pool */
+    int32_t
+        executed_count; /* the cursor: tasks that already succeeded; the plan is complete when it equals task_count */
+    int32_t current; /* primitive index at the cursor, -1 when the plan is complete */
+    int32_t current_started; /* 1 when the task at the cursor runs */
+} htn_plan_cursor;
+
+/** The first violation of a validated plan (C# PlanViolation without its lists), 32 bytes. */
+typedef struct htn_violation {
+    int32_t kind; /* HTN_VIOLATION_* */
+    int32_t plan_index; /* position in the remaining plan where validation stopped */
+    int32_t replan_target; /* compound to decompose again, -1 when no record contains the position */
+    int32_t method; /* UNJUSTIFIED_METHOD: the method whose conditions failed; -1 otherwise */
+    int32_t task; /* INFEASIBLE_TASK: the primitive that cannot execute; -1 otherwise */
+    int32_t condition_count; /* entries of htn_validation_conditions */
+    int32_t key_count; /* entries of htn_validation_keys */
+    int32_t reserved;
+} htn_violation;
 
 /** Free logic of a constraint. Returns 1 when the constraint holds, 0 when not, a negative value to
  * abort the call with HTN_ERR_CALLBACK. Must only read `state` (through htn_state_get; a change of
@@ -710,6 +741,92 @@ HTN_API int32_t htn_planner_last_error(const htn_planner* planner, htn_error* ou
 /** Copies the message of the planner's last failure (empty when the core words none). */
 HTN_API int32_t htn_planner_last_error_message(const htn_planner* planner, char* buffer, int32_t capacity,
                                                int32_t* out_length);
+
+/* Executable plans (C# ExecutablePlan, #19; single owner). A handle holds one plan value: its tasks, records and
+ * candidate pool (shared with its copies, never copied by them) and its cursor, which htn_executable_plan_start_current
+ * and htn_executable_plan_advance move. Failures land in the handle's last error. */
+/** The empty plan of `domain` (no tasks, complete); NULL for a NULL domain or when out of memory. */
+HTN_API htn_executable_plan* htn_executable_plan_create(const htn_domain* domain);
+/** An independent handle on the same plan value (the tasks and records are shared, not copied); NULL for NULL. */
+HTN_API htn_executable_plan* htn_executable_plan_copy(const htn_executable_plan* plan);
+HTN_API void htn_executable_plan_destroy(htn_executable_plan* plan);
+/** Replaces the plan with `tasks` (primitive indices) and `records` (absolute spans, candidates in `candidates`)
+ * at cursor 0, not started. HTN_ERR_ARGUMENT for an index outside the domain, a candidate slice outside the pool,
+ * a record's range (the C# MethodDecomposition messages) or a record ending beyond the tasks
+ * (HTN_ARG_DECOMPOSITIONS, "Decomposition of method '<id>' spans [<start>,<end>) outside a plan of <count>
+ * tasks."); the plan is then unchanged. */
+HTN_API int32_t htn_executable_plan_assign(htn_executable_plan* plan, const int32_t* tasks, int32_t task_count,
+                                           const htn_record* records, int32_t record_count, const int32_t* candidates,
+                                           int32_t candidate_count);
+/** Replaces the plan with the last plan of `planner` (C# ExecutablePlan.FromResult): its tasks, records and candidate
+ * pool, at cursor 0. HTN_ERR_ARGUMENT for a planner of another domain. */
+HTN_API int32_t htn_executable_plan_assign_planner(htn_executable_plan* plan, const htn_planner* planner);
+/** Marks the current task executed: the cursor moves by one and the next task is not started (C# Advance).
+ * HTN_ERR_INVALID_OPERATION ("The plan has no current task.") when the plan is complete. */
+HTN_API int32_t htn_executable_plan_advance(htn_executable_plan* plan);
+/** Marks the current task running (C# StartCurrent); the cursor stays. HTN_ERR_INVALID_OPERATION as advance. */
+HTN_API int32_t htn_executable_plan_start_current(htn_executable_plan* plan);
+/** Copies the plan's shape and cursor. */
+HTN_API int32_t htn_executable_plan_cursor(const htn_executable_plan* plan, htn_plan_cursor* out);
+/** Copies every task of the plan (primitive indices, executed ones included); *out_count is always the full count,
+ * HTN_ERR_CAPACITY when `capacity` is smaller. */
+HTN_API int32_t htn_executable_plan_tasks(const htn_executable_plan* plan, int32_t* out, int32_t capacity,
+                                          int32_t* out_count);
+/** Copies the records with their absolute spans, as htn_executable_plan_tasks. */
+HTN_API int32_t htn_executable_plan_records(const htn_executable_plan* plan, htn_record* out, int32_t capacity,
+                                            int32_t* out_count);
+/** Copies the candidate pool the records index, as htn_executable_plan_tasks. */
+HTN_API int32_t htn_executable_plan_candidates(const htn_executable_plan* plan, int32_t* out, int32_t capacity,
+                                               int32_t* out_count);
+/** Copies the records still relevant to the remaining tasks (C# RemainingDecompositions): spans rebased on the
+ * cursor, candidates as in the plan's pool, and in `out_opened` 1 for an opened record, 0 otherwise (both buffers of
+ * `capacity` entries), as htn_executable_plan_tasks. */
+HTN_API int32_t htn_executable_plan_remaining_records(const htn_executable_plan* plan, htn_record* out,
+                                                      int32_t* out_opened, int32_t capacity, int32_t* out_count);
+/** *out_opened is 1 when execution entered the span of `record` (absolute indices; C# IsOpened), 0 otherwise. */
+HTN_API int32_t htn_executable_plan_is_opened(const htn_executable_plan* plan, const htn_record* record,
+                                              int32_t* out_opened);
+HTN_API int32_t htn_executable_plan_last_error(const htn_executable_plan* plan, htn_error* out);
+/** Copies the message of the plan handle's last failure. */
+HTN_API int32_t htn_executable_plan_last_error_message(const htn_executable_plan* plan, char* buffer, int32_t capacity,
+                                                       int32_t* out_length);
+
+/* Plan validation (C# PlanValidator, PlanValidation and PlanViolation, #20; single owner). A validation handle holds
+ * the outcome of its last validation and the buffers it reuses (the simulated state, the records, the report), so a
+ * warm validation allocates nothing; the validator itself is stateless, so any number of handles validate at once.
+ * Failures land in the handle's last error; after a failure the handle holds no violation. */
+/** A validation of states of `domain`; NULL for a NULL domain or when out of memory. */
+HTN_API htn_validation* htn_validation_create(const htn_domain* domain);
+HTN_API void htn_validation_destroy(htn_validation* validation);
+/** Validates the remaining tasks and records of `plan` (a plan of the validation's domain) from a copy of `state`,
+ * which is never written. HTN_OK whether or not the plan is valid (htn_validation_violation tells), or an error: a
+ * condition, effect or free-logic failure (htn_error.element the primitive or method), HTN_ERR_ARGUMENT for a plan or
+ * state of another domain. `context` reaches every callback. */
+HTN_API int32_t htn_validate_plan(htn_validation* validation, const htn_executable_plan* plan, const htn_state* state,
+                                  void* context);
+/** Validates `tasks` (primitive indices) and `records` rebased on them, with their opened flags in `opened` (1 or 0,
+ * one per record; candidates are ignored), as htn_validate_plan. A record ending beyond the tasks is HTN_ERR_ARGUMENT
+ * (HTN_ARG_REMAINING_DECOMPOSITIONS, "Decomposition of method '<id>' spans [<start>,<end>) outside a remaining plan
+ * of <count> tasks."). */
+HTN_API int32_t htn_validate_remaining(htn_validation* validation, const int32_t* tasks, int32_t task_count,
+                                       const htn_record* records, const int32_t* opened, int32_t record_count,
+                                       const htn_state* state, void* context);
+/** Returns 1 and writes the violation of the last validation, 0 when it found none, or an error. */
+HTN_API int32_t htn_validation_violation(const htn_validation* validation, htn_violation* out);
+/** Copies the failed conditions of the last violation in check order (String actuals are ids of
+ * htn_validation_state), as htn_executable_plan_tasks. */
+HTN_API int32_t htn_validation_conditions(const htn_validation* validation, htn_unsatisfied* out, int32_t capacity,
+                                          int32_t* out_count);
+/** Copies the distinct keys of the failed conditions in order of first appearance, as htn_executable_plan_tasks. */
+HTN_API int32_t htn_validation_keys(const htn_validation* validation, int32_t* out, int32_t capacity,
+                                    int32_t* out_count);
+/** The simulated state reaching the last violation (C# StateBeforeViolation), read-only, valid until the next
+ * validation or the handle's destruction (copy it with htn_state_copy); NULL for a NULL handle. */
+HTN_API const htn_state* htn_validation_state(const htn_validation* validation);
+HTN_API int32_t htn_validation_last_error(const htn_validation* validation, htn_error* out);
+/** Copies the message of the validation's last failure. */
+HTN_API int32_t htn_validation_last_error_message(const htn_validation* validation, char* buffer, int32_t capacity,
+                                                  int32_t* out_length);
 
 /* Method selection strategies (C# IMethodSelectionStrategy, #15 and #17; single owner). A strategy is
  * not bound to a domain: htn_strategy_order names the domain of each call. Its last error, and the last
