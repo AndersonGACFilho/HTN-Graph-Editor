@@ -7,6 +7,7 @@ namespace HtnGraph.Native
     using HtnGraph.Conditions;
     using HtnGraph.Domain;
     using HtnGraph.Events;
+    using HtnGraph.Execution;
     using HtnGraph.Planning;
     using HtnGraph.World;
 
@@ -36,6 +37,7 @@ namespace HtnGraph.Native
         private IReadOnlyList<ITask> _rootTasks;
         private int _rootPosition;
         private bool _planning;
+        private bool _agentMode;
         private bool _disposed;
 
         /// <summary>Creates a planner over a C# core domain, mirrored into a native domain the planner owns.</summary>
@@ -101,6 +103,15 @@ namespace HtnGraph.Native
         /// <summary>The native planner; for a native cost recorder.</summary>
         public NativePlanner NativePlanner => _planner;
 
+        /// <summary>Whether a <see cref="NativeCoreAgent"/> owns the planner (the C# Planner's ownership rule).</summary>
+        internal bool IsOwned { get; set; }
+
+        /// <summary>Id of the agent that owns the planner, or null.</summary>
+        internal string OwnerAgentId { get; set; }
+
+        /// <summary>Whether the native agent of the owning <see cref="NativeCoreAgent"/> is alive (it refers to the native planner).</summary>
+        internal bool HasLiveAgent { get; set; }
+
         /// <summary>Raised once per Plan call with the cost of that call.</summary>
         public HtnEvent<PlanningStats> PlanBuilt { get; } = new HtnEvent<PlanningStats>();
 
@@ -151,13 +162,18 @@ namespace HtnGraph.Native
             }
 
             _planning = true;
+            var agentRoots = _rootTasks;
+            var agentPosition = _rootPosition;
             try
             {
                 // Subscriber presence is read once, at the start of the call, as the C# planner reads it.
                 var decidedOn = PlanDecided.HasSubscribers;
                 _bridge.Sync(PlannerEventBridge.PlanBuilt, PlanBuilt.HasSubscribers);
                 _bridge.Sync(PlannerEventBridge.TraceRecorded, TraceRecorded.HasSubscribers);
-                ToNativeRoots(rootTasks);
+
+                // Raised from the returned result below, not from the native event.
+                _bridge.Sync(PlannerEventBridge.PlanDecided, false);
+                ToNativeRoots(rootTasks, _roots, nameof(rootTasks));
                 _rootTasks = rootTasks;
                 _rootPosition = -1;
                 int status;
@@ -189,10 +205,19 @@ namespace HtnGraph.Native
             {
                 _rootTasks = null;
                 _planning = false;
+                if (_agentMode)
+                {
+                    // A Plan call made from a callback of the owning agent's call (outside its planning) leaves the
+                    // agent's mapping and subscriptions as they were.
+                    _rootTasks = agentRoots;
+                    _rootPosition = agentPosition;
+                    _bridge.Sync(PlannerEventBridge.PlanDecided, PlanDecided.HasSubscribers);
+                }
             }
         }
 
         /// <summary>Destroys the native planner and strategy, and the native domain when the planner made it.</summary>
+        /// <exception cref="InvalidOperationException">An undisposed <see cref="NativeCoreAgent"/> plans with the planner.</exception>
         public void Dispose()
         {
             if (_disposed)
@@ -200,8 +225,132 @@ namespace HtnGraph.Native
                 return;
             }
 
+            if (HasLiveAgent)
+            {
+                throw new InvalidOperationException("Planner is used by agent '" + OwnerAgentId + "'; dispose the agent first.");
+            }
+
             _disposed = true;
             Release();
+        }
+
+        /// <summary>
+        /// Starts a native call of the owning agent (a tick, a queue frame or a dispose): its planning raises
+        /// <see cref="PlanBuilt"/>, <see cref="PlanDecided"/> (from the native event) and <see cref="TraceRecorded"/>
+        /// with the payloads of <see cref="Plan"/>, each subscribed natively only when its C# event has subscribers
+        /// now, and root positions of the trace map to <paramref name="rootTasks"/>.
+        /// </summary>
+        internal void BeginAgentCall(IReadOnlyList<ITask> rootTasks)
+        {
+            if (_disposed)
+            {
+                throw new ObjectDisposedException(nameof(NativeCorePlanner));
+            }
+
+            _agentMode = true;
+            _rootTasks = rootTasks;
+            _rootPosition = -1;
+            _bridge.Sync(PlannerEventBridge.PlanBuilt, PlanBuilt.HasSubscribers);
+            _bridge.Sync(PlannerEventBridge.PlanDecided, PlanDecided.HasSubscribers);
+            _bridge.Sync(PlannerEventBridge.TraceRecorded, TraceRecorded.HasSubscribers);
+        }
+
+        /// <summary>Ends the native call started by <see cref="BeginAgentCall"/>.</summary>
+        internal void EndAgentCall()
+        {
+            _agentMode = false;
+            _rootTasks = null;
+            if (!_disposed)
+            {
+                _bridge.Sync(PlannerEventBridge.PlanDecided, false);
+            }
+        }
+
+        /// <summary>The C# primitive of a native primitive index.</summary>
+        internal PrimitiveTask PrimitiveAt(int index)
+        {
+            return _primitives[index];
+        }
+
+        /// <summary>The C# method of a native method index.</summary>
+        internal Method MethodAt(int index)
+        {
+            return _methods[index];
+        }
+
+        /// <summary>The C# compound of a native compound index.</summary>
+        internal CompoundTask CompoundAt(int index)
+        {
+            return _compounds[index];
+        }
+
+        /// <summary>The native roots of C# roots, matched by ID; a task of another type becomes index -1.</summary>
+        /// <exception cref="ArgumentException">A primitive or compound root is not in the native domain.</exception>
+        internal void ToNativeRoots(IReadOnlyList<ITask> rootTasks, List<NativeTaskRef> roots, string parameter)
+        {
+            roots.Clear();
+            foreach (var root in rootTasks)
+            {
+                switch (root)
+                {
+                    case PrimitiveTask primitive:
+                        roots.Add(_native.TryGetPrimitive(primitive.Id, out var p)
+                            ? NativeTaskRef.Primitive(p)
+                            : throw new ArgumentException("Primitive '" + primitive.Id + "' is not in the native domain.", parameter));
+                        break;
+                    case CompoundTask compound:
+                        roots.Add(_native.TryGetCompound(compound.Id, out var c)
+                            ? NativeTaskRef.Compound(c)
+                            : throw new ArgumentException("Compound '" + compound.Id + "' is not in the native domain.", parameter));
+                        break;
+                    default:
+                        // Index -1: the native planner fails with UnknownTaskType when it reaches this root.
+                        roots.Add(NativeTaskRef.Primitive(-1));
+                        break;
+                }
+            }
+        }
+
+        /// <summary>The C# violation of a native one: compounds, methods, primitives and constraints of the C# domain.</summary>
+        internal PlanViolation ToManaged(NativePlanViolation violation)
+        {
+            var conditions = new List<UnsatisfiedCondition>(violation.FailedConditions.Count);
+            foreach (var entry in violation.FailedConditions)
+            {
+                var constraint = _constraints[entry.Constraint];
+                conditions.Add(new UnsatisfiedCondition(constraint, entry.IsOpaque ? null : constraint.Conditions[entry.Condition], entry.Actual));
+            }
+
+            return new PlanViolation(
+                violation.Kind,
+                violation.PlanIndex,
+                violation.StateBeforeViolation,
+                violation.ReplanTarget < 0 ? null : _compounds[violation.ReplanTarget],
+                violation.Method < 0 ? null : _methods[violation.Method],
+                violation.Task < 0 ? null : _primitives[violation.Task],
+                conditions,
+                violation.FailedConditionKeys);
+        }
+
+        /// <summary>The C# records of native ones, with their candidates and failed methods from <paramref name="pool"/>.</summary>
+        internal List<MethodDecomposition> Records(HtnNativeRecord[] records, int count, int[] pool)
+        {
+            var list = new List<MethodDecomposition>(count);
+            for (var i = 0; i < count; i++)
+            {
+                var r = records[i];
+                var candidates = new Method[r.CandidateCount];
+                for (var c = 0; c < candidates.Length; c++)
+                {
+                    candidates[c] = _methods[pool[r.CandidateStart + c]];
+                }
+
+                var failed = new Method[r.FailedCount];
+                Array.Copy(candidates, failed, failed.Length);
+                list.Add(new MethodDecomposition(_methods[r.Method], _compounds[r.Compound], r.Start, r.End, r.Depth, candidates, failed));
+            }
+
+            return list;
         }
 
         /// <summary>The C# objects matching the native indices 0..count-1, found by native ID.</summary>
@@ -269,31 +418,6 @@ namespace HtnGraph.Native
             if (_ownsDomain)
             {
                 _native?.Dispose();
-            }
-        }
-
-        private void ToNativeRoots(IReadOnlyList<ITask> rootTasks)
-        {
-            _roots.Clear();
-            foreach (var root in rootTasks)
-            {
-                switch (root)
-                {
-                    case PrimitiveTask primitive:
-                        _roots.Add(_native.TryGetPrimitive(primitive.Id, out var p)
-                            ? NativeTaskRef.Primitive(p)
-                            : throw new ArgumentException("Primitive '" + primitive.Id + "' is not in the native domain.", nameof(rootTasks)));
-                        break;
-                    case CompoundTask compound:
-                        _roots.Add(_native.TryGetCompound(compound.Id, out var c)
-                            ? NativeTaskRef.Compound(c)
-                            : throw new ArgumentException("Compound '" + compound.Id + "' is not in the native domain.", nameof(rootTasks)));
-                        break;
-                    default:
-                        // Index -1: the native planner fails with UnknownTaskType when it reaches this root.
-                        _roots.Add(NativeTaskRef.Primitive(-1));
-                        break;
-                }
             }
         }
 
@@ -386,6 +510,20 @@ namespace HtnGraph.Native
             return ids;
         }
 
+        // The records of an agent's plan call (the plan-decided payload), as Plan raises them from its result.
+        private IReadOnlyList<MethodDecomposition> Decision(IntPtr payload)
+        {
+            var decision = Marshal.PtrToStructure<HtnNativePlanDecision>(payload);
+            var size = Marshal.SizeOf<HtnNativeRecord>();
+            var records = new HtnNativeRecord[decision.RecordCount];
+            for (var i = 0; i < records.Length; i++)
+            {
+                records[i] = Marshal.PtrToStructure<HtnNativeRecord>(decision.Records + (i * size));
+            }
+
+            return Records(records, records.Length, Indices(decision.Candidates, decision.CandidateCount));
+        }
+
         private PlanningTraceEntry Entry(IntPtr payload)
         {
             var entry = Marshal.PtrToStructure<HtnNativeTraceEntry>(payload);
@@ -451,6 +589,10 @@ namespace HtnGraph.Native
                 else if (kind == TraceRecorded)
                 {
                     _owner.TraceRecorded.Invoke(_owner.Entry(payload));
+                }
+                else if (kind == PlanDecided)
+                {
+                    _owner.PlanDecided.Invoke(_owner.Decision(payload));
                 }
             }
         }

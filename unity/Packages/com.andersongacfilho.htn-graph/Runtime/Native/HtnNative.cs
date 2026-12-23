@@ -12,7 +12,7 @@ namespace HtnGraph.Native
     public static class HtnNative
     {
         /// <summary>The ABI version these bindings were written for (<c>HTN_ABI_VERSION</c>).</summary>
-        public const int AbiVersion = 7;
+        public const int AbiVersion = 8;
 
         /// <summary>Default planner depth limit, as in the C# core.</summary>
         public const int DefaultMaxDepth = 64;
@@ -91,6 +91,32 @@ namespace HtnGraph.Native
         /// <returns>0, or a negative failure code.</returns>
         [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
         public delegate int EventFunction(int kind, IntPtr payload, IntPtr user, IntPtr context);
+
+        /// <summary>
+        /// An engine action called by an agent (ABI 8): runs the phase of <paramref name="call"/> and, for a tick,
+        /// writes the status. Returns 0, or a negative value to fail the agent call. It must never let an
+        /// exception escape.
+        /// </summary>
+        /// <param name="call">The call (<see cref="HtnNativeActionCall"/>), valid during the call only.</param>
+        /// <param name="user">The pointer registered with <see cref="ActionsAdd"/>.</param>
+        /// <param name="context">The agent's call context.</param>
+        /// <param name="status">The status of a tick phase.</param>
+        /// <returns>0, or a negative failure code.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int ActionFunction(ref HtnNativeActionCall call, IntPtr user, IntPtr context, out int status);
+
+        /// <summary>An agent's authority (ABI 8): 1 with authority, 0 without, a negative value to fail the call.</summary>
+        /// <param name="user">The pointer given in <see cref="HtnNativeAgentOptions.AuthorityUser"/>.</param>
+        /// <param name="context">The agent's call context.</param>
+        /// <returns>1, 0, or a negative failure code.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate int AuthorityFunction(IntPtr user, IntPtr context);
+
+        /// <summary>A planning queue's monotonic clock in 100 ns ticks (ABI 8).</summary>
+        /// <param name="user">The pointer given to <see cref="QueueCreate"/>.</param>
+        /// <returns>The time in 100 ns ticks.</returns>
+        [UnmanagedFunctionPointer(CallingConvention.Cdecl)]
+        public delegate long ClockFunction(IntPtr user);
 
         /// <summary>Returns the ABI version of the loaded library.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_abi_version")]
@@ -818,5 +844,190 @@ namespace HtnGraph.Native
         /// <summary>Copies the C# core's text of a planning cost.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planning_cost_text_utf8")]
         public static extern int PlanningCostTextUtf8(ref HtnNativePlanningCost cost, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates an empty action registry (ABI 8); IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_create")]
+        public static extern IntPtr ActionsCreate();
+
+        /// <summary>Destroys an action registry.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_destroy")]
+        public static extern void ActionsDestroy(IntPtr actions);
+
+        /// <summary>Registers an action callback under an ID; its index goes to <paramref name="index"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_add")]
+        public static extern int ActionsAdd(IntPtr actions, byte[] actionId, IntPtr action, IntPtr user, out int index);
+
+        /// <summary>Number of registered action IDs, or an error.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_count")]
+        public static extern int ActionsCount(IntPtr actions);
+
+        /// <summary>The index of an action ID, -1 when it is not registered, or an error below -1.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_find")]
+        public static extern int ActionsFind(IntPtr actions, byte[] actionId);
+
+        /// <summary>Copies the details of the registry's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_last_error")]
+        public static extern int ActionsLastError(IntPtr actions, out HtnNativeError error);
+
+        /// <summary>Copies the message of the registry's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_actions_last_error_message")]
+        public static extern int ActionsLastErrorMessage(IntPtr actions, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates an agent copying its roots; on failure the details and the core message are copied out.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_create")]
+        public static extern int AgentCreate(
+            byte[] id,
+            IntPtr planner,
+            IntPtr actions,
+            IntPtr blackboard,
+            [In] HtnNativeTaskRef[] roots,
+            int rootCount,
+            ref HtnNativeAgentOptions options,
+            IntPtr context,
+            out IntPtr agent,
+            out HtnNativeError error,
+            [Out] byte[] message,
+            int capacity,
+            out int length);
+
+        /// <summary>Disposes and frees an agent.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_destroy")]
+        public static extern void AgentDestroy(IntPtr agent);
+
+        /// <summary>Aborts the running action, empties the plan, leaves the queue and releases the listeners.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_dispose")]
+        public static extern int AgentDispose(IntPtr agent);
+
+        /// <summary>Runs one agent tick; the result is read with <see cref="AgentResult"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_tick")]
+        public static extern int AgentTick(IntPtr agent);
+
+        /// <summary>Copies the view of the last tick's result.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_result")]
+        public static extern int AgentResult(IntPtr agent, out HtnNativeTickResult result);
+
+        /// <summary>Copies what the agent reports about itself.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_get_info")]
+        public static extern int AgentGetInfo(IntPtr agent, out HtnNativeAgentInfo info);
+
+        /// <summary>Replaces the value of a plan handle of the agent's domain with the agent's current plan.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_plan")]
+        public static extern int AgentPlan(IntPtr agent, IntPtr plan);
+
+        /// <summary>Copies the agent's roots into a caller buffer.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_roots")]
+        public static extern int AgentRoots(IntPtr agent, [Out] HtnNativeTaskRef[] roots, int capacity, out int count);
+
+        /// <summary>Replaces the agent's roots; the next tick aborts the running action and replans.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_set_roots")]
+        public static extern int AgentSetRoots(IntPtr agent, [In] HtnNativeTaskRef[] roots, int rootCount);
+
+        /// <summary>Asks for a replan on the next tick and clears a stop.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_request_replan")]
+        public static extern int AgentRequestReplan(IntPtr agent);
+
+        /// <summary>Clears a stop; the next tick replans.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_resume")]
+        public static extern int AgentResume(IntPtr agent);
+
+        /// <summary>Writes the authority read when the options name no authority function.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_set_authority")]
+        public static extern int AgentSetAuthority(IntPtr agent, int hasAuthority);
+
+        /// <summary>Counts a change of the engine's blackboard that the native state cannot hold.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_note_external_change")]
+        public static extern int AgentNoteExternalChange(IntPtr agent);
+
+        /// <summary>Writes the facts of a channel into the blackboard; <paramref name="keys"/> (UTF-8 pointers) filters them, a count of -1 accepts every key.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_listen")]
+        public static extern int AgentListen(IntPtr agent, IntPtr channel, [In] IntPtr[] keys, int keyCount, out long listener);
+
+        /// <summary>Stops one listener; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_stop_listening")]
+        public static extern int AgentStopListening(IntPtr agent, long listener);
+
+        /// <summary>Subscribes a handler to an agent event; the subscription id goes to <paramref name="subscription"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_subscribe")]
+        public static extern int AgentSubscribe(IntPtr agent, int kind, IntPtr handler, IntPtr user, out long subscription);
+
+        /// <summary>Removes an agent event subscription; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_unsubscribe")]
+        public static extern int AgentUnsubscribe(IntPtr agent, long subscription);
+
+        /// <summary>Copies the details of the agent's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_last_error")]
+        public static extern int AgentLastError(IntPtr agent, out HtnNativeError error);
+
+        /// <summary>Copies the message of the agent's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_agent_last_error_message")]
+        public static extern int AgentLastErrorMessage(IntPtr agent, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates a shared fact channel; IntPtr.Zero when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_create")]
+        public static extern IntPtr ChannelCreate();
+
+        /// <summary>Destroys a shared fact channel.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_destroy")]
+        public static extern void ChannelDestroy(IntPtr channel);
+
+        /// <summary>Publishes a fact to every subscriber; a String value travels as <paramref name="text"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_raise")]
+        public static extern int ChannelRaise(IntPtr channel, byte[] key, ref HtnNativeValue value, byte[] text, IntPtr context);
+
+        /// <summary>Subscribes a handler to the fact-raised event.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_subscribe")]
+        public static extern int ChannelSubscribe(IntPtr channel, int kind, IntPtr handler, IntPtr user, out long subscription);
+
+        /// <summary>Removes a channel subscription; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_unsubscribe")]
+        public static extern int ChannelUnsubscribe(IntPtr channel, long subscription);
+
+        /// <summary>Copies the details of the channel's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_last_error")]
+        public static extern int ChannelLastError(IntPtr channel, out HtnNativeError error);
+
+        /// <summary>Copies the message of the channel's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_channel_last_error_message")]
+        public static extern int ChannelLastErrorMessage(IntPtr channel, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates a planning queue; IntPtr.Zero for an argument out of range or when out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_create")]
+        public static extern IntPtr QueueCreate(int maxPlansPerFrame, double maxMillisecondsPerFrame, IntPtr clock, IntPtr clockUser);
+
+        /// <summary>Destroys a planning queue; its agents plan immediately from then on.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_destroy")]
+        public static extern void QueueDestroy(IntPtr queue);
+
+        /// <summary>Builds plans for waiting agents within the budget; the number built goes to <paramref name="built"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_process_frame")]
+        public static extern int QueueProcessFrame(IntPtr queue, out int built);
+
+        /// <summary>Number of agents waiting, or an error.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_pending_count")]
+        public static extern int QueuePendingCount(IntPtr queue);
+
+        /// <summary>1 when the agent is waiting in the queue, 0 otherwise, or an error.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_is_queued")]
+        public static extern int QueueIsQueued(IntPtr queue, IntPtr agent);
+
+        /// <summary>The agent whose planning failed in the last frame, or IntPtr.Zero.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_failed_agent")]
+        public static extern IntPtr QueueFailedAgent(IntPtr queue);
+
+        /// <summary>Subscribes a handler to the frame-processed event.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_subscribe")]
+        public static extern int QueueSubscribe(IntPtr queue, int kind, IntPtr handler, IntPtr user, out long subscription);
+
+        /// <summary>Removes a queue subscription; a no-op for an id that is gone.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_unsubscribe")]
+        public static extern int QueueUnsubscribe(IntPtr queue, long subscription);
+
+        /// <summary>Copies the details of the queue's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_last_error")]
+        public static extern int QueueLastError(IntPtr queue, out HtnNativeError error);
+
+        /// <summary>Copies the message of the queue's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_queue_last_error_message")]
+        public static extern int QueueLastErrorMessage(IntPtr queue, [Out] byte[] buffer, int capacity, out int length);
     }
 }

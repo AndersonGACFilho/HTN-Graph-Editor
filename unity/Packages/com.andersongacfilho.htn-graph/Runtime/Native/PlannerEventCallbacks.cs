@@ -23,7 +23,19 @@ namespace HtnGraph.Native
             try
             {
                 var bridge = (PlannerEventBridge)GCHandle.FromIntPtr(user).Target;
-                bridge.Raise(kind, payload);
+
+                // During a NativeCoreAgent call the handlers see, and may write, the agent's C# blackboard.
+                var agent = AgentCallbacks.AgentOf(context);
+                agent?.EnterCallback();
+                try
+                {
+                    bridge.Raise(kind, payload);
+                }
+                finally
+                {
+                    agent?.ExitCallback();
+                }
+
                 return 0;
             }
             catch (Exception exception)

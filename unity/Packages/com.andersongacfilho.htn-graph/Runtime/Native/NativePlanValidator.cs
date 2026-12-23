@@ -172,6 +172,15 @@ namespace HtnGraph.Native
                 throw NativeErrors.ForStatus(status, error, message, _domain, null);
             }
 
+            return ReadViolation(_domain, handle, outside);
+        }
+
+        /// <summary>
+        /// Reads the outcome held by a native validation handle (of this or another wrapper, for example an agent's
+        /// validation buffer); the violation's state is written over a copy of <paramref name="outside"/> when given.
+        /// </summary>
+        internal static NativePlanValidation ReadViolation(NativeDomain domain, IntPtr handle, IReadOnlyWorldState outside)
+        {
             if (HtnNative.ValidationViolation(handle, out var violation) != 1)
             {
                 return NativePlanValidation.Valid;
@@ -181,16 +190,16 @@ namespace HtnGraph.Native
             var entries = new HtnNativeUnsatisfied[violation.ConditionCount];
             HtnNative.ValidationConditions(handle, entries, entries.Length, out _);
             var conditions = new List<NativeUnsatisfiedCondition>(entries.Length);
-            var domain = _domain.Handle;
+            var domainHandle = domain.Handle;
             foreach (var entry in entries)
             {
                 var copy = entry;
                 var text = NativeValues.ReadText((byte[] buffer, int capacity, out int length)
-                    => HtnNative.UnsatisfiedTextUtf8(domain, state, ref copy, buffer, capacity, out length));
+                    => HtnNative.UnsatisfiedTextUtf8(domainHandle, state, ref copy, buffer, capacity, out length));
                 conditions.Add(new NativeUnsatisfiedCondition(
                     entry.Constraint,
                     entry.Condition,
-                    entry.Key >= 0 ? _domain.KeyName(entry.Key) : null,
+                    entry.Key >= 0 ? domain.KeyName(entry.Key) : null,
                     entry.HasActual == 1 ? NativeValues.FromNative(entry.Actual, state) : (WorldValue?)null,
                     text));
             }
@@ -200,13 +209,13 @@ namespace HtnGraph.Native
             var names = new List<string>(keys.Length);
             foreach (var key in keys)
             {
-                names.Add(_domain.KeyName(key));
+                names.Add(domain.KeyName(key));
             }
 
             return new NativePlanValidation(new NativePlanViolation(
                 (PlanViolationKind)violation.Kind,
                 violation.PlanIndex,
-                NativeStates.ToManaged(_domain, state, outside),
+                NativeStates.ToManaged(domain, state, outside),
                 violation.ReplanTarget,
                 violation.Method,
                 violation.Task,

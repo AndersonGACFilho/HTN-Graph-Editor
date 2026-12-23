@@ -4,6 +4,7 @@ namespace HtnGraph.Diagnostics
     using System.Collections.Generic;
     using System.Globalization;
     using System.Linq;
+    using HtnGraph.Events;
     using HtnGraph.Execution;
     using HtnGraph.Planning;
 
@@ -30,21 +31,35 @@ namespace HtnGraph.Diagnostics
                 throw new ArgumentNullException(nameof(logger));
             }
 
-            var writer = new Writer(agent, logger);
+            return Attach(
+                agent.Id,
+                agent.Planner.Options.MaxDepth,
+                agent.Options.StallLimit,
+                logger,
+                new AgentEvents(agent.Planner.TraceRecorded, agent.Planner.PlanBuilt, agent.PlanChanged, agent.Ticked, agent.Stopped));
+        }
+
+        /// <summary>
+        /// Subscribes the writer of an agent with the given ID, depth limit and stall limit to the given events
+        /// (those of an <see cref="HtnAgent"/> and its planner, or of an agent of another core with the same payloads).
+        /// </summary>
+        internal static IDisposable Attach(string agentId, int maxDepth, int stallLimit, IHtnLogger logger, AgentEvents events)
+        {
+            var writer = new Writer(agentId, maxDepth, stallLimit, logger);
             var subscriptions = new List<IDisposable>();
             if (logger.IsEnabled(HtnLogLevel.Debug))
             {
-                subscriptions.Add(agent.Planner.TraceRecorded.Subscribe(writer.OnTrace));
+                subscriptions.Add(events.TraceRecorded.Subscribe(writer.OnTrace));
             }
 
             if (logger.IsEnabled(HtnLogLevel.Info))
             {
-                subscriptions.Add(agent.Planner.PlanBuilt.Subscribe(writer.OnPlanBuilt));
+                subscriptions.Add(events.PlanBuilt.Subscribe(writer.OnPlanBuilt));
             }
 
-            subscriptions.Add(agent.PlanChanged.Subscribe(writer.OnPlanChanged));
-            subscriptions.Add(agent.Ticked.Subscribe(writer.OnTicked));
-            subscriptions.Add(agent.Stopped.Subscribe(writer.OnStopped));
+            subscriptions.Add(events.PlanChanged.Subscribe(writer.OnPlanChanged));
+            subscriptions.Add(events.Ticked.Subscribe(writer.OnTicked));
+            subscriptions.Add(events.Stopped.Subscribe(writer.OnStopped));
             return new Handle(subscriptions);
         }
 
@@ -67,18 +82,54 @@ namespace HtnGraph.Diagnostics
             }
         }
 
+        /// <summary>The events one writer listens to.</summary>
+        internal readonly struct AgentEvents
+        {
+            /// <summary>Groups the events.</summary>
+            public AgentEvents(
+                HtnEvent<PlanningTraceEntry> traceRecorded,
+                HtnEvent<PlanningStats> planBuilt,
+                HtnEvent<PlanChange> planChanged,
+                HtnEvent<AgentTickResult> ticked,
+                HtnEvent<AgentStopReason> stopped)
+            {
+                TraceRecorded = traceRecorded;
+                PlanBuilt = planBuilt;
+                PlanChanged = planChanged;
+                Ticked = ticked;
+                Stopped = stopped;
+            }
+
+            /// <summary>The planner's trace.</summary>
+            public HtnEvent<PlanningTraceEntry> TraceRecorded { get; }
+
+            /// <summary>The planner's plan-built event.</summary>
+            public HtnEvent<PlanningStats> PlanBuilt { get; }
+
+            /// <summary>The agent's plan changes.</summary>
+            public HtnEvent<PlanChange> PlanChanged { get; }
+
+            /// <summary>The agent's tick results.</summary>
+            public HtnEvent<AgentTickResult> Ticked { get; }
+
+            /// <summary>The agent's stops.</summary>
+            public HtnEvent<AgentStopReason> Stopped { get; }
+        }
+
         private sealed class Writer
         {
-            private readonly HtnAgent _agent;
             private readonly IHtnLogger _logger;
             private readonly string _prefix;
+            private readonly int _maxDepth;
+            private readonly int _stallLimit;
             private TimeSpan _lastDuration;
 
-            public Writer(HtnAgent agent, IHtnLogger logger)
+            public Writer(string agentId, int maxDepth, int stallLimit, IHtnLogger logger)
             {
-                _agent = agent;
                 _logger = logger;
-                _prefix = "[" + agent.Id + "] ";
+                _prefix = "[" + agentId + "] ";
+                _maxDepth = maxDepth;
+                _stallLimit = stallLimit;
             }
 
             public void OnPlanBuilt(PlanningStats stats)
@@ -141,7 +192,7 @@ namespace HtnGraph.Diagnostics
                         if (_logger.IsEnabled(HtnLogLevel.Warning))
                         {
                             _logger.Log(HtnLogLevel.Warning, _prefix + "Task " + entry.Task.Id + ": depth limit "
-                                + Invariant(_agent.Planner.Options.MaxDepth) + " reached");
+                                + Invariant(_maxDepth) + " reached");
                         }
 
                         break;
@@ -222,7 +273,7 @@ namespace HtnGraph.Diagnostics
                         if (_logger.IsEnabled(HtnLogLevel.Warning))
                         {
                             _logger.Log(HtnLogLevel.Warning, _prefix + "Stopped: stalled after "
-                                + Invariant(_agent.Options.StallLimit) + " failing ticks");
+                                + Invariant(_stallLimit) + " failing ticks");
                         }
 
                         break;
