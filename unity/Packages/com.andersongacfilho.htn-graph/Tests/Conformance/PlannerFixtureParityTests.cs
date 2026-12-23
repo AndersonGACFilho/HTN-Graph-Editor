@@ -15,7 +15,7 @@ namespace HtnGraph.Tests.Conformance
     /// <see cref="Planner"/> and once by the native core's planner behind the same API, with and without
     /// subscribers, and both give the same plan, records, candidates and failed methods, roots, final state,
     /// events and planning cost (<see cref="PlannerParity"/>). The fixture's first plan is decided by these
-    /// inputs alone; execution and replanning are not native yet (#66, #68).
+    /// inputs alone; the agent and replanning are not native yet (#68).
     /// </summary>
     public class PlannerFixtureParityTests
     {

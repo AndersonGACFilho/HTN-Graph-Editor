@@ -193,6 +193,14 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
     (depth-first) over the same core planner. The conformance runner's native path plans every
     fixture's first plan with `FHtnPlanner`.
 
+22. **Execution.** `FHtnExecutablePlan`, `EHtnPlanViolationKind`, `FHtnPlanViolation`, `FHtnPlanValidation`
+    and `FHtnPlanValidator` (`Public/Execution/`, #66) wrap the core's executable plan and plan validation
+    over native indices ([execution](execution.md), Unreal engine note, rules 1 to 6): plans are immutable
+    values whose copies share the core plan's arrays, a non-empty plan keeps its domain alive, the
+    validator holds nothing, and a violation is shared as `TSharedPtr<const FHtnPlanViolation>` with an
+    independent copy of the state reaching it. Misuse of a complete plan and a state of another domain are
+    `checkf`; a record beyond the tasks is `InvalidArgument` with the core's message.
+
 ## Errors
 
 | Native status | `EHtnErrorKind` | Message |

@@ -11,20 +11,21 @@ validator (#62, behavior in [domain](domain.md)), typed events with RAII subscri
 behavior in [events](events.md)), and the method selection strategies with a reproduction of .NET's
 seeded `System.Random` (#64, behavior in [planning](planning.md)), and the full planner with its strategy,
 decomposition records with candidates and failed methods, events, trace and planning cost (#65, behavior
-in [planning](planning.md) and [events](events.md)). It covers the `native/` layout and CMake build,
+in [planning](planning.md) and [events](events.md)), and the executable plan with its two-level validation
+(#66, behavior in [execution](execution.md)). It covers the `native/` layout and CMake build,
 world values of the four kinds with every condition and effect operator, interned strings, a world
 state with an undo log of nested trials, conditions and named constraints with their library,
 evaluation and unsatisfied-condition report, effects and named effect sets with their library,
 free-logic constraints and effect sets through C callbacks, stable IDs, the task model (compounds,
 methods with preconditions, invariants and ordered subtasks, primitives with an action ID), the
 domain builder with `Include` and the merge of equal definitions, the validator, the planner with
-method backtracking, a strategy, records, statistics, a trace and planning cost, events with C ABI
-subscriptions, the depth-first, random and declared heuristic strategies
+method backtracking, a strategy, records, statistics, a trace and planning cost, the executable plan
+with its cursor and the validation of the remaining plan, events with C ABI subscriptions, the depth-first, random and declared heuristic strategies
 and strategies written in an engine's language, the C ABI, the C# adapter assembly `HtnGraph.Native`, the
 Unreal adapter module that compiles the core with UBT (#150, engine note below), and the
-per-platform build matrix with what was verified. The rest of the core (#66 onward: execution, the
-agent, the cost-ordered strategy and branch and bound of #73), replacing the C# core inside the agent,
-and the Godot adapter are out of scope.
+per-platform build matrix with what was verified. The rest of the core (#67 onward: actions, the
+agent, the cost-ordered strategy and branch and bound of #73), replacing the C# core inside the agent
+(#68), and the Godot adapter are out of scope.
 
 ## Concepts
 
@@ -35,8 +36,8 @@ and the Godot adapter are out of scope.
 - **Adapter**: engine code over the core that interns names, owns handles and turns error codes into
   the engine's errors. For Unity: the assembly `HtnGraph.Native`, over the C ABI. For Unreal: the
   module `HtnGraphCore`, which links the C++ core directly (no C ABI).
-- **Handle**: an opaque pointer to a builder, domain, state, planner or validation report, created
-  and destroyed through the ABI.
+- **Handle**: an opaque pointer to a builder, domain, state, planner, validation report, strategy,
+  cost recorder, executable plan or plan validation, created and destroyed through the ABI.
 - **Builder**: the single-owner recorder of one domain's declarations (`htn_builder`, the core's
   `htn::DomainRecorder`); building it once creates the domain or lists every problem.
 - **Domain**: built, immutable and shareable (`htn_domain`, `htn::Domain`): keys, String literals,
@@ -67,7 +68,7 @@ native/
   core/include/htn/       api.hpp status.hpp operators.hpp value.hpp text.hpp string_pool.hpp
                           world_state.hpp free_logic.hpp conditions.hpp constraints.hpp effects.hpp
                           stable_id.hpp domain.hpp builder.hpp validation.hpp planner.hpp
-                          events.hpp strategies.hpp planning_cost.hpp
+                          events.hpp strategies.hpp planning_cost.hpp execution.hpp
   core/src/               one .cpp per header except api.hpp, status.hpp and events.hpp
                           (header-only); stable_id_tables.inc (generated)
   capi/include/htn/htn.h  the C ABI
@@ -76,11 +77,13 @@ native/
                           one file per C# test class of #7 to #15, #17 and #59 (world_value_tests.cpp,
                           constraint_tests.cpp, domain_builder_tests.cpp, event_tests.cpp,
                           random_strategy_tests.cpp, planner_tests.cpp, planner_events_tests.cpp,
-                          planning_trace_tests.cpp, planning_cost_recorder_tests.cpp, ...),
+                          planning_trace_tests.cpp, planning_cost_recorder_tests.cpp,
+                          executable_plan_tests.cpp, plan_validator_tests.cpp, ...),
                           system_random_tests.cpp, callback_strategy_tests.cpp,
-                          capi_strategy_tests.cpp, capi_planner_tests.cpp,
+                          capi_strategy_tests.cpp, capi_planner_tests.cpp, capi_execution_tests.cpp,
                           logic_support.hpp, strategy_support.hpp, planning_support.hpp
                           (free logic written in C++), domain_support.hpp (builders, definitions),
+                          execution_support.hpp (test tasks and records in a domain),
                           allocation_counter.cpp (counts operator new)
   tools/build_unity_plugins.sh   all Unity plugin binaries
   tools/build_linux_release.sh   the Linux binary, in the manylinux_2_28 container
@@ -114,7 +117,7 @@ native/
    compiles the core) or `HTN_CORE_USE_SHARED` (where it links it). The CMake binaries are unchanged
    by it (the same `libhtncore.so`, byte for byte, with and without the annotations).
 4. `native/tests` builds one executable, `htn_tests` (registered with CTest), from a minimal runner
-   with no third-party code (831 cases with #65). `htn_tests <filter>` runs the cases whose name contains the filter.
+   with no third-party code (904 cases with #66, 831 with #65). `htn_tests <filter>` runs the cases whose name contains the filter.
    Fixture 01 is transcribed by hand into `tests/capi_tests.cpp` (domain, plan and records); a JSON
    loader belongs to the native conformance runner that replaces the C# one, not to this skeleton.
    `tests/c_header_check.c` compiles `htn.h` as C99. Every test of the #7 to #15 and #17 test plans
@@ -259,12 +262,14 @@ native/
     replaced by `candidate_start`, `candidate_count`, `failed_count`), `htn_infeasible` 16 and
     `htn_planning_cost` 40, and the payload views `htn_planning_stats`, `htn_plan_decision` and
     `htn_trace_entry` put their integers first and their pointers last (24, 8 and 48 bytes plus 2, 2
-    and 5 pointers, on 32- and 64-bit targets alike); the C++ side asserts these sizes. A String
+    and 5 pointers, on 32- and 64-bit targets alike); since ABI 7 `htn_plan_cursor` is 24 bytes and
+    `htn_violation` 32; the C++ side asserts these sizes. A String
     value is valid only with an id the receiving domain or state knows (`HTN_ERR_ARGUMENT`
     otherwise).
 19. Buffers belong to the caller. `htn_planner_tasks` and `htn_planner_records` take a capacity,
-    always write the full count, and return `HTN_ERR_CAPACITY` when the buffer is too small; so does
-    `htn_planner_candidates` (ABI 6). IDs, key
+    always write the full count, and return `HTN_ERR_CAPACITY` when the buffer is too small; so do
+    `htn_planner_candidates` (ABI 6) and, since ABI 7, `htn_executable_plan_tasks`, `_records`,
+    `_candidates`, `_remaining_records`, `htn_validation_conditions` and `htn_validation_keys`. IDs, key
     names and texts in are null-terminated UTF-8, copied by the core. Text out
     (`htn_state_string_utf8`, `htn_state_value_text_utf8`, `htn_state_text_utf8`, the three
     `*_last_error_message`, the `*_name_utf8`, `*_origin_utf8` and `*_text_utf8` of constraints,
@@ -291,15 +296,24 @@ native/
     ABI 4 adds `CONSTRAINT_NAME`, `EFFECT_SET_NAME`, `NAME_OR_ID`, `COMPOUND_NAME_OR_ID`, `ACTION_ID`,
     `PREFIX`, `ID` and `ELEMENT` for a declaration index or object id the builder does not know; ABI 5
     adds `SCORES` for a repeated method ID or a missing score function and `SCORE_KEY` for a blank
-    score key),
+    score key; ABI 7 adds `DECOMPOSITIONS` and `REMAINING_DECOMPOSITIONS` for a record ending beyond an
+    executable plan's tasks or the remaining tasks),
     `htn_error.element` the primitive (`HTN_ELEMENT_PRIMITIVE`, 1), method (2) or compound (3) a
     failure came from, and `htn_error.group` the constraint or effect set (for a repeated name,
     `group_kind` names the library). No C++ exception crosses the boundary: built with exceptions,
     every entry point catches; built without (WebGL), allocation failure aborts.
-21. Builders, states, planners, reports and strategies are single-owner; a domain must outlive its
-    states, planners and reports, and its free-logic user pointers must outlive every domain that
-    includes it. `htn_abi_version` returns `HTN_ABI_VERSION` (6; 5 was #64, 4 #62, 3 #61, 2 #60, 1 the
-    skeleton of #146). ABI 6 (#65) changed `htn_planner_create` to take a strategy
+21. Builders, states, planners, reports, strategies, executable plans and validations are single-owner;
+    a domain must outlive its states, planners, reports, executable plans and validations, and its
+    free-logic user pointers must outlive every domain that includes it. `htn_abi_version` returns
+    `HTN_ABI_VERSION` (7; 6 was #65, 5 #64, 4 #62, 3 #61, 2 #60, 1 the skeleton of #146). ABI 7 (#66)
+    added the executable plan and the plan validation (rule 21c): `htn_executable_plan_create`, `_copy`,
+    `_destroy`, `_assign`, `_assign_planner`, `_advance`, `_start_current`, `_cursor`, `_tasks`,
+    `_records`, `_candidates`, `_remaining_records`, `_is_opened`, `_last_error`, `_last_error_message`,
+    `htn_validation_create`, `_destroy`, `htn_validate_plan`, `htn_validate_remaining`,
+    `htn_validation_violation`, `_conditions`, `_keys`, `_state`, `_last_error`, `_last_error_message`,
+    the structs `htn_plan_cursor` and `htn_violation`, the kinds `HTN_VIOLATION_INFEASIBLE_TASK` (0) and
+    `HTN_VIOLATION_UNJUSTIFIED_METHOD` (1) and the arguments `HTN_ARG_DECOMPOSITIONS` and
+    `HTN_ARG_REMAINING_DECOMPOSITIONS` (28, 29); no existing function or struct changed. ABI 6 (#65) changed `htn_planner_create` to take a strategy
     (`htn_planner_create(domain, strategy, max_depth)`, NULL for depth-first) and `htn_record` to carry
     the candidates, and added `htn_planner_candidates`, `htn_planner_state`, `htn_planner_subscribe`,
     `htn_planner_unsubscribe`, the cost recorder (`htn_cost_recorder_create`, `_destroy`, `_attach`,
@@ -312,7 +326,7 @@ native/
     ABI 4 replaced the incremental domain (`htn_domain_create`, `_intern_*`, `_add_*`,
     `htn_primitive_add_*`, `htn_method_add_*`, `htn_domain_last_error*`, freezing by the first state
     or planner) with a builder and an immutable domain, made roots `htn_task_ref`s, and added stable
-    IDs, task queries, validation and `htn_state_find_key`. The ABI has 153 functions (142 in ABI 5, 126 in ABI 4):
+    IDs, task queries, validation and `htn_state_find_key`. The ABI has 178 functions (153 in ABI 6, 142 in ABI 5, 126 in ABI 4):
     - stable IDs: `htn_stable_id_from_name`, `htn_stable_id_qualify`;
     - builder: `htn_builder_create` (name, optional ID; NULL for a blank name), `_destroy`,
       `_intern_key`, `_intern_string`, `_add_constraint`, `_add_constraint_callback`,
@@ -348,6 +362,7 @@ native/
     - planner: `htn_planner_create`, `_destroy`, `htn_plan`, `htn_planner_tasks` (primitive
       indices), `_records`, `_candidates`, `_planned_roots`, `_state`, `_subscribe`, `_unsubscribe`,
       `_last_error`, `_last_error_message`;
+    - executable plans and validation (ABI 7): the 25 functions above;
     - planning cost (ABI 6): `htn_cost_recorder_create`, `_destroy`, `_attach`, `_detach`, `_reset`,
       `_snapshot`, `htn_planning_cost_text_utf8`;
     - strategies (ABI 5): `htn_strategy_create_depth_first`, `_create_random` (seed),
@@ -379,6 +394,27 @@ native/
     (`htn_cost_recorder_attach` returns an id for `htn_cost_recorder_detach`); destroying it detaches
     it, and a planner may be destroyed before it. `htn_planning_cost_text_utf8` formats any
     `htn_planning_cost` (its `replans` is derived, not read).
+
+21c. An executable plan handle (`htn_executable_plan`) holds one `htn::ExecutablePlan` value and its last
+    error: `htn_executable_plan_create(domain)` is the empty plan of the domain,
+    `htn_executable_plan_assign` replaces it with caller lists (tasks, `htn_record`s with absolute spans,
+    the candidate pool) and `htn_executable_plan_assign_planner` with a planner's last plan (C#
+    `FromResult`), both at cursor 0 and leaving the plan unchanged on an error;
+    `htn_executable_plan_start_current` and `htn_executable_plan_advance` move the handle's cursor
+    (`HTN_ERR_INVALID_OPERATION`, `The plan has no current task.`, on a complete plan), and
+    `htn_executable_plan_copy` gives another handle on the same value, sharing the arrays, so an adapter
+    keeps immutable plan values as handles. `htn_executable_plan_cursor` copies the counts and the cursor
+    (`htn_plan_cursor`), `htn_executable_plan_remaining_records` the remaining records with rebased spans
+    (their candidate slices index the plan's pool) and an opened flag each, `htn_executable_plan_is_opened`
+    answers for any span. A validation handle (`htn_validation`) holds an `htn::PlanValidation` (the
+    outcome and every buffer the walk reuses) and its last error: `htn_validate_plan` validates a plan of
+    the same domain and `htn_validate_remaining` remaining tasks with `htn_record`s rebased on them and an
+    opened flag each (candidates ignored), from a copy of the state; both return `HTN_OK` whether or not a
+    violation was found. `htn_validation_violation` returns 1 and the `htn_violation` (kind, position,
+    replan target, method, task and the two report lengths) or 0, `htn_validation_conditions` and
+    `htn_validation_keys` copy the report (String actuals are ids of `htn_validation_state`, the simulated
+    state reaching the violation, read-only until the next validation). A warm validation handle validates
+    without allocating (`Capi_ValidatePlan_WarmedUp_DoesNotAllocate`).
 
 ### Callbacks
 
@@ -443,7 +479,9 @@ native/
     `NativeMethodScoreKind` and `NativeMethodScores` (ABI 5, [planning](planning.md) Native engine
     note), and since ABI 6 `NativeCorePlanner` (the C# `Planner` API over the native planner),
     `NativePlanningCostRecorder` and the blittable mirrors `HtnNativePlanningStats`,
-    `HtnNativePlanDecision`, `HtnNativeTraceEntry`, `HtnNativeInfeasible` and `HtnNativePlanningCost`, and the free-logic bases `NativeConstraintBase` and `NativeEffectBase` (equal as `ConstraintBase` and `EffectBase`
+    `HtnNativePlanDecision`, `HtnNativeTraceEntry`, `HtnNativeInfeasible` and `HtnNativePlanningCost`, since ABI 7
+    `NativeExecutablePlan`, `NativePlanValidator`, `NativePlanValidation`, `NativePlanViolation`,
+    `NativeCorePlanValidator` and the blittable mirrors `HtnNativePlanCursor` and `HtnNativeViolation`, and the free-logic bases `NativeConstraintBase` and `NativeEffectBase` (equal as `ConstraintBase` and `EffectBase`
     are: same type and `Name`, and `Type`). The domain, builder, state and planner wrappers are
     `IDisposable`, as are the strategies; a domain refuses to dispose while one of its states or
     planners is alive.
@@ -496,7 +534,24 @@ native/
     bridge subscribes a native event only while its C# event has subscribers, checked at the start
     of each call, and `PlanDecided` is raised from the returned result. `HtnGraph.Runtime` grants
     `HtnGraph.Native` its internals (the `PlanningResult` and `PlanningTraceEntry` factories). The C#
-    planner inside `HtnAgent` is not replaced yet (#66, #68).
+    planner inside `HtnAgent` is not replaced yet (#68).
+25c. `NativeExecutablePlan` (ABI 7) is the C# `ExecutablePlan` API on native indices over one
+    `htn_executable_plan` handle: `new NativeExecutablePlan(domain)` is the empty plan,
+    `new NativeExecutablePlan(domain, tasks, decompositions)` and `FromPlanner(NativePlanner)` make one at
+    cursor 0, and `Advance` and `StartCurrent` copy the handle and move the copy's cursor, so every value
+    is immutable and shares the native arrays; each owns its handle (`IDisposable`).
+    `RemainingDecompositions` reads the native remaining records (`NativeDecomposition.Opened`, added for
+    them). `NativePlanValidator` holds one `htn_validation` and validates a `NativeExecutablePlan` or
+    remaining parts against a `NativeWorldState` into `NativePlanValidation` and `NativePlanViolation`
+    (native indices; the failed conditions as `NativeUnsatisfiedCondition`s, the keys by name, the state as
+    a C# core `WorldState`). `NativeCorePlanValidator` is the C# `PlanValidator` API over them: the C#
+    domain mirrored with `NativeDomainBuilder.BuildFrom` (or a native domain given), tasks, methods and
+    compounds matched by ID, an `ExecutablePlan` turned into a native plan at the same cursor
+    (`ToNative`), the input's entries copied for the keys the native domain knows, and the outcome
+    mapped back to the C# objects (the violation's state is the input's copy with the native values
+    written over it, as for the planner's final state). The error of a record beyond the tasks is the C#
+    `ArgumentOutOfRangeException` (`decompositions` or `remainingDecompositions`). The C# validator inside
+    `HtnAgent` is not replaced yet (#68).
 
 ### Linux binaries
 
@@ -562,7 +617,10 @@ strategy reproduces the C# core's generator, so D-C9-2 holds for every engine al
 planner, its records, events, trace and cost (#65: D-C10-* and D-C12-* of #16 and #18 apply as in the C#
 core; the native duration comes from the core's steady clock, a measurement, not a behavior). The core
 still lacks features the C# core has (execution and lambda actions, the agent and its events, the
-cost-ordered strategy and branch and bound); they arrive with the native-core issues from #66 onward. `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its
+cost-ordered strategy and branch and bound); they arrive with the native-core issues from #67 onward.
+None for the executable plan and its validation (#66: D-C13-1, D-C13-2 and D-C14-1 to D-C14-3 of #19 and
+#20 apply as in the C# core; the native core keeps the simulated state as the violation's snapshot, since
+nothing writes it after the first violation). `StableId.FromName` uses Unicode 16.0 decomposition data where the C# core uses its
 runtime's ([domain](domain.md) Native engine note). The Float text of rare doubles can differ from the C# core's on
 Mono, whose own formatting is not correctly rounded ([world](world.md) Native engine note); values
 never differ.
@@ -608,11 +666,11 @@ and Android modules; the Linux binary built in the manylinux_2_28 container with
 
 | Platform | Binary and toolchain | Status |
 |---|---|---|
-| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 867 KB with ABI 6 (799 KB with ABI 5, 735 KB with ABI 4, 483 KB with ABI 3, 375 KB with ABI 2, about 180 KB before #60, see Binary size); highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the ABI 6 binary of #65: 609 EditMode tests in `HtnGraph.Tests.Native` (212 of them `PlannerParityTests`) and 52 `PlannerFixtureParityTests` in the conformance assembly plan through `NativeCorePlanner` and compare plans, records, candidates, failed methods, stats, trace, cost and event sequences with the C# planner; the full EditMode suite passes (2076 tests, no compiler warning). The ABI 5 binary was verified in #64: 397 EditMode tests (`HtnGraph.Tests.Native`, 61 of them `StrategyParityTests`, 11 `NativeStrategyTests`) order methods with the native strategies and the bridge and compare orders, draws (with Mono's `System.Random`), scores and exceptions with the C# core; the full EditMode suite passes (1812 tests). The ABI 4 binary was verified in #62: 325 EditMode tests (`HtnGraph.Tests.Native`, 78 of them `DomainParityTests`) build fixture 01 with the native builder and plan it, and compare domains, builder problems, argument errors and validation reports with the C# core; the full EditMode suite passes (1740 tests). The ABI 3 binary was verified in #61: 246 EditMode tests (`HtnGraph.Tests.Native`, 86 of them `WorldValueParityTests`, 101 `ConditionEffectParityTests`) plan fixture 01 over constraints and effect sets, run free-logic constraints and effect sets, compare values, strings, trials, constraint and effect results, reports and messages with the C# core; the full EditMode suite passes (1661 tests). The ABI 2 binary was verified the same way in #60 (132 native tests, 1547 in all), the ABI 1 binary in #146 and #152 |
-| WebGL, IL2CPP | `libhtncore.a` (about 685 KB with ABI 6; 533 KB with ABI 5, 478 KB with ABI 4, 186 KB with ABI 3, 105 KB with ABI 2, 58 KB before), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | ABI 6 archive rebuilt with the same toolchain in #65 (warnings as errors; it defines the 153 `htn_*` functions); the ABI 5 archive was in #64, as the ABI 4 archive was in #62 and the ABI 3 and ABI 2 archives were in #61 and #60; the player was not rebuilt then. ABI 1 (#146): build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
+| Linux x86_64 editor, Mono | `libhtncore.so` (Linux x86_64: glibc ≥ 2.28, built in manylinux_2_28; gcc-toolset-14, Release, static libstdc++ and libgcc, stripped, about 895 KB with ABI 7 (867 KB with ABI 6, 799 KB with ABI 5, 735 KB with ABI 4, 483 KB with ABI 3, 375 KB with ABI 2, about 180 KB before #60, see Binary size); highest symbol version `GLIBC_2.17`; needs only `libc.so.6`, `libm.so.6` and the loader) | verified with the ABI 7 binary of #66: 761 EditMode tests in `HtnGraph.Tests.Native` (152 of them `ValidationParityTests`) and 15 `ValidationFixtureParityTests` in the conformance assembly compare the native executable plan and validation with the C# core; the full EditMode suite passes (2243 tests, no compiler warning). Verified with the ABI 6 binary of #65: 609 EditMode tests in `HtnGraph.Tests.Native` (212 of them `PlannerParityTests`) and 52 `PlannerFixtureParityTests` in the conformance assembly plan through `NativeCorePlanner` and compare plans, records, candidates, failed methods, stats, trace, cost and event sequences with the C# planner; the full EditMode suite passes (2076 tests, no compiler warning). The ABI 5 binary was verified in #64: 397 EditMode tests (`HtnGraph.Tests.Native`, 61 of them `StrategyParityTests`, 11 `NativeStrategyTests`) order methods with the native strategies and the bridge and compare orders, draws (with Mono's `System.Random`), scores and exceptions with the C# core; the full EditMode suite passes (1812 tests). The ABI 4 binary was verified in #62: 325 EditMode tests (`HtnGraph.Tests.Native`, 78 of them `DomainParityTests`) build fixture 01 with the native builder and plan it, and compare domains, builder problems, argument errors and validation reports with the C# core; the full EditMode suite passes (1740 tests). The ABI 3 binary was verified in #61: 246 EditMode tests (`HtnGraph.Tests.Native`, 86 of them `WorldValueParityTests`, 101 `ConditionEffectParityTests`) plan fixture 01 over constraints and effect sets, run free-logic constraints and effect sets, compare values, strings, trials, constraint and effect results, reports and messages with the C# core; the full EditMode suite passes (1661 tests). The ABI 2 binary was verified the same way in #60 (132 native tests, 1547 in all), the ABI 1 binary in #146 and #152 |
+| WebGL, IL2CPP | `libhtncore.a` (about 715 KB with ABI 7; 685 KB with ABI 6, 533 KB with ABI 5, 478 KB with ABI 4, 186 KB with ABI 3, 105 KB with ABI 2, 58 KB before), the Emscripten 4.0.20 bundled in `WebGLSupport/BuildTools/Emscripten`, `-fno-exceptions` | ABI 7 archive rebuilt with the same toolchain in #66 (warnings as errors; it defines the 178 `htn_*` functions); the ABI 6 archive was rebuilt in #65 (153 functions); the ABI 5 archive was in #64, as the ABI 4 archive was in #62 and the ABI 3 and ABI 2 archives were in #61 and #60; the player was not rebuilt then. ABI 1 (#146): build verified: IL2CPP and Emscripten link the archive (development player, 24 `htn_*` functions and both callback entry points in the `.wasm`); run verified in a browser (Chromium-based built-in browser): the proof logs `HTN native proof OK` with `matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` |
 | Linux player, IL2CPP | same `.so` | not verified: the installed Linux module has only Mono variations |
-| Linux player, Mono | same `.so` | ABI 6 binary (#65), ABI 5 binary (#64) and ABI 4 binary (#62) verified inside Steam Linux Runtime sniper the same way: the proof builds fixture 01 with `NativeDomainBuilder`, plans it and logs the line below. ABI 1 binary (#152) verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
-| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 726 KB with ABI 6; 667 KB with ABI 5, 636 KB with ABI 4, 457 KB with ABI 3, 410 KB with ABI 2, 255 KB before), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | ABI 6 plugin rebuilt in #65: it exports the 153 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so`; the ABI 5 plugin of #64 exported the 142 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so` (`llvm-readelf`), as for the ABI 4 plugin of #62; no APK was built then (nor for ABI 4, 3 and 2 in #62, #61 and #60). ABI 1 (#146): build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
+| Linux player, Mono | same `.so` | ABI 7 binary (#66), ABI 6 binary (#65), ABI 5 binary (#64) and ABI 4 binary (#62) verified inside Steam Linux Runtime sniper the same way: the proof builds fixture 01 with `NativeDomainBuilder`, plans it and logs the line below. ABI 1 binary (#152) verified inside Steam Linux Runtime sniper: the development player built by `NativeProofBuild.BuildLinux` runs headless and logs `HTN native proof OK: backend=Mono plan=go_to_key,pickup_key,go_to_door,open_door,go_to_goal matchesFixture=True freeLogicCalls=1 unmanagedCallersOnly=True` (Steam Runtime check below) |
+| Android arm64-v8a, IL2CPP | `libhtncore.so` (about 745 KB with ABI 7; 726 KB with ABI 6, 667 KB with ABI 5, 636 KB with ABI 4, 457 KB with ABI 3, 410 KB with ABI 2, 255 KB before), the NDK r27c (27.2.12479018) bundled in `AndroidPlayer/NDK`, clang 18, API 23, static libc++, 16 KB pages | ABI 7 plugin rebuilt in #66: it exports the 178 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so`; the ABI 6 plugin of #65 exported the 153 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so`; the ABI 5 plugin of #64 exported the 142 `htn_*` functions, its `LOAD` segments are 16 KB-aligned and it needs only `libc.so`, `libm.so` and `libdl.so` (`llvm-readelf`), as for the ABI 4 plugin of #62; no APK was built then (nor for ABI 4, 3 and 2 in #62, #61 and #60). ABI 1 (#146): build verified (IL2CPP, Gradle): a development APK holds `lib/arm64-v8a/libhtncore.so` and `libil2cpp.so`, every `.so` in it has 16 KB-aligned `LOAD` segments, `libil2cpp.so` imports the 24 `htn_*` functions from `htncore`, and its symbols contain the reverse P/Invoke wrappers of both callback forms; runtime on a device not run: the maintainer accepted the build as the proof, no device available (decision below) |
 | Windows, macOS, iOS, consoles | `.dll`, universal `.dylib`, static `.a` | not available on this host |
 
 **Binary size.** #60 roughly doubled the Linux and Android plugins (180 KB to 375 KB, 255 KB to
@@ -631,13 +689,15 @@ are about 3 KB. #64 (the strategies, the generator and 142 ABI functions instead
 64 KB to the Linux plugin, 32 KB to the Android plugin and 55 KB to the WebGL archive. #65 (the planner with
 its strategy, records with candidates, statistics, trace, events and cost, the event forwarding and the
 cost recorder of the ABI, and 153 ABI functions instead of 142) added about 68 KB to the Linux plugin,
-59 KB to the Android plugin and 152 KB to the WebGL archive.
+59 KB to the Android plugin and 152 KB to the WebGL archive. #66 (the executable plan, the validation and 178
+ABI functions instead of 153) added about 28 KB to the Linux plugin, 19 KB to the Android plugin and 30 KB
+to the WebGL archive.
 
 **Steam Runtime check** (rule 26; Steam Linux Runtime 3.0 "sniper", depot 3.0.20261110.268881,
 pressure-vessel 0.20261110.0, from `SteamLinuxRuntime_sniper/VERSIONS.txt`; Steam need not run):
 
 - `htn_tests` built by `build_linux_release.sh --tests <folder>` runs with
-  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/htn_tests`: 831 tests, 0 failed in #65, 728 in
+  `<steamapps>/common/SteamLinuxRuntime_sniper/run -- <folder>/htn_tests`: 904 tests, 0 failed in #66, 831 in #65, 728 in
   #64 (602 in #62, 38 in #152)
   (the container's `/etc/os-release` reads `Steam Runtime 3 (sniper)`).
 - pressure-vessel uses the host's glibc when it is newer than the runtime's (here 2.44), so that run
