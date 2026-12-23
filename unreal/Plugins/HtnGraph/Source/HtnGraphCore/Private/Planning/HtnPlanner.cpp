@@ -102,6 +102,8 @@ struct FHtnPlanner::FImpl
 	THtnEvent<FHtnPlanningTraceEntry> TraceRecorded;
 	htn::EventSubscription BuiltSubscription;
 	htn::EventSubscription TraceSubscription;
+	/** The core's plan_decided, subscribed only for the plan calls an agent makes (Plan raises PlanDecided itself). */
+	htn::EventSubscription DecidedSubscription;
 	TOptional<FHtnError> CallbackError;
 	int32 BuiltPayloads = 0;
 	bool bPlanning = false;
@@ -131,6 +133,38 @@ struct FHtnPlanner::FImpl
 		{
 			TraceSubscription.reset();
 		}
+	}
+
+	/**
+	 * Before the plan calls an agent makes directly on the core planner: subscribes the core events whose engine
+	 * events have subscribers, plan_decided included, and only those.
+	 */
+	void SyncForAgent()
+	{
+		SyncSubscriptions();
+		if (PlanDecided.HasSubscribers() && !DecidedSubscription.is_active())
+		{
+			DecidedSubscription = Native.plan_decided().subscribe([this](const htn::PlanDecision& Decision)
+			{
+				RaiseDecided(Decision);
+			});
+		}
+		else if (!PlanDecided.HasSubscribers() && DecidedSubscription.is_active())
+		{
+			DecidedSubscription.reset();
+		}
+	}
+
+	void RaiseDecided(const htn::PlanDecision& Decision)
+	{
+		TArray<FHtnMethodDecomposition> Records;
+		Records.Reserve(static_cast<int32>(Decision.records.size()));
+		for (const htn::Decomposition& Record : Decision.records)
+		{
+			Records.Emplace(Record.method, Record.compound, Record.start, Record.end, Record.depth, UE::HtnGraph::Private::Planner::ToArray(Decision.candidates_of(Record)),
+			                Record.failed_count);
+		}
+		PlanDecided.Invoke(Records);
 	}
 
 	void RaiseBuilt(const htn::PlanningStats& Stats)
@@ -216,6 +250,7 @@ THtnResult<FHtnPlanningResult> FHtnPlanner::Plan(const TConstArrayView<FHtnNativ
 	// Subscriber presence is read once, at the start of the call (#18 rule 6); the core reads its own then.
 	const bool bDecidedOn = Impl->PlanDecided.HasSubscribers();
 	Impl->SyncSubscriptions();
+	Impl->DecidedSubscription.reset();
 	std::vector<htn::TaskRef>& Roots = Impl->Native.root_buffer();
 	Roots.clear();
 	for (const FHtnNativeTaskRef& Root : RootTasks)
@@ -274,3 +309,16 @@ int32 FHtnPlanner::GetBuiltPayloadCount() const
 {
 	return Impl->BuiltPayloads;
 }
+
+namespace UE::HtnGraph::Private
+{
+	htn::Planner& FNativeAccess::Native(FHtnPlanner& Planner)
+	{
+		return Planner.Impl->Native;
+	}
+
+	void FNativeAccess::SyncForAgent(FHtnPlanner& Planner)
+	{
+		Planner.Impl->SyncForAgent();
+	}
+} // namespace UE::HtnGraph::Private

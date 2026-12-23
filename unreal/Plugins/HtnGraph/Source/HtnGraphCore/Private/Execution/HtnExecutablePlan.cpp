@@ -139,3 +139,15 @@ bool FHtnExecutablePlan::IsOpened(const FHtnMethodDecomposition& Decomposition) 
 {
 	return State.IsValid() ? State->Native.is_opened(Decomposition.GetStartIndex(), Decomposition.GetEndIndex()) : Decomposition.GetStartIndex() < 0;
 }
+
+namespace UE::HtnGraph::Private
+{
+	FHtnExecutablePlan FNativeAccess::MakePlan(const TSharedRef<const FHtnNativeDomain>& Domain, const htn::ExecutablePlan& Plan,
+	                                           TSharedPtr<const TArray<FHtnMethodDecomposition>> Records)
+	{
+		TSharedRef<FHtnExecutablePlan::FState> Made = MakeShared<FHtnExecutablePlan::FState>();
+		Made->Native = Plan;
+		Made->Decompositions = MoveTemp(Records);
+		return FHtnExecutablePlan(Domain, MoveTemp(Made));
+	}
+} // namespace UE::HtnGraph::Private

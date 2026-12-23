@@ -5,6 +5,7 @@
 // suspended around the includes. Code that overrides them does the same.
 #pragma push_macro("check")
 #undef check
+#include "htn/agent.hpp"
 #include "htn/builder.hpp"
 #include "htn/conditions.hpp"
 #include "htn/constraints.hpp"

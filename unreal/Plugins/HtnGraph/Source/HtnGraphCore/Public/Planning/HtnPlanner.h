@@ -18,6 +18,11 @@
 class FHtnNativeDomain;
 class FHtnNativeWorldState;
 
+namespace UE::HtnGraph::Private
+{
+	struct FNativeAccess;
+}
+
 /**
  * Builds plans by recursive HTN decomposition with method-level backtracking (C# Planner), over the native
  * core's planner. Not reentrant (checkf); different planners may plan concurrently on different threads
@@ -54,6 +59,7 @@ public:
 	int32 GetBuiltPayloadCount() const;
 
 private:
+	friend struct UE::HtnGraph::Private::FNativeAccess;
 	struct FImpl;
 
 	TPimplPtr<FImpl> Impl;

@@ -5,6 +5,7 @@
 #include "Containers/UnrealString.h"
 #include "CoreTypes.h"
 #include "Execution/HtnExecutablePlan.h"
+#include "Execution/HtnPlanViolation.h"
 #include "HtnError.h"
 #include "Misc/Optional.h"
 #include "Native/HtnKeyTable.h"
@@ -31,6 +32,8 @@
 #include <string>
 #include <string_view>
 #include <vector>
+
+class FHtnPlanner;
 
 /** The native core's domain, owned by the adapter's domain. */
 struct FHtnNativeDomain::FImpl
@@ -86,6 +89,17 @@ namespace UE::HtnGraph::Private
 		static const TSharedRef<const FHtnNativeDomain>& DomainOf(const FHtnNativeWorldState& State) { return State.Impl->Domain; }
 		/** The core plan of an executable plan; null for the empty plan. */
 		static const htn::ExecutablePlan* Native(const FHtnExecutablePlan& Plan) { return Plan.State.IsValid() ? &Plan.State->Native : nullptr; }
+		/** The engine records every copy of a plan shares; null for the empty plan. */
+		static TSharedPtr<const TArray<FHtnMethodDecomposition>> Decompositions(const FHtnExecutablePlan& Plan) { return Plan.State.IsValid() ? Plan.State->Decompositions : nullptr; }
+		/** The engine plan of a non-empty core plan of Domain, sharing its arrays and Records (the engine form of its records). */
+		static FHtnExecutablePlan MakePlan(const TSharedRef<const FHtnNativeDomain>& Domain, const htn::ExecutablePlan& Plan,
+		                                   TSharedPtr<const TArray<FHtnMethodDecomposition>> Records);
+		/** The violation of an invalid core validation of Domain, with an independent copy of the state reaching it. */
+		static TSharedRef<const FHtnPlanViolation> MakeViolation(const htn::PlanValidation& Validation, const TSharedRef<const FHtnNativeDomain>& Domain);
+		/** The core planner of an engine planner (for the agent, which plans through the core directly). */
+		static htn::Planner& Native(FHtnPlanner& Planner);
+		/** Subscribes the core planner events whose engine events have subscribers, before an agent's plan calls. */
+		static void SyncForAgent(FHtnPlanner& Planner);
 		static FHtnNativeDomainBuilder::FImpl& Impl(FHtnNativeDomainBuilder& Builder);
 
 		static FHtnNativeWorldStateView MakeView(const htn::WorldState& State, const FHtnKeyTable& Keys) { return FHtnNativeWorldStateView(State, Keys); }

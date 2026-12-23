@@ -41,23 +41,7 @@ namespace UE::HtnGraph::Private::PlanValidator
 		{
 			return MakeValue(MoveTemp(Validation));
 		}
-		const htn::PlanViolation& Violation = Result.violation();
-		const htn::WorldState& Reached = Result.state_before_violation();
-		TArray<FHtnNativeUnsatisfiedCondition> Conditions;
-		Conditions.Reserve(static_cast<int32>(Result.failed_conditions().size()));
-		for (const htn::Unsatisfied& Entry : Result.failed_conditions())
-		{
-			Conditions.Add(FNativeAccess::Unsatisfied(Entry, Native, Reached, Domain->GetKeys()));
-		}
-		TArray<FName> Keys;
-		Keys.Reserve(static_cast<int32>(Result.failed_condition_keys().size()));
-		for (const htn::KeyId Key : Result.failed_condition_keys())
-		{
-			Keys.Add(Domain->GetKeys().GetName(Key));
-		}
-		Validation.Violation = MakeShared<const FHtnPlanViolation>(static_cast<EHtnPlanViolationKind>(Violation.kind), Violation.plan_index,
-		                                                           MakeShared<const FHtnNativeWorldState>(FNativeAccess::CopyState(Domain, Reached)),
-		                                                           Violation.replan_target, Violation.method, Violation.task, MoveTemp(Conditions), MoveTemp(Keys));
+		Validation.Violation = FNativeAccess::MakeViolation(Result, Domain);
 		return MakeValue(MoveTemp(Validation));
 	}
 } // namespace UE::HtnGraph::Private::PlanValidator
@@ -98,3 +82,28 @@ THtnResult<FHtnPlanValidation> FHtnPlanValidator::Validate(const FHtnExecutableP
 		return htn::PlanValidator().validate(*NativePlan, Native, Context, Result, Error);
 	});
 }
+
+namespace UE::HtnGraph::Private
+{
+	TSharedRef<const FHtnPlanViolation> FNativeAccess::MakeViolation(const htn::PlanValidation& Validation, const TSharedRef<const FHtnNativeDomain>& Domain)
+	{
+		const htn::Domain& Native = FNativeAccess::Native(*Domain);
+		const htn::PlanViolation& Violation = Validation.violation();
+		const htn::WorldState& Reached = Validation.state_before_violation();
+		TArray<FHtnNativeUnsatisfiedCondition> Conditions;
+		Conditions.Reserve(static_cast<int32>(Validation.failed_conditions().size()));
+		for (const htn::Unsatisfied& Entry : Validation.failed_conditions())
+		{
+			Conditions.Add(FNativeAccess::Unsatisfied(Entry, Native, Reached, Domain->GetKeys()));
+		}
+		TArray<FName> Keys;
+		Keys.Reserve(static_cast<int32>(Validation.failed_condition_keys().size()));
+		for (const htn::KeyId Key : Validation.failed_condition_keys())
+		{
+			Keys.Add(Domain->GetKeys().GetName(Key));
+		}
+		return MakeShared<const FHtnPlanViolation>(static_cast<EHtnPlanViolationKind>(Violation.kind), Violation.plan_index,
+		                                           MakeShared<const FHtnNativeWorldState>(FNativeAccess::CopyState(Domain, Reached)), Violation.replan_target,
+		                                           Violation.method, Violation.task, MoveTemp(Conditions), MoveTemp(Keys));
+	}
+} // namespace UE::HtnGraph::Private
