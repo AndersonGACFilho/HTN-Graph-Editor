@@ -10,56 +10,68 @@ namespace HtnGraph.Tests.Native
     /// <summary>Tests of building a domain in the native core and of its error translation.</summary>
     public class NativeDomainTests
     {
-        /// <summary>An invalid task ID gives the C# core's exception and message.</summary>
+        /// <summary>An invalid explicit task ID gives the C# core's exception and message.</summary>
         [Test]
-        public void AddPrimitive_InvalidId_UsesTheCoreMessage()
+        public void Build_InvalidTaskId_UsesTheCoreMessage()
         {
-            using var domain = new NativeDomain();
-            var expected = MessageOf(() => StableId.RequireTaskId("Go To"));
+            var expected = MessageOf(() => new DomainBuilder("D").Compound("Go", "Go To").End().Build());
+            using var builder = new NativeDomainBuilder("D");
+            builder.Compound("Go", "Go To");
 
-            Assert.That(() => domain.AddPrimitive("Go To"), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
+            Assert.That(() => builder.Build(), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
         }
 
-        /// <summary>An invalid method ID gives the C# core's exception and message.</summary>
+        /// <summary>An invalid explicit method ID gives the C# core's exception and message.</summary>
         [Test]
-        public void AddMethod_InvalidId_UsesTheCoreMessage()
+        public void Build_InvalidMethodId_UsesTheCoreMessage()
         {
-            using var domain = new NativeDomain();
-            var compound = domain.AddCompound("escape");
-            var expected = MessageOf(() => StableId.RequireMethodId("escape"));
+            var expected = MessageOf(() => new DomainBuilder("D").Compound("Escape").Method("Way", "escape").End().End().Build());
+            using var builder = new NativeDomainBuilder("D");
+            builder.Compound("Escape").Method("Way", "escape");
 
-            Assert.That(() => domain.AddMethod(compound, "escape"), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
+            Assert.That(() => builder.Build(), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
         }
 
-        /// <summary>A method ID whose compound part names another compound is invalid.</summary>
+        /// <summary>A method ID whose compound part names another compound builds (the validator warns).</summary>
         [Test]
-        public void AddMethod_IdOfAnotherCompound_ThrowsDomainDefinitionException()
+        public void Build_MethodIdOfAnotherCompound_Builds()
         {
-            using var domain = new NativeDomain();
-            var compound = domain.AddCompound("escape");
+            using var builder = new NativeDomainBuilder("D");
+            builder.Compound("Escape").Method("Way", "other.way");
+            using var domain = builder.Build();
 
-            Assert.That(() => domain.AddMethod(compound, "other.way"), Throws.TypeOf<DomainDefinitionException>());
+            Assert.That(domain.MethodId(0), Is.EqualTo("other.way"));
         }
 
-        /// <summary>A duplicate compound ID gives the C# core's duplicate message.</summary>
+        /// <summary>A duplicate compound ID gives the C# core's builder problem.</summary>
         [Test]
-        public void AddCompound_DuplicateId_UsesTheCoreMessage()
+        public void Build_DuplicateCompoundId_UsesTheCoreMessage()
         {
-            using var domain = new NativeDomain();
-            domain.AddCompound("escape");
-            var expected = new DomainDefinitionException(new[] { "Duplicate compound ID 'escape'" }).Message;
+            var expected = new DomainDefinitionException(new[] { "Compound ID 'escape' is declared twice" }).Message;
+            using var builder = new NativeDomainBuilder("D");
+            builder.Compound("Escape");
+            builder.Compound("escape!");
 
-            Assert.That(() => domain.AddCompound("escape"), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
+            Assert.That(() => builder.Build(), Throws.TypeOf<DomainDefinitionException>().With.Message.EqualTo(expected));
         }
 
-        /// <summary>A change after a planner froze the domain gives the C# core's builder message.</summary>
+        /// <summary>A change after a planner built the domain gives the C# core's builder message.</summary>
         [Test]
-        public void AddPrimitive_AfterPlannerCreated_ThrowsTheCoreFrozenMessage()
+        public void AddConstraint_AfterPlannerCreated_ThrowsTheCoreFrozenMessage()
         {
             using var domain = new NativeDomain();
             using var planner = new NativePlanner(domain);
 
-            Assert.That(() => domain.AddPrimitive("late"), Throws.InvalidOperationException.With.Message.EqualTo("The builder has already built its domain"));
+            Assert.That(() => domain.AddConstraint("Late", c => { }), Throws.InvalidOperationException.With.Message.EqualTo("The builder has already built its domain"));
+        }
+
+        /// <summary>A parameterless domain is named "Domain", ID domain.</summary>
+        [Test]
+        public void Constructor_NoName_IsDomain()
+        {
+            using var domain = new NativeDomain();
+
+            Assert.That(domain.Id + " " + domain.Name, Is.EqualTo("domain Domain"));
         }
 
         /// <summary>Every effect operator of the C# core is accepted.</summary>

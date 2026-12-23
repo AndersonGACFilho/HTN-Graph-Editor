@@ -11,7 +11,7 @@ namespace HtnGraph.Native
     /// <summary>
     /// A world state in the native core, one slot per key of its domain, every key missing at first.
     /// Strings the domain did not intern go to the state's own pool. It evaluates the domain's
-    /// constraints and applies its effect sets in the native core. Creating it freezes the domain.
+    /// constraints and applies its effect sets in the native core. Creating it builds the domain when it is not built yet.
     /// Single owner; dispose it before its domain.
     /// </summary>
     public sealed class NativeWorldState : IDisposable

@@ -12,7 +12,7 @@ namespace HtnGraph.Native
     public static class HtnNative
     {
         /// <summary>The ABI version these bindings were written for (<c>HTN_ABI_VERSION</c>).</summary>
-        public const int AbiVersion = 3;
+        public const int AbiVersion = 4;
 
         /// <summary>Default planner depth limit, as in the C# core.</summary>
         public const int DefaultMaxDepth = 64;
@@ -50,83 +50,181 @@ namespace HtnGraph.Native
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_abi_version")]
         public static extern int GetAbiVersion();
 
-        /// <summary>Creates an empty, unfrozen domain; IntPtr.Zero when out of memory.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_create")]
-        public static extern IntPtr DomainCreate();
+        /// <summary>Derives a segment from a display name; on Argument the buffer receives the core message.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_stable_id_from_name")]
+        public static extern int StableIdFromName(byte[] name, [Out] byte[] buffer, int capacity, out int length);
 
-        /// <summary>Destroys a domain; states and planners made from it must be destroyed first.</summary>
+        /// <summary>Qualifies a task or method ID; on Argument the buffer receives the core message and <paramref name="argument"/> names the parameter.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_stable_id_qualify")]
+        public static extern int StableIdQualify(byte[] prefix, byte[] id, [Out] byte[] buffer, int capacity, out int length, out int argument);
+
+        /// <summary>Starts a domain builder; IntPtr.Zero when the name is null or blank, or out of memory.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_create")]
+        public static extern IntPtr BuilderCreate(byte[] name, byte[] id);
+
+        /// <summary>Destroys a builder.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_destroy")]
+        public static extern void BuilderDestroy(IntPtr builder);
+
+        /// <summary>Interns a world state key name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_intern_key")]
+        public static extern int BuilderInternKey(IntPtr builder, byte[] name, out int key);
+
+        /// <summary>Interns a String literal; ids are 0 to N-1 in interning order.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_intern_string")]
+        public static extern int BuilderInternString(IntPtr builder, byte[] text, out int id);
+
+        /// <summary>Adds a data constraint as a constraint library adds it (a taken name is Argument), registered; returns its library id.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_add_constraint")]
+        public static extern int BuilderAddConstraint(IntPtr builder, byte[] name, [In] HtnNativeCondition[] conditions, int count, out int constraint);
+
+        /// <summary>Adds a free-logic constraint the same way, evaluated by <paramref name="check"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_add_constraint_callback")]
+        public static extern int BuilderAddConstraintCallback(IntPtr builder, byte[] name, int originKind, byte[] origin, int sourceLine, IntPtr check, IntPtr user, out int constraint);
+
+        /// <summary>Adds a data effect set the same way.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_add_effect_set")]
+        public static extern int BuilderAddEffectSet(IntPtr builder, byte[] name, int type, [In] HtnNativeEffect[] effects, int count, out int effectSet);
+
+        /// <summary>Adds a free-logic effect set the same way, applied by <paramref name="apply"/>.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_add_effect_set_callback")]
+        public static extern int BuilderAddEffectSetCallback(IntPtr builder, byte[] name, int type, int originKind, byte[] origin, int sourceLine, IntPtr apply, IntPtr user, out int effectSet);
+
+        /// <summary>Creates a data constraint object (<c>Constraint.Named</c>), not registered.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_new_constraint")]
+        public static extern int BuilderNewConstraint(IntPtr builder, byte[] name, [In] HtnNativeCondition[] conditions, int count, out int constraintObject);
+
+        /// <summary>Creates a free-logic constraint object (<c>Constraint.Custom</c> or <c>FromClass</c>).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_new_constraint_callback")]
+        public static extern int BuilderNewConstraintCallback(IntPtr builder, byte[] name, int originKind, byte[] origin, int sourceLine, IntPtr check, IntPtr user, out int constraintObject);
+
+        /// <summary>Creates a data effect set object (<c>EffectSet.Named</c>).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_new_effect_set")]
+        public static extern int BuilderNewEffectSet(IntPtr builder, byte[] name, int type, [In] HtnNativeEffect[] effects, int count, out int effectSetObject);
+
+        /// <summary>Creates a free-logic effect set object (<c>EffectSet.Custom</c> or <c>FromClass</c>).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_new_effect_set_callback")]
+        public static extern int BuilderNewEffectSetCallback(IntPtr builder, byte[] name, int type, int originKind, byte[] origin, int sourceLine, IntPtr apply, IntPtr user, out int effectSetObject);
+
+        /// <summary>Registers a constraint object (<c>AddConstraint</c>); its library id.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_register_constraint")]
+        public static extern int BuilderRegisterConstraint(IntPtr builder, int constraintObject, out int constraint);
+
+        /// <summary>Registers an effect set object (<c>AddEffectSet</c>); its library id.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_register_effect_set")]
+        public static extern int BuilderRegisterEffectSet(IntPtr builder, int effectSetObject, out int effectSet);
+
+        /// <summary>Includes a built domain under qualified IDs and names.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_include")]
+        public static extern int BuilderInclude(IntPtr builder, IntPtr other);
+
+        /// <summary>Declares a compound; a null id derives it from the name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_compound")]
+        public static extern int BuilderCompound(IntPtr builder, byte[] name, byte[] id, out int compound);
+
+        /// <summary>Tags a compound as a Behavior.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_behavior")]
+        public static extern int BuilderBehavior(IntPtr builder, int compound);
+
+        /// <summary>Declares the next method of a compound.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_method")]
+        public static extern int BuilderMethod(IntPtr builder, int compound, byte[] name, byte[] id, out int method);
+
+        /// <summary>Adds a method precondition by object.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_condition")]
+        public static extern int BuilderCondition(IntPtr builder, int method, int constraintObject);
+
+        /// <summary>Adds a method precondition by constraint name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_condition_named")]
+        public static extern int BuilderConditionNamed(IntPtr builder, int method, byte[] constraintName);
+
+        /// <summary>Adds a method invariant by object.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_invariant")]
+        public static extern int BuilderInvariant(IntPtr builder, int method, int constraintObject);
+
+        /// <summary>Adds a method invariant by constraint name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_invariant_named")]
+        public static extern int BuilderInvariantNamed(IntPtr builder, int method, byte[] constraintName);
+
+        /// <summary>Declares a new primitive as the method's next subtask.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_action")]
+        public static extern int BuilderAction(IntPtr builder, int method, byte[] name, byte[] id, out int primitive);
+
+        /// <summary>Adds a declared or included primitive by name or ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_use_primitive")]
+        public static extern int BuilderUsePrimitive(IntPtr builder, int method, byte[] nameOrId);
+
+        /// <summary>Adds a call to a declared or included compound by name or ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_call")]
+        public static extern int BuilderCall(IntPtr builder, int method, byte[] compoundNameOrId);
+
+        /// <summary>Binds a primitive's action ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_do")]
+        public static extern int BuilderDo(IntPtr builder, int primitive, byte[] actionId);
+
+        /// <summary>Adds a primitive precondition by object.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_primitive_condition")]
+        public static extern int BuilderPrimitiveCondition(IntPtr builder, int primitive, int constraintObject);
+
+        /// <summary>Adds a primitive precondition by constraint name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_primitive_condition_named")]
+        public static extern int BuilderPrimitiveConditionNamed(IntPtr builder, int primitive, byte[] constraintName);
+
+        /// <summary>Adds a primitive effect set by object.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_effect")]
+        public static extern int BuilderEffect(IntPtr builder, int primitive, int effectSetObject);
+
+        /// <summary>Adds a primitive effect set by name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_effect_named")]
+        public static extern int BuilderEffectNamed(IntPtr builder, int primitive, byte[] effectSetName);
+
+        /// <summary>Builds the domain once; Definition with the problems on failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_build")]
+        public static extern int BuilderBuild(IntPtr builder, out IntPtr domain);
+
+        /// <summary>Returns the number of problems of the last build, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_problem_count")]
+        public static extern int BuilderProblemCount(IntPtr builder);
+
+        /// <summary>Copies one problem of the last build.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_problem_utf8")]
+        public static extern int BuilderProblemUtf8(IntPtr builder, int index, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies the details of the builder's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_last_error")]
+        public static extern int BuilderLastError(IntPtr builder, out HtnNativeError error);
+
+        /// <summary>Copies the message of the builder's last failure.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_builder_last_error_message")]
+        public static extern int BuilderLastErrorMessage(IntPtr builder, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Destroys a built domain; states, planners and reports made from it must be destroyed first.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_destroy")]
         public static extern void DomainDestroy(IntPtr domain);
 
-        /// <summary>Interns a world state key name.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_intern_key")]
-        public static extern int DomainInternKey(IntPtr domain, byte[] name, out int key);
+        /// <summary>Copies the domain ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_id_utf8")]
+        public static extern int DomainIdUtf8(IntPtr domain, [Out] byte[] buffer, int capacity, out int length);
 
-        /// <summary>Interns a String literal; ids are 0 to N-1 in interning order.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_intern_string")]
-        public static extern int DomainInternString(IntPtr domain, byte[] text, out int id);
+        /// <summary>Copies the domain name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_name_utf8")]
+        public static extern int DomainNameUtf8(IntPtr domain, [Out] byte[] buffer, int capacity, out int length);
 
-        /// <summary>Adds a primitive task.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_primitive")]
-        public static extern int DomainAddPrimitive(IntPtr domain, byte[] id, out int task);
+        /// <summary>Returns the number of keys, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_key_count")]
+        public static extern int DomainKeyCount(IntPtr domain);
 
-        /// <summary>Adds a compound task.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_compound")]
-        public static extern int DomainAddCompound(IntPtr domain, byte[] id, out int task);
+        /// <summary>Copies the name of a key.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_key_utf8")]
+        public static extern int DomainKeyUtf8(IntPtr domain, int key, [Out] byte[] buffer, int capacity, out int length);
 
-        /// <summary>Adds a method (ID <c>compound.method</c>) to a compound task.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_method")]
-        public static extern int DomainAddMethod(IntPtr domain, int compound, byte[] id, out int method);
+        /// <summary>Returns the number of String literals, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_string_count")]
+        public static extern int DomainStringCount(IntPtr domain);
 
-        /// <summary>
-        /// Adds a data constraint to the domain's library: the conditions checked in order (the first
-        /// failure wins), then the name, then its uniqueness; nothing is added on failure.
-        /// </summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_constraint")]
-        public static extern int DomainAddConstraint(
-            IntPtr domain, byte[] name, [In] HtnNativeCondition[] conditions, int count, out int constraint);
-
-        /// <summary>
-        /// Adds a free-logic constraint evaluated by <paramref name="check"/>; <paramref name="origin"/> is the
-        /// source file of a lambda or the full type name of a class (<paramref name="originKind"/> 0 or 1).
-        /// </summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_constraint_callback")]
-        public static extern int DomainAddConstraintCallback(
-            IntPtr domain, byte[] name, int originKind, byte[] origin, int sourceLine, IntPtr check, IntPtr user, out int constraint);
-
-        /// <summary>Adds a data effect set: the effects checked in order, then the name, the type and its uniqueness.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_effect_set")]
-        public static extern int DomainAddEffectSet(
-            IntPtr domain, byte[] name, int type, [In] HtnNativeEffect[] effects, int count, out int effectSet);
-
-        /// <summary>Adds a free-logic effect set applied by <paramref name="apply"/>.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_add_effect_set_callback")]
-        public static extern int DomainAddEffectSetCallback(
-            IntPtr domain, byte[] name, int type, int originKind, byte[] origin, int sourceLine, IntPtr apply, IntPtr user, out int effectSet);
-
-        /// <summary>Appends a precondition constraint, by reference, to a primitive.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_add_constraint")]
-        public static extern int PrimitiveAddConstraint(IntPtr domain, int primitive, int constraint);
-
-        /// <summary>Appends an effect set, by reference, to a primitive.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_add_effect_set")]
-        public static extern int PrimitiveAddEffectSet(IntPtr domain, int primitive, int effectSet);
-
-        /// <summary>Appends a precondition constraint, by reference, to a method.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_add_constraint")]
-        public static extern int MethodAddConstraint(IntPtr domain, int method, int constraint);
-
-        /// <summary>Appends a subtask reference to a method.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_add_subtask")]
-        public static extern int MethodAddSubtask(IntPtr domain, int method, int task);
-
-        /// <summary>Copies the details of the domain's last failure.</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_last_error")]
-        public static extern int DomainLastError(IntPtr domain, out HtnNativeError error);
-
-        /// <summary>Copies the message of the domain's last failure (UTF-8, without terminator in the length).</summary>
-        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_last_error_message")]
-        public static extern int DomainLastErrorMessage(IntPtr domain, [Out] byte[] buffer, int capacity, out int length);
+        /// <summary>Copies the text of a String literal.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_string_utf8")]
+        public static extern int DomainStringUtf8(IntPtr domain, int id, [Out] byte[] buffer, int capacity, out int length);
 
         /// <summary>Returns the number of constraints, or a negative status.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_constraint_count")]
@@ -196,9 +294,129 @@ namespace HtnGraph.Native
         public static extern int EffectSetEffectTextUtf8(
             IntPtr domain, int effectSet, int index, [Out] byte[] buffer, int capacity, out int length);
 
-        /// <summary>Creates a state with every key missing; freezes the domain.</summary>
+        /// <summary>Returns the number of compounds, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_compound_count")]
+        public static extern int DomainCompoundCount(IntPtr domain);
+
+        /// <summary>Returns the number of primitives, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_primitive_count")]
+        public static extern int DomainPrimitiveCount(IntPtr domain);
+
+        /// <summary>Returns the number of methods, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_method_count")]
+        public static extern int DomainMethodCount(IntPtr domain);
+
+        /// <summary>Returns 1 and the index of the compound with this ID, 0 when there is none.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_find_compound")]
+        public static extern int DomainFindCompound(IntPtr domain, byte[] id, out int compound);
+
+        /// <summary>Returns 1 and the index of the primitive with this ID, 0 when there is none.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_find_primitive")]
+        public static extern int DomainFindPrimitive(IntPtr domain, byte[] id, out int primitive);
+
+        /// <summary>Returns 1 and the index of the method with this ID, 0 when there is none.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_find_method")]
+        public static extern int DomainFindMethod(IntPtr domain, byte[] id, out int method);
+
+        /// <summary>Reads the shape of a compound.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_compound_info")]
+        public static extern int CompoundInfo(IntPtr domain, int compound, out HtnNativeCompoundSummary summary);
+
+        /// <summary>Copies a compound's ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_compound_id_utf8")]
+        public static extern int CompoundIdUtf8(IntPtr domain, int compound, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies a compound's name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_compound_name_utf8")]
+        public static extern int CompoundNameUtf8(IntPtr domain, int compound, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Reads the index of a compound's method at a port.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_compound_method")]
+        public static extern int CompoundMethod(IntPtr domain, int compound, int index, out int method);
+
+        /// <summary>Reads the shape of a method.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_info")]
+        public static extern int MethodInfo(IntPtr domain, int method, out HtnNativeMethodSummary summary);
+
+        /// <summary>Copies a method's ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_id_utf8")]
+        public static extern int MethodIdUtf8(IntPtr domain, int method, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies a method's name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_name_utf8")]
+        public static extern int MethodNameUtf8(IntPtr domain, int method, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Reads the constraint id of a method precondition.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_precondition")]
+        public static extern int MethodPrecondition(IntPtr domain, int method, int index, out int constraint);
+
+        /// <summary>Reads the constraint id of a method invariant.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_invariant")]
+        public static extern int MethodInvariant(IntPtr domain, int method, int index, out int constraint);
+
+        /// <summary>Reads a method's subtask at a port.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_method_subtask")]
+        public static extern int MethodSubtask(IntPtr domain, int method, int index, out HtnNativeTaskRef task);
+
+        /// <summary>Reads the shape of a primitive.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_info")]
+        public static extern int PrimitiveInfo(IntPtr domain, int primitive, out HtnNativePrimitiveSummary summary);
+
+        /// <summary>Copies a primitive's ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_id_utf8")]
+        public static extern int PrimitiveIdUtf8(IntPtr domain, int primitive, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies a primitive's name.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_name_utf8")]
+        public static extern int PrimitiveNameUtf8(IntPtr domain, int primitive, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies a primitive's action ID (empty when none).</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_action_id_utf8")]
+        public static extern int PrimitiveActionIdUtf8(IntPtr domain, int primitive, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Reads the constraint id of a primitive precondition.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_precondition")]
+        public static extern int PrimitivePrecondition(IntPtr domain, int primitive, int index, out int constraint);
+
+        /// <summary>Reads the id of a primitive effect set.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_primitive_effect_set")]
+        public static extern int PrimitiveEffectSet(IntPtr domain, int primitive, int index, out int effectSet);
+
+        /// <summary>Validates the domain; <paramref name="actionIds"/> holds <paramref name="count"/> NUL-terminated action IDs, or is null for no catalog.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_domain_validate")]
+        public static extern int DomainValidate(IntPtr domain, byte[] actionIds, int count, out IntPtr report);
+
+        /// <summary>Destroys a report.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_destroy")]
+        public static extern void ReportDestroy(IntPtr report);
+
+        /// <summary>Returns the number of issues, or a negative status.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_count")]
+        public static extern int ReportCount(IntPtr report);
+
+        /// <summary>Reads an issue's severity and element kind.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_issue")]
+        public static extern int ReportIssue(IntPtr report, int index, out HtnNativeIssue issue);
+
+        /// <summary>Copies an issue's code.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_code_utf8")]
+        public static extern int ReportCodeUtf8(IntPtr report, int index, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies an issue's element ID.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_element_id_utf8")]
+        public static extern int ReportElementIdUtf8(IntPtr report, int index, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Copies an issue's message.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_report_message_utf8")]
+        public static extern int ReportMessageUtf8(IntPtr report, int index, [Out] byte[] buffer, int capacity, out int length);
+
+        /// <summary>Creates a state of a built domain with every key missing.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_state_create")]
         public static extern IntPtr StateCreate(IntPtr domain);
+
+        /// <summary>Returns 1 and the id of the key named <paramref name="name"/> in the state's domain, 0 when there is none.</summary>
+        [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_state_find_key")]
+        public static extern int StateFindKey(IntPtr state, byte[] name, out int key);
 
         /// <summary>Destroys a state.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_state_destroy")]
@@ -309,7 +527,7 @@ namespace HtnGraph.Native
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_effect_set_apply")]
         public static extern int EffectSetApply(IntPtr domain, IntPtr state, int effectSet, IntPtr context);
 
-        /// <summary>Creates a planner with a depth limit in [1, 1024]; freezes the domain.</summary>
+        /// <summary>Creates a planner of a built domain with a depth limit in [1, 1024].</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_create")]
         public static extern IntPtr PlannerCreate(IntPtr domain, int maxDepth);
 
@@ -319,7 +537,7 @@ namespace HtnGraph.Native
 
         /// <summary>Plans the first <paramref name="rootCount"/> roots from a copy of the state.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_plan")]
-        public static extern int Plan(IntPtr planner, IntPtr state, int[] roots, int rootCount, IntPtr context);
+        public static extern int Plan(IntPtr planner, IntPtr state, [In] HtnNativeTaskRef[] roots, int rootCount, IntPtr context);
 
         /// <summary>Copies the last plan's primitive task ids into a caller buffer.</summary>
         [DllImport(Library, CallingConvention = CallingConvention.Cdecl, EntryPoint = "htn_planner_tasks")]

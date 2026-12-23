@@ -22,49 +22,48 @@ namespace HtnGraph.Tests.Native
         /// Unity Mono: returning 0 makes the gated method infeasible, so the fallback method is chosen.
         /// </summary>
         [Test]
-        public void DomainAddConstraintCallback_UnmanagedCallersOnlyPointer_IsHonored()
+        public void BuilderAddConstraintCallback_UnmanagedCallersOnlyPointer_IsHonored()
         {
-            using var domain = new NativeDomain();
-            var root = domain.AddCompound("r");
-            var gated = domain.AddMethod(root, "r.gated");
-            var fallback = domain.AddMethod(root, "r.fallback");
+            using var builder = new NativeDomainBuilder("D");
             delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int> check = &RejectAll;
-            HtnNative.DomainAddConstraintCallback(
-                domain.Handle, Utf8("Reject all"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out var gate);
-            domain.AddMethodConstraint(gated, gate);
+            HtnNative.BuilderAddConstraintCallback(
+                builder.Domain.BuilderHandle, Utf8("Reject all"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out _);
+            var root = builder.Compound("r");
+            root.Method("Gated", "r.gated").Condition("Reject all");
+            root.Method("Fallback", "r.fallback");
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             using var planner = new NativePlanner(domain);
-            planner.Plan(state, new[] { root });
+            planner.Plan(state, new[] { NativeTasks.Compound(domain, "r") });
 
-            Assert.That(planner.Records[0].Method, Is.EqualTo(fallback));
+            Assert.That(domain.MethodId(planner.Records[0].Method), Is.EqualTo("r.fallback"));
         }
 
         /// <summary>A free-logic precondition reads the simulated state, including planned effects.</summary>
         [Test]
         public void StateView_InsideFreeLogic_SeesEarlierEffects()
         {
-            using var domain = new NativeDomain();
-            var armed = domain.InternKey("armed");
-            var arm = domain.AddPrimitive("arm");
-            domain.AddPrimitiveEffectSet(arm, domain.AddEffectSet("Arm", EffectType.PlanOnly, e => e.Set("armed", true)));
-            var fire = domain.AddCompound("fire");
-            var shoot = domain.AddMethod(fire, "fire.shoot");
+            using var builder = new NativeDomainBuilder("D");
+            var armed = builder.InternKey("armed");
             var seen = false;
-            domain.AddMethodConstraint(shoot, domain.AddCustomConstraint("Armed", view => seen = view.IsBool(armed, true)));
+            builder.AddCustomConstraint("Armed", view => seen = view.IsBool(armed, true));
+            builder.Compound("Arm").Method("Arm").Action("arm").Effect("Arm", EffectType.PlanOnly, e => e.Set("armed", true));
+            builder.Compound("fire").Method("Shoot", "fire.shoot").Condition("Armed");
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             using var planner = new NativePlanner(domain);
-            planner.Plan(state, new[] { arm, fire });
+            planner.Plan(state, new[] { NativeTasks.Primitive(domain, "arm"), NativeTasks.Compound(domain, "fire") });
 
             Assert.That(seen, Is.True);
         }
 
         /// <summary>A raw callback returning a negative code fails the call with a message naming its constraint.</summary>
         [Test]
-        public void DomainAddConstraintCallback_NegativeCode_ThrowsNamingTheConstraint()
+        public void BuilderAddConstraintCallback_NegativeCode_ThrowsNamingTheConstraint()
         {
             using var domain = new NativeDomain();
             delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int> check = &FailWithThree;
-            HtnNative.DomainAddConstraintCallback(domain.Handle, Utf8("Gate"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out var gate);
+            HtnNative.BuilderAddConstraintCallback(domain.BuilderHandle, Utf8("Gate"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out var gate);
             using var state = new NativeWorldState(domain);
 
             Assert.That(() => state.IsSatisfied(gate), Throws.InvalidOperationException.With.Message.EqualTo("Free-logic constraint 'Gate' failed with code -3."));

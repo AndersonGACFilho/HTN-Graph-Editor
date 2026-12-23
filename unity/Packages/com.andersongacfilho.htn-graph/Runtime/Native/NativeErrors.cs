@@ -14,8 +14,9 @@ namespace HtnGraph.Native
     /// </summary>
     internal static class NativeErrors
     {
-        private const int ElementTask = 1;
+        private const int ElementPrimitive = 1;
         private const int ElementMethod = 2;
+        private const int ElementCompound = 3;
         private const int GroupConstraint = 1;
         private const int GroupEffectSet = 2;
         private const int OperatorCondition = 1;
@@ -27,35 +28,19 @@ namespace HtnGraph.Native
         private const int ArgumentSourceLine = 6;
         private const int ArgumentLogic = 7;
         private const int ArgumentLibrary = 8;
+        private const int ArgumentConstraintName = 10;
+        private const int ArgumentEffectSetName = 11;
+        private const int ArgumentNameOrId = 12;
+        private const int ArgumentCompoundNameOrId = 13;
+        private const int ArgumentActionId = 14;
+        private const int ArgumentPrefix = 15;
+        private const int ArgumentId = 16;
 
         /// <summary>The C# core's message for a change after the domain was built.</summary>
         public const string FrozenMessage = "The builder has already built its domain";
 
         /// <summary>The C# core's message for a reentrant plan call.</summary>
         public const string ReentrantMessage = "Planner.Plan is not reentrant.";
-
-        /// <summary>Throws for a failed domain construction call about the task or method <paramref name="id"/>.</summary>
-        /// <param name="status">The negative status.</param>
-        /// <param name="domain">The domain that failed.</param>
-        /// <param name="kind">"primitive", "compound" or "method".</param>
-        /// <param name="id">The ID passed to the call.</param>
-        public static void ThrowForDefinition(int status, NativeDomain domain, string kind, string id)
-        {
-            switch ((HtnNativeStatus)status)
-            {
-                case HtnNativeStatus.InvalidId:
-                    throw new DomainDefinitionException(new[]
-                    {
-                        kind == "method"
-                            ? "Invalid method ID '" + id + "': expected compound.method in lowercase letters, digits and underscores"
-                            : "Invalid task ID '" + id + "': expected lowercase letters, digits and underscores, segments separated by '/'",
-                    });
-                case HtnNativeStatus.DuplicateId:
-                    throw new DomainDefinitionException(new[] { "Duplicate " + kind + " ID '" + id + "'" });
-                default:
-                    throw domain.LastError(status);
-            }
-        }
 
         /// <summary>Returns the exception for a failed call, or null for HTN_OK and HTN_NO_PLAN.</summary>
         /// <param name="status">The status.</param>
@@ -127,6 +112,20 @@ namespace HtnGraph.Native
                     return new ArgumentException(message, "logic");
                 case ArgumentLibrary:
                     return new ArgumentException(message, error.GroupKind == GroupEffectSet ? "effectSets" : "constraints");
+                case ArgumentConstraintName:
+                    return new ArgumentException(message, "constraintName");
+                case ArgumentEffectSetName:
+                    return new ArgumentException(message, "effectSetName");
+                case ArgumentNameOrId:
+                    return new ArgumentException(message, "nameOrId");
+                case ArgumentCompoundNameOrId:
+                    return new ArgumentException(message, "compoundNameOrId");
+                case ArgumentActionId:
+                    return new ArgumentException(message, "actionId");
+                case ArgumentPrefix:
+                    return new ArgumentException(message, "prefix");
+                case ArgumentId:
+                    return new ArgumentException(message, "id");
                 default:
                     return new ArgumentException(string.IsNullOrEmpty(message)
                         ? "Native HTN call failed with status " + HtnNativeStatus.Argument + "."
@@ -157,8 +156,10 @@ namespace HtnGraph.Native
             {
                 case ElementMethod when domain != null:
                     return "method '" + domain.MethodId(error.Element) + "'";
-                case ElementTask when domain != null:
-                    return "task '" + domain.TaskId(error.Element) + "'";
+                case ElementPrimitive when domain != null:
+                    return "primitive '" + domain.PrimitiveId(error.Element) + "'";
+                case ElementCompound when domain != null:
+                    return "compound '" + domain.CompoundId(error.Element) + "'";
                 default:
                     return "a native call";
             }

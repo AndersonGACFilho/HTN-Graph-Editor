@@ -1,7 +1,6 @@
 namespace HtnGraph.NativeProof
 {
     using System;
-    using System.Collections.Generic;
     using System.Linq;
     using System.Runtime.CompilerServices;
     using System.Runtime.InteropServices;
@@ -11,9 +10,9 @@ namespace HtnGraph.NativeProof
     using UnityEngine;
 
     /// <summary>
-    /// Player proof of #146 (compiled only with HTN_NATIVE_PROOF, set by NativeProofBuild): plans
-    /// conformance fixture 01 through the native core with a free-logic precondition, checks an
-    /// [UnmanagedCallersOnly] callback, and logs one line with the result.
+    /// Player proof of #146 (compiled only with HTN_NATIVE_PROOF, set by NativeProofBuild): builds
+    /// conformance fixture 01 with the native domain builder (ABI 4), plans it with a free-logic
+    /// precondition, checks an [UnmanagedCallersOnly] callback, and logs one line with the result.
     /// </summary>
     public static unsafe class NativeProofRunner
     {
@@ -52,84 +51,73 @@ namespace HtnGraph.NativeProof
 
         private static (string[] Plan, int Calls) PlanFixture01()
         {
-            using var domain = new NativeDomain();
-            var keys = new Dictionary<string, int>();
-            foreach (var key in new[] { "has_key", "at_key", "at_door", "door_open", "done" })
+            var calls = 0;
+            using var builder = new NativeDomainBuilder("Key Door", "key_door");
+            var hasKey = builder.InternKey("has_key");
+            foreach (var key in new[] { "at_key", "at_door", "door_open", "done" })
             {
-                keys[key] = domain.InternKey(key);
+                builder.InternKey(key);
             }
 
-            var tasks = new Dictionary<string, int>();
-            int Facts(string name, (string, bool)[] facts)
+            builder.AddCustomConstraint("ensure_has_key.acquire_key pre", view =>
             {
-                return domain.AddConstraint(name, c =>
+                calls++;
+                return view.IsBool(hasKey, false);
+            });
+
+            void Facts(NativeConditionListBuilder c, (string, bool)[] facts)
+            {
+                foreach (var (key, value) in facts)
                 {
-                    foreach (var (key, value) in facts)
-                    {
-                        c.Is(key, WorldValue.FromBool(value));
-                    }
-                });
+                    c.Is(key, WorldValue.FromBool(value));
+                }
             }
 
-            void Primitive(string id, (string, bool)[] pre, (string, bool)[] eff)
+            void Primitive(NativeMethodBuilder method, string id, (string, bool)[] pre, (string, bool)[] eff)
             {
-                var task = tasks[id] = domain.AddPrimitive(id);
-                domain.AddPrimitiveConstraint(task, Facts(id + " pre", pre));
-                domain.AddPrimitiveEffectSet(task, domain.AddEffectSet(id + " eff", EffectType.PlanOnly, e =>
+                method.Action(id, id).Do("demo." + id).Condition(id + " pre", c => Facts(c, pre)).Effect(id + " eff", EffectType.PlanOnly, e =>
                 {
                     foreach (var (key, value) in eff)
                     {
                         e.Set(key, WorldValue.FromBool(value));
                     }
-                }));
+                });
             }
 
-            Primitive("go_to_key", new[] { ("has_key", false) }, new[] { ("at_key", true), ("at_door", false) });
-            Primitive("pickup_key", new[] { ("at_key", true), ("has_key", false) }, new[] { ("has_key", true) });
-            Primitive("go_to_door", new[] { ("has_key", true), ("door_open", false) }, new[] { ("at_door", true), ("at_key", false) });
-            Primitive("open_door", new[] { ("at_door", true), ("has_key", true), ("door_open", false) }, new[] { ("door_open", true) });
-            Primitive("go_to_goal", new[] { ("door_open", true), ("done", false) }, new[] { ("done", true), ("at_door", false) });
-            foreach (var compound in new[] { "escape", "ensure_has_key", "ensure_door_open" })
-            {
-                tasks[compound] = domain.AddCompound(compound);
-            }
+            var escape = builder.Compound("escape", "escape");
+            var hasKeyCompound = builder.Compound("ensure_has_key", "ensure_has_key");
+            var doorOpen = builder.Compound("ensure_door_open", "ensure_door_open");
+            var exit = escape.Method("escape.exit_through_open_door", "escape.exit_through_open_door")
+                .Condition("escape.exit_through_open_door pre", c => Facts(c, new[] { ("done", false), ("door_open", true) }));
+            Primitive(exit, "go_to_goal", new[] { ("door_open", true), ("done", false) }, new[] { ("done", true), ("at_door", false) });
+            escape.Method("escape.prepare_and_exit", "escape.prepare_and_exit")
+                .Condition("escape.prepare_and_exit pre", c => Facts(c, new[] { ("done", false), ("door_open", false) }))
+                .Call("ensure_has_key").Call("ensure_door_open").UsePrimitive("go_to_goal");
+            hasKeyCompound.Method("ensure_has_key.already_has_key", "ensure_has_key.already_has_key")
+                .Condition("ensure_has_key.already_has_key pre", c => Facts(c, new[] { ("has_key", true) }));
+            var acquire = hasKeyCompound.Method("ensure_has_key.acquire_key", "ensure_has_key.acquire_key").Condition("ensure_has_key.acquire_key pre");
+            Primitive(acquire, "go_to_key", new[] { ("has_key", false) }, new[] { ("at_key", true), ("at_door", false) });
+            Primitive(acquire, "pickup_key", new[] { ("at_key", true), ("has_key", false) }, new[] { ("has_key", true) });
+            doorOpen.Method("ensure_door_open.already_open", "ensure_door_open.already_open")
+                .Condition("ensure_door_open.already_open pre", c => Facts(c, new[] { ("door_open", true) }));
+            var open = doorOpen.Method("ensure_door_open.open_door", "ensure_door_open.open_door")
+                .Condition("ensure_door_open.open_door pre", c => Facts(c, new[] { ("door_open", false), ("has_key", true) }));
+            Primitive(open, "go_to_door", new[] { ("has_key", true), ("door_open", false) }, new[] { ("at_door", true), ("at_key", false) });
+            Primitive(open, "open_door", new[] { ("at_door", true), ("has_key", true), ("door_open", false) }, new[] { ("door_open", true) });
 
-            var calls = 0;
-            void Method(string id, (string, bool)[] pre, bool freeLogic, params string[] subtasks)
-            {
-                var method = domain.AddMethod(tasks[id.Substring(0, id.IndexOf('.'))], id);
-                domain.AddMethodConstraint(method, freeLogic
-                    ? domain.AddCustomConstraint(id + " pre", view =>
-                    {
-                        calls++;
-                        return view.IsBool(keys["has_key"], false);
-                    })
-                    : Facts(id + " pre", pre));
-
-                foreach (var subtask in subtasks)
-                {
-                    domain.AddSubtask(method, tasks[subtask]);
-                }
-            }
-
-            Method("escape.exit_through_open_door", new[] { ("done", false), ("door_open", true) }, false, "go_to_goal");
-            Method("escape.prepare_and_exit", new[] { ("done", false), ("door_open", false) }, false, "ensure_has_key", "ensure_door_open", "go_to_goal");
-            Method("ensure_has_key.already_has_key", new[] { ("has_key", true) }, false);
-            Method("ensure_has_key.acquire_key", new[] { ("has_key", false) }, true, "go_to_key", "pickup_key");
-            Method("ensure_door_open.already_open", new[] { ("door_open", true) }, false);
-            Method("ensure_door_open.open_door", new[] { ("door_open", false), ("has_key", true) }, false, "go_to_door", "open_door");
-
+            using var domain = builder.Build();
             string[] plan;
             using (var state = new NativeWorldState(domain))
             using (var planner = new NativePlanner(domain))
             {
-                foreach (var key in keys.Values)
+                for (var key = 0; key < domain.KeyCount; key++)
                 {
                     state.Set(key, WorldValue.FromBool(false));
                 }
 
-                planner.Plan(state, new[] { tasks["escape"] });
-                plan = planner.Tasks.Select(domain.TaskId).ToArray();
+                domain.TryGetCompound("escape", out var root);
+                planner.Plan(state, new[] { NativeTaskRef.Compound(root) });
+                plan = planner.Tasks.Select(domain.PrimitiveId).ToArray();
             }
 
             return (plan, calls);
@@ -137,18 +125,21 @@ namespace HtnGraph.NativeProof
 
         private static bool UnmanagedCallersOnlyHonored()
         {
-            var domain = HtnNative.DomainCreate();
+            var builder = HtnNative.BuilderCreate(Utf8("D"), null);
+            var domain = IntPtr.Zero;
             try
             {
-                HtnNative.DomainAddCompound(domain, Utf8("r"), out var root);
-                HtnNative.DomainAddMethod(domain, root, Utf8("r.gated"), out var gated);
-                HtnNative.DomainAddMethod(domain, root, Utf8("r.fallback"), out var fallback);
                 delegate* unmanaged[Cdecl]<IntPtr, IntPtr, IntPtr, int> check = &RejectAll;
-                HtnNative.DomainAddConstraintCallback(domain, Utf8("Reject all"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out var gate);
-                HtnNative.MethodAddConstraint(domain, gated, gate);
+                HtnNative.BuilderAddConstraintCallback(builder, Utf8("Reject all"), 0, Utf8(string.Empty), 0, (IntPtr)check, IntPtr.Zero, out _);
+                HtnNative.BuilderCompound(builder, Utf8("r"), null, out var root);
+                HtnNative.BuilderMethod(builder, root, Utf8("gated"), null, out var gated);
+                HtnNative.BuilderConditionNamed(builder, gated, Utf8("Reject all"));
+                HtnNative.BuilderMethod(builder, root, Utf8("fallback"), null, out _);
+                HtnNative.BuilderBuild(builder, out domain);
+                HtnNative.DomainFindMethod(domain, Utf8("r.fallback"), out var fallback);
                 var state = HtnNative.StateCreate(domain);
                 var planner = HtnNative.PlannerCreate(domain, HtnNative.DefaultMaxDepth);
-                HtnNative.Plan(planner, state, new[] { root }, 1, IntPtr.Zero);
+                HtnNative.Plan(planner, state, new[] { new HtnNativeTaskRef { Kind = 1, Index = 0 } }, 1, IntPtr.Zero);
                 var records = new HtnNativeRecord[4];
                 HtnNative.PlannerRecords(planner, records, records.Length, out var count);
                 HtnNative.PlannerDestroy(planner);
@@ -158,6 +149,7 @@ namespace HtnGraph.NativeProof
             finally
             {
                 HtnNative.DomainDestroy(domain);
+                HtnNative.BuilderDestroy(builder);
             }
         }
 

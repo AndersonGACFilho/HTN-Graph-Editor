@@ -103,16 +103,18 @@ namespace HtnGraph.Tests.Native
         [Test]
         public void Plan_CustomEffectSet_IsSeenByLaterPreconditions()
         {
-            using var domain = new NativeDomain();
-            var armed = domain.InternKey("armed");
-            var arm = domain.AddPrimitive("arm");
-            domain.AddPrimitiveEffectSet(arm, domain.AddCustomEffectSet("Arm", EffectType.PlanAndExecute, writer => writer.Set(armed, true)));
-            var shoot = domain.AddPrimitive("shoot");
-            domain.AddPrimitiveConstraint(shoot, domain.AddConstraint("Armed", c => c.Is("armed", true)));
+            using var builder = new NativeDomainBuilder("D");
+            var armed = builder.InternKey("armed");
+            builder.AddCustomEffectSet("Arm", EffectType.PlanAndExecute, writer => writer.Set(armed, true));
+            var work = builder.Compound("Work").Method("Go");
+            work.Action("arm").Effect("Arm");
+            work.Action("shoot").Condition("Armed", c => c.Is("armed", true));
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             using var planner = new NativePlanner(domain);
+            var roots = new[] { NativeTasks.Primitive(domain, "arm"), NativeTasks.Primitive(domain, "shoot") };
 
-            Assert.That(planner.Plan(state, new[] { arm, shoot }) && state.Count == 0, Is.True);
+            Assert.That(planner.Plan(state, roots) && state.Count == 0, Is.True);
         }
 
         /// <summary>An exception a planned custom effect set throws is rethrown by Plan as the same object.</summary>
@@ -120,13 +122,14 @@ namespace HtnGraph.Tests.Native
         public void Plan_ThrowingEffectSet_RethrowsTheSameException()
         {
             var thrown = new InvalidOperationException("jammed");
-            using var domain = new NativeDomain();
-            var arm = domain.AddPrimitive("arm");
-            domain.AddPrimitiveEffectSet(arm, domain.AddCustomEffectSet("Arm", EffectType.PlanOnly, writer => throw thrown));
+            using var builder = new NativeDomainBuilder("D");
+            builder.AddCustomEffectSet("Arm", EffectType.PlanOnly, writer => throw thrown);
+            builder.Compound("Work").Method("Go").Action("arm").Effect("Arm");
+            using var domain = builder.Build();
             using var state = new NativeWorldState(domain);
             using var planner = new NativePlanner(domain);
 
-            Assert.That(() => planner.Plan(state, new[] { arm }), Throws.Exception.SameAs(thrown));
+            Assert.That(() => planner.Plan(state, new[] { NativeTasks.Primitive(domain, "arm") }), Throws.Exception.SameAs(thrown));
         }
 
         /// <summary>A report entry of a present key carries the value the state held.</summary>
