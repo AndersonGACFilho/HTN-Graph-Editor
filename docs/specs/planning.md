@@ -7,8 +7,9 @@ implementations (#15), and the planner that turns root tasks into a plan with me
 backtracking and decomposition records (#16), the declared heuristic strategy (#17), and the
 planner's events and planning cost (#18), the cost-ordered heuristic (#33) and the optimal search
 by branch and bound (#34). The strategy contract and the three base strategies also exist in the
-native core with their Unity and Unreal adapters (#64, engine notes below); the native planner uses
-them from #65 on.
+native core with their Unity and Unreal adapters (#64), and so do the planner, its decomposition
+records, events, trace and planning cost (#65, engine notes below), except the cost-ordered strategy
+and branch and bound (#73).
 
 ## Concepts
 
@@ -326,9 +327,9 @@ them from #65 on.
 ### Native
 
 The native core (`native/core/include/htn/strategies.hpp`, namespace `htn`, [native](native.md))
-implements rules 1 to 10 and 30 to 36 (#64); the planner of the core asks its strategy from #65 on,
-so rules 2 and 17 (the planner's check and call) apply there, and `htn_strategy_order` calls a
-strategy directly until then.
+implements rules 1 to 10 and 30 to 36 (#64) and, with the planner of #65, every rule of "Planning
+call", "Backtracking and trials", "Decomposition records", "Limits", "Planning events" and "Planning
+cost" (below, "Native planner"); `htn_strategy_order` still calls a strategy directly.
 
 - **Contract.** `htn::MethodSelectionStrategy::order_methods(domain, compound, feasible, depth,
   state, context, out, error)` writes the feasible method indices (in port order) in the order to
@@ -390,6 +391,70 @@ strategy directly until then.
   the C# planner's strategy cases (`Plan_StrategyDropsMethod_...`, `Plan_StrategyDuplicatesMethod_...`);
   `capi_strategy_tests.cpp` the ABI.
 
+#### Native planner
+
+`htn/planner.hpp` and `htn/planning_cost.hpp` (#65) hold the planner with the C# planner's rules and
+results; nothing in them is new behavior, so no divergence is added.
+
+- **Options.** `htn::PlannerOptions{max_depth}` (default 64); `PlannerOptions::make(value, out,
+  error)` refuses a value outside `[1, 1024]` with `Status::Argument` (`ArgumentKind::MaxDepth`) and
+  the C# message `MaxDepth must lie in [1, 1024], got <value>.`
+- **Planner.** `htn::Planner(domain, strategy, options)` (a null strategy is depth-first; the strategy
+  must outlive the planner and serve it alone) plans with `plan(state, roots, context)`: one copy of
+  the state (`assign` into its own simulated state), roots in order at depth 0, one trial per method
+  attempt, rollback and truncation of tasks, records and candidates on failure, the depth limit
+  before any filtering, a fresh slice of the feasible stack per expansion, exactly one strategy call
+  per expansion (also with no feasible method) and the permutation check of rule 10 for every
+  strategy (the built-in ones too), with the C# message and the strategy's `name()`. It returns
+  `Ok`, `NoPlan` (the result keeps the prefix; `planned_roots()` counts the planned roots, so the
+  unplanned ones are the rest) or an error; after an error the tasks, records and candidates are
+  empty and neither `plan_built` nor `plan_decided` is raised. A root with index -1 stands for a
+  task that is neither a primitive nor a compound: when the planner reaches it (after its
+  `RootStarted` entry, as the C# planner throws then) it fails with `Status::UnknownTaskType`,
+  `planned_roots()` being its position; adapters word the C# exception. A nested call is
+  `Status::Reentrant`.
+- **Records.** `htn::Decomposition{method, compound, start, end, depth, candidates_start,
+  candidate_count, failed_count}`: the candidates are a slice of the planner's candidate pool
+  (`candidates()`, or `candidates(record)` and `failed(record)`), the failed methods its first
+  `failed_count` entries (rule 15), so keeping them allocates nothing after warm-up. Records come in
+  post-order. `htn::MethodDecomposition` is the self-contained value (C# `MethodDecomposition`:
+  `make` with the C# range messages, `rebased`, `failed()` as a prefix, `is_empty`, equality).
+- **Events.** `plan_built()` (`htn::Event<PlanningStats>`), `plan_decided()`
+  (`htn::Event<PlanDecision>`: the records and the candidate pool) and `trace_recorded()`
+  (`htn::Event<PlanningTraceEntry>`). Subscriber presence is read at the start of the call; with no
+  subscriber the planner collects no ID list, evaluates no failed condition and builds no payload.
+  Payloads are views into the planner's buffers, valid only while the handler runs. `PlanningStats`
+  carries the duration in 100 ns ticks (the core's steady clock, from the start of the call to just
+  before the event), the feasible and tried method indices, backtracks and the deepest expansion;
+  `PlanningTraceEntry` the kind (`htn::PlanningTraceKind`, the C# values), task, depth, method, span,
+  feasible and offered methods, infeasible methods (`htn::InfeasibleMethod`, a slice of the entry's
+  conditions: failed preconditions then failed invariants, through `htn::append_unsatisfied`), the
+  failed preconditions of a rejected primitive and the simulated state (for String actuals). A
+  handler stands for a C# handler that throws by calling `abort_plan(code)`: the call stops at the
+  end of that invocation with `Status::Callback` (`code` in `error.a`), raising nothing more.
+- **Cost.** `htn::PlanningCostRecorder::attach(planner)` returns an `EventSubscriptionSet` over both
+  events; `on_plan_built`, `on_plan_decided` (records with more than one candidate are decisions),
+  `reset` and `snapshot` (`htn::PlanningCost`, with `replans()`). `PlanningCost::to_string()` is the
+  C# text, milliseconds computed from the ticks with integer arithmetic and rounded half away from
+  zero at the second decimal, as `{0:0.00}` gives for `TimeSpan.TotalMilliseconds`, so the text
+  depends on no locale.
+- **Allocation.** For a data-only domain, a warm plan call allocates nothing with no subscriber
+  (`Planner_WarmPlanOfDataOnlyDomain_DoesNotAllocate`, also with a strategy) and nothing with
+  handlers that allocate nothing themselves (`Planner_WarmPlanWithNonAllocatingSubscribers_...`,
+  and through the ABI `Capi_PlanWithSubscribers_DoesNotAllocateAfterWarmUp`). The recursion uses
+  three frames per depth level (`plan_compound`, `try_methods`, `plan_task`); trace payloads are
+  built in separate functions, so `MaxSupportedDepth` fits the default stacks.
+- **C ABI 6.** `htn_planner_create(domain, strategy, max_depth)`, `htn_planner_candidates`,
+  `htn_planner_state`, `htn_planner_subscribe`/`_unsubscribe` and the `htn_cost_recorder_*` functions
+  ([native](native.md) rules 21b and 22).
+- **Tests.** `native/tests/planner_tests.cpp` (every case of the C# `PlannerTests` with its C# name,
+  `Throws<X>Exception` reading as the status), `planner_options_tests.cpp`,
+  `method_decomposition_tests.cpp`, `planner_events_tests.cpp`, `planning_trace_tests.cpp` and
+  `planning_cost_recorder_tests.cpp` (the C# classes of #16 and #18, `Plan_NoSubscribers_
+  AllocatesLessThanWithSubscribers` counting `operator new`: none without subscribers), the abort and
+  allocation cases above, and `capi_planner_tests.cpp` (the ABI). `planning_support.hpp` builds the
+  C# test domains with the builder and holds the stub strategies.
+
 #### Unity adapter
 
 `HtnGraph.Native` wraps the strategies ([native](native.md) rule 24): `NativeStrategy` (abstract,
@@ -410,6 +475,35 @@ logic; the errors are the C# core's (`InvalidOperationException` for a NaN score
 `StrategyParityTests` runs the #15 and #17 examples, seeded random sequences (nine seeds, 60 calls of
 0 to 6 methods each, and the first positions of 10 000 calls) and C# strategies through the bridge
 in both cores and compares orders, draws (with Unity's own `System.Random`), scores and exceptions.
+
+The planner (#65): `NativePlanner(NativeDomain, NativeStrategy, maxDepth)` plans on native indices and
+keeps each record's candidates and failed count (`NativeDecomposition.Candidates`, `FailedCount`,
+`Failed`). `NativeCorePlanner` is the swap point of ADR 0002: the C# `Planner` API (`Domain`, `Strategy`,
+`Options`, `Plan(IReadOnlyList<ITask>, IReadOnlyWorldState)` returning a `PlanningResult`, and the
+`PlanBuilt`, `PlanDecided` and `TraceRecorded` events with the C# payloads) with the search in the
+native core. It mirrors the C# domain with `NativeDomainBuilder.BuildFrom(Domain)` (or takes a native
+domain built separately), runs `DepthFirstStrategy` as the native depth-first strategy and any other
+C# strategy through `NativeStrategyBridge` (so a stateful strategy keeps its own state), matches roots
+by ID (a task of another type becomes a root with index -1, so `UnknownTaskTypeException` comes after
+its `RootStarted` entry, as in C#), copies the state's entries for the keys the domain knows, and maps
+tasks, methods, compounds and constraints back to the C# objects. Keys of the input that the native
+domain does not know (only a strategy can read them: no condition or effect names them) are read from
+the input by the views given to bridged strategies and scores, and are kept in `FinalState`, which is
+the input's copy with the simulated values written over it. Events: at the start of each call the
+adapter subscribes `PlanBuilt` and `TraceRecorded` natively when, and only when, the C# event has
+subscribers (`PlannerEventBridge`, one static `[MonoPInvokeCallback]` entry point), which is when the
+core reads its own; `PlanDecided` is raised by the adapter from the returned result after the native
+call, with `result.Decompositions` itself (as the C# planner passes it) when it had subscribers at the
+start. A handler's exception aborts the native call and is rethrown unchanged. The branch-and-bound
+options (#73) and C# free logic are refused (`NotSupportedException`). `NativePlanningCostRecorder`
+attaches the core's recorder to native planners (no managed payload) and `Format(PlanningCost)` is the
+core's text. `PlannerParityTests` runs every #16 and #18 worked example (73 scripts: each scenario with and without subscribers, the cost-recorder scripts, a handler that throws in each event, a subscriber added during a call and the reentrant call) and 60 seeded random domains built through `DomainBuilder` and `NativeDomainBuilder`
+from one description (integer and Bool keys, preconditions, invariants, recursion, effects that fail,
+depth limits 2 to 4, the depth-first, reverse, random and declared heuristic strategies, two calls
+each) through both planners and compares the full text of results, exceptions, strategy calls, events
+and cost; `CostText_NativeCore_MatchesTheCSharpCore` compares the cost text for 18 durations.
+`PlannerFixtureParityTests` (conformance assembly) does the same for the first plan of every
+conformance fixture (26 fixtures, with and without subscribers).
 
 ### Unreal
 
@@ -443,7 +537,55 @@ Over the native core ([unreal](unreal.md), "Native core adapter"); public header
 7. **Allocation.** Depth-first allocates nothing when `OutOrdered` has the capacity; the others reuse
    the core's buffers and allocate only to grow them.
 
-Specs (`HtnGraphTests/Private/Core/Planning/`): `HtnGraph.Core.DepthFirstStrategy`,
+The planner (#65): `FHtnPlanner(TSharedRef<const FHtnNativeDomain>, TSharedRef<IHtnMethodSelectionStrategy>,
+FHtnPlannerOptions)` with `Plan(TConstArrayView<FHtnNativeTaskRef>, const FHtnNativeWorldState&)` returning
+`THtnResult<FHtnPlanningResult>` (`Domain`, primitive indices `Tasks`, `Decompositions`, an owned
+`FinalState`, `PlannedRoots`, `UnplannedRoots`, `HasPlan()`), `FHtnMethodDecomposition` (indices,
+`GetCandidates`, `GetFailed` as a prefix, `Rebased`, `==`), `FHtnPlanningStats` (method IDs as `FName`),
+`EHtnPlanningTraceKind`, `FHtnInfeasibleMethod`, `FHtnPlanningTraceEntry`, `FHtnPlanningCost` and
+`FHtnPlanningCostRecorder`, and the events `OnPlanBuilt()`, `OnPlanDecided()`, `OnTraceRecorded()`.
+
+8. **Errors.** `Plan` returns the first error met (the strategy's own error unchanged, then the core's
+   mapped as above) and raises neither `OnPlanBuilt` nor `OnPlanDecided`; trials close as the core
+   unwinds, so the input is untouched.
+9. **Reentrancy.** A nested `Plan` on the same planner is `checkf(!bPlanning, TEXT("FHtnPlanner::Plan is
+   not reentrant."))`; different planners may plan concurrently over one domain.
+10. **Strategy and permutation check.** The planner runs its `IHtnMethodSelectionStrategy` as the core's
+    callback strategy, so the core checks every order with the C# message;
+    `IHtnMethodSelectionStrategy::GetDebugName()` (default `strategy`, the built-ins return the C# type
+    names) names it.
+11. **Null roots.** A default `FHtnNativeTaskRef` (index `INDEX_NONE`) among the roots returns
+    `UnknownTaskType` (`Task '<none>' has unsupported type null; expected Primitive or Compound.`) when
+    the planner reaches it.
+12. **Timing.** `Duration` is the core's measurement (a steady clock, 100 ns ticks, from the start of the
+    call to just before `OnPlanBuilt`), the same in every engine, instead of `FPlatformTime::Cycles64`.
+13. **Payloads.** The engine events are subscribed on the core only while they have subscribers (read at
+    the start of the call), so without subscribers no `FHtnPlanningStats` or trace entry is built
+    (`GetBuiltPayloadCount()`, diagnostics for the specs). `OnPlanDecided` is raised with a const
+    reference to the result's `Decompositions` before the result is returned (no copy); handlers that
+    keep data copy it.
+14. **Stack.** Three core frames per depth level; `Plan_RecursiveLoopAtMaxSupportedDepth_SucceedsOnWorkerThread`
+    plans at depth 1024 on an `FRunnableThread` with the engine's default stack size.
+15. **Cost text.** `FHtnPlanningCost::ToString` is the core's text (integer formatting, no locale), equal
+    under `pt-BR` and `en-US` (`ToString_UnderPortugueseLocale_UsesDot`).
+16. **Ownership.** The planner holds the domain and the strategy by `TSharedRef`; a planner belongs to
+    one agent and a stateful strategy to one planner.
+
+Specs (`HtnGraphTests/Private/Core/Planning/`): `HtnGraph.Core.Planner`, `HtnGraph.Core.PlannerOptions`,
+`HtnGraph.Core.MethodDecomposition`, `HtnGraph.Core.PlannerEvents`, `HtnGraph.Core.PlanningTrace` and
+`HtnGraph.Core.PlanningCostRecorder` mirror the C# test classes of #16 and #18 (`Throws<X>Exception` read
+as `Returns<Kind>Error`, `Constructor_` as `Make_`; the reentrant and end-before-start cases are `checkf`;
+`Plan_UnknownTaskType_...` reads `Plan_NullRootTask_ReturnsUnknownTaskTypeError`, the effect cases
+`Plan_EffectFails_...`, `Plan_StrategyThrows_...` `Plan_StrategyFails_...`,
+`Attach_DisposeHandle_...` `Attach_ResetHandle_...`, `Plan_NoSubscribers_AllocatesLessThanWithSubscribers`
+`Plan_NoSubscribers_BuildsNoPayload`), with the Unreal-specific cases
+(`Plan_ResultKeepsDomainAlive_AfterCallerReleasesIt`, `..._SucceedsOnWorkerThread`,
+`ToString_UnderPortugueseLocale_UsesDot`); `HtnStubStrategies.h` and `HtnPlanningSpecSupport.h` hold the
+stubs and helpers. The conformance runner's native path plans every fixture's first plan with
+`FHtnPlanner` (#65 rule 5) and compares tasks, records with candidates and failed methods, the first
+planning stats and, for a fixture that builds one plan, the cost: all 26 fixtures run.
+
+Strategy specs: `HtnGraph.Core.DepthFirstStrategy`,
 `HtnGraph.Core.RandomStrategy`, `HtnGraph.Core.DeclaredHeuristicStrategy` and
 `HtnGraph.Core.MethodScores` mirror the C# test classes (`Throws<X>Exception` read as
 `Returns<Kind>Error`, a missing key as `MissingWorldKeyError`; the null-argument cases are not

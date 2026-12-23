@@ -182,6 +182,17 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
     note, rules 1 to 7). `EHtnNativeStatus::MethodOrdering` (-17) maps to
     `EHtnErrorKind::MethodOrdering`.
 
+21. **Planner.** `FHtnPlanner`, `FHtnPlannerOptions`, `FHtnPlanningResult`, `FHtnMethodDecomposition`,
+    `FHtnPlanningStats`, `FHtnPlanningTraceEntry` (with `EHtnPlanningTraceKind` and
+    `FHtnInfeasibleMethod`), `FHtnPlanningCost` and `FHtnPlanningCostRecorder` (`Public/Planning/`, #65)
+    wrap the core's planner, records, events and cost over native indices ([planning](planning.md),
+    Unreal engine note, rules 8 to 16). The planner runs any `IHtnMethodSelectionStrategy` as the core's
+    callback strategy (`GetDebugName()` names it in the method-ordering message) and subscribes the
+    core's events only while its `THtnEvent`s have subscribers. `EHtnNativeStatus::UnknownTaskType`
+    (-18) maps to `EHtnErrorKind::UnknownTaskType`. `FHtnNativePlanner` stays the index-level planner
+    (depth-first) over the same core planner. The conformance runner's native path plans every
+    fixture's first plan with `FHtnPlanner`.
+
 ## Errors
 
 | Native status | `EHtnErrorKind` | Message |
@@ -200,6 +211,7 @@ error model, `FName` keys, domain ownership and the `key-case-collision` warning
 | `NotFound` | `NotFound` | the core's: `No constraint named '<name>'`, `No effect set named '<name>'` |
 | `Definition` | `DomainDefinition` (`Problems` set) | the core's: `Domain definition is invalid:` and one `- <problem>` line per problem |
 | `MethodOrdering` | `MethodOrdering` | the core's: `Strategy <name> returned an invalid order for task '<id>': expected a permutation of [<ids>], got [<ids>].` |
+| `UnknownTaskType` | `UnknownTaskType` | `Task '<none>' has unsupported type null; expected Primitive or Compound.` (a null root, #65) |
 
 ## Divergences
 
