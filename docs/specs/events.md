@@ -3,8 +3,10 @@
 ## Scope
 
 The single event primitive of the core: a multicast event with disposable, scoped subscriptions
-that the debugger, the profiler, the log and shared facts are built on (#14). The planner's and the
-agent's own events are defined by #18 and #22.
+that the debugger, the profiler, the log and shared facts are built on (#14), in the C# core and in
+the native core with its Unreal wrapper (#63, engine notes below). The planner's and the agent's own
+events are defined by #18 and #22; the native planner publishes its events, and the C ABI exposes
+them, with #65.
 
 ## Concepts
 
@@ -86,3 +88,79 @@ snapshot and error behavior.
 - `HtnGraph.Events.HtnEvent<T>` with `HasSubscribers`, `Subscribe(Action<T>)` returning an
   `IDisposable` token, and `Invoke(T)`. A null handler throws `ArgumentNullException`.
 - The array is read with `Volatile.Read`; the token is a private nested class.
+
+### Native
+
+The native core (`native/core/include/htn/events.hpp`, header-only, namespace `htn`,
+[native](native.md)) implements rules 1, 2 and 4 to 13 (#63); rule 3 has no counterpart, since
+the core uses no exceptions.
+
+- **Types.** `htn::Event<Payload>` with `has_subscribers()`, `[[nodiscard]] subscribe(Handler)`
+  (`Handler` is `std::function<void(const Payload&)>`) and `invoke(const Payload&) const`;
+  `htn::EventSubscription` (the token: move-only, `is_active()`, `reset()`, the destructor resets);
+  `htn::EventSubscriptionSet` (`add(EventSubscription&&)`, `reset()` newest first, `size()`, the
+  destructor resets). An event is neither copyable nor movable.
+- **Storage.** The event owns a `std::shared_ptr` to its state: a `std::mutex`, a
+  `std::shared_ptr<const std::vector<Entry>>` snapshot (null when there is no subscription) and an
+  id counter. An entry is the subscription's id and a `std::shared_ptr` to its handler, so copying a
+  snapshot never copies a handler (a stateful callable keeps one state). Subscribing and removing
+  lock, build a new vector with one entry more or less, publish it, and release the previous
+  snapshot after unlocking (a handler destroyed there may subscribe or remove). Ids start at 1 and
+  are never reused.
+- **Invoke.** Locks only to copy the snapshot pointer, unlocks, then calls the snapshot's handlers in
+  order on the calling thread; it allocates nothing (`Invoke_ThreeSubscribers_DoesNotAllocate`
+  counts `operator new`). `has_subscribers()` reads an atomic count without locking.
+- **Handles.** A handle holds a `std::weak_ptr` to the state, type-erased as
+  `htn::detail::EventSource` so handles are not templates, and its entry id. `reset()` locks the
+  state if it is still alive and removes the entry; if the event is gone, or being destroyed on
+  another thread, it does nothing, so destruction order between events and handles does not matter.
+  A handle never holds the handler (rule 6). Destroying a handle unsubscribes, unlike a C# token
+  dropped without `Dispose`: a subscriber that must live as long as the publisher keeps the handle,
+  and discarding the result of `subscribe` is a compiler warning (`-Wunused-result`).
+- **Errors.** None returned. An empty handler is a precondition failure: `assert` in debug builds;
+  otherwise `subscribe` adds nothing and returns an empty handle. Adapters check first (Unreal:
+  `checkf`).
+- **Tests.** `native/tests/event_tests.cpp` has every case of `HtnEventTests` with its C# name
+  except the null handler and the two throwing handlers, the Unreal-specific cases (below) and
+  `Invoke_ResubscribedHandler_RunsLast`, `Reset_RemovedSubscription_ReleasesHandler` and
+  `HandleOutlivesEvent_ResetDoesNotCrash`. `ResetDuringEventDestruction_ConcurrentThreads_DoesNotCrash`
+  resets a handle on one thread while its event is destroyed on another, 10,000 times;
+  `HTN_SANITIZE_THREAD=ON` builds the tests with ThreadSanitizer ([native](native.md) rule 4).
+
+### Unreal
+
+`THtnEvent<PayloadType>` (`Public/Events/HtnEvent.h`), `FHtnEventSubscription` and
+`FHtnEventSubscriptionSet` in `HtnGraphCore` wrap the native types (#63).
+
+1. **Storage.** The native event's (above). `THtnEvent` holds a non-template
+   `UE::HtnGraph::Private::FErasedEvent` over `htn::Event<const void*>`, which receives a pointer to
+   the payload, so no core header reaches the public headers. `FHtnEventSubscription` and
+   `FHtnEventSubscriptionSet` hold the native handle and set through a `TPimplPtr`
+   (`Private/Events/HtnEventState.h`), so they are bitwise relocatable in a `TArray`.
+2. **Invoke.** The native invoke: it takes the lock only to copy the snapshot pointer and allocates
+   nothing; handlers run on the calling thread, which for the core is the thread that ticks the agent
+   (the game thread in #69).
+3. **Handles.** The native handle's weak reference: resetting after the event was destroyed does
+   nothing, so agents and debuggers may outlive or predecease planners. Moving a handle empties the
+   source; move-assigning resets the target first.
+4. **RAII difference.** Destroying the handle unsubscribes (a C# token dropped without `Dispose`
+   stays subscribed): a subscriber that lives as long as the publisher stores the handle, for
+   example in an `FHtnEventSubscriptionSet` member. `Subscribe` is `[[nodiscard]]`; with UBT's
+   flags a discarded handle is an error (`-Werror,-Wunused-result`, engine 5.9.0, checked manually).
+5. **No exceptions.** A handler cannot abort an invocation; rule 3 has no counterpart.
+6. **Payload type.** Handlers are `TFunction<void(const PayloadType&)>` and receive the payload by
+   const reference; publishers pass immutable values or shared pointers to immutable data (for
+   example `TSharedRef<const FHtnPlanningStats>`).
+7. **Blueprint bridge.** Blueprint never sees `THtnEvent`; the `HtnGraph` module exposes
+   `DECLARE_DYNAMIC_MULTICAST_DELEGATE_*` properties and broadcasts them from a core-event handler
+   only while the dynamic delegate `IsBound()` (#69), whose order is not guaranteed.
+
+An unbound `TFunction` passed to `Subscribe` fails `checkf` with `Subscribe requires a bound
+handler`. The spec `HtnGraph.Core.Event` (`HtnGraphTests/Private/Core/Events/HtnEventSpec.cpp`) has
+the C# cases with a reset handle for a disposed token (`Reset_Twice_DoesNothing`,
+`Reset_OneOfTwoSubscriptionsOfSameHandler_OtherStillCalled`,
+`Destructor_ScopedHandle_RemovesSubscription` for the renamed ones; no null-handler, throwing or
+allocation case) and `Reset_AfterEventDestroyed_DoesNothing`,
+`MoveAssign_ActiveHandle_ResetsPreviousSubscription`, `MoveConstruct_ActiveHandle_SourceIsEmpty`,
+`SubscriptionSet_Reset_RemovesAll`, `SubscriptionSet_Destructor_RemovesAll`,
+`ResetDuringEventDestruction_ConcurrentThreads_DoesNotCrash` and the three extra native cases.

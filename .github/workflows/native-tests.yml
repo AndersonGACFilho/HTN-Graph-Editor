@@ -41,16 +41,27 @@ jobs:
             cxx: g++
             build_type: Release
             flags: ''
+            options: ''
           - name: clang Release
             cc: clang
             cxx: clang++
             build_type: Release
             flags: ''
+            options: ''
           - name: clang Debug ASan UBSan
             cc: clang
             cxx: clang++
             build_type: Debug
             flags: '-fsanitize=address,undefined -fno-sanitize-recover=all'
+            options: ''
+          # The event tests start threads (concurrent subscriptions, handles reset while their
+          # event is destroyed).
+          - name: clang Debug TSan
+            cc: clang
+            cxx: clang++
+            build_type: Debug
+            flags: ''
+            options: '-DHTN_SANITIZE_THREAD=ON'
     steps:
       - name: Check out the repository
         uses: actions/checkout@v4
@@ -66,6 +77,7 @@ jobs:
           -DCMAKE_EXE_LINKER_FLAGS="${{ matrix.flags }}"
           -DCMAKE_SHARED_LINKER_FLAGS="${{ matrix.flags }}"
           -DHTN_WARNINGS_AS_ERRORS=ON
+          ${{ matrix.options }}
 
       - name: Build
         run: cmake --build build -j
