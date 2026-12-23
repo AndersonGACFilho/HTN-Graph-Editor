@@ -125,6 +125,13 @@ public:
      */
     bool equals(const Constraint& other) const;
 
+    /**
+     * A copy named `name` (trimmed, not blank) with the same conditions or the same free logic and
+     * origin (C# WithName, used by Include); a data constraint takes `conditions` instead of its own
+     * (the same conditions over other symbols).
+     */
+    Constraint with_name(std::string_view name, std::vector<Condition> conditions) const;
+
 private:
     Status check_logic(const WorldState& state, void* context, bool& satisfied, ErrorInfo& error) const;
 

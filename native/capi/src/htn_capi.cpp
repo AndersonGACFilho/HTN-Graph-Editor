@@ -13,8 +13,11 @@
 #include <string_view>
 #include <vector>
 
+#include "htn/builder.hpp"
 #include "htn/domain.hpp"
 #include "htn/planner.hpp"
+#include "htn/stable_id.hpp"
+#include "htn/validation.hpp"
 #include "htn/world_state.hpp"
 
 // The managed adapters mirror these layouts byte for byte.
@@ -25,11 +28,19 @@ static_assert(sizeof(htn_condition) == 24, "htn_condition layout");
 static_assert(sizeof(htn_effect) == 48, "htn_effect layout");
 static_assert(sizeof(htn_unsatisfied) == 32, "htn_unsatisfied layout");
 static_assert(sizeof(htn_group_info) == 24, "htn_group_info layout");
+static_assert(sizeof(htn_task_ref) == 8, "htn_task_ref layout");
+static_assert(sizeof(htn_compound_summary) == 8, "htn_compound_summary layout");
+static_assert(sizeof(htn_method_summary) == 16, "htn_method_summary layout");
+static_assert(sizeof(htn_primitive_summary) == 16, "htn_primitive_summary layout");
+static_assert(sizeof(htn_issue) == 8, "htn_issue layout");
 
 namespace {
 
+htn::DomainRecorder* to_core(htn_builder* b) { return reinterpret_cast<htn::DomainRecorder*>(b); }
+const htn::DomainRecorder* to_core(const htn_builder* b) { return reinterpret_cast<const htn::DomainRecorder*>(b); }
 htn::Domain* to_core(htn_domain* d) { return reinterpret_cast<htn::Domain*>(d); }
 const htn::Domain* to_core(const htn_domain* d) { return reinterpret_cast<const htn::Domain*>(d); }
+const htn::ValidationReport* to_core(const htn_report* r) { return reinterpret_cast<const htn::ValidationReport*>(r); }
 htn::WorldState* to_core(htn_state* s) { return reinterpret_cast<htn::WorldState*>(s); }
 const htn::WorldState* to_core(const htn_state* s) { return reinterpret_cast<const htn::WorldState*>(s); }
 htn::Planner* to_core(htn_planner* p) { return reinterpret_cast<htn::Planner*>(p); }
@@ -195,8 +206,13 @@ bool is_domain_state(const htn_domain* domain, const htn_state* state) {
     return domain != nullptr && state != nullptr && &to_core(state)->symbols() == &to_core(domain)->symbols();
 }
 
-// A list of `count` ids at `ids` (none when count is 0).
-bool is_id_list(const int32_t* ids, int32_t count) { return count >= 0 && (count == 0 || ids != nullptr); }
+// A list of `count` items at `items` (none when count is 0).
+template <typename Item>
+bool is_list(const Item* items, int32_t count) {
+    return count >= 0 && (count == 0 || items != nullptr);
+}
+
+bool is_id_list(const int32_t* ids, int32_t count) { return is_list(ids, count); }
 
 htn_group_info constraint_info(const htn::Constraint& constraint) {
     htn_group_info info{};
@@ -244,20 +260,107 @@ int32_t get_by_name(const Library& library, const char* name, int32_t* out, char
     });
 }
 
-template <typename Add>
-int32_t add_task(htn_domain* domain, const char* id, int32_t* out_task, Add add) {
-    if (domain == nullptr || id == nullptr || out_task == nullptr) {
+std::optional<std::string_view> optional_id(const char* id) {
+    return id == nullptr ? std::nullopt : std::optional<std::string_view>(id);
+}
+
+// Fills `builder` from `count` C conditions; a malformed value is rejected by the recorder.
+htn::Status read_conditions(htn::DomainRecorder& recorder, const htn_condition* conditions, int32_t count,
+                            htn::ConditionListBuilder& builder) {
+    for (int32_t i = 0; i < count && builder.status() == htn::Status::Ok; ++i) {
+        htn::Value expected;
+        if (!to_value(&conditions[i].expected, expected)) {
+            return recorder.reject(htn::Status::Argument, htn::ArgumentKind::Value);
+        }
+        builder.append(conditions[i].key, conditions[i].op, expected);
+    }
+    return htn::Status::Ok;
+}
+
+// Fills `builder` from `count` C effects; a malformed operand or default is rejected by the recorder.
+htn::Status read_effects(htn::DomainRecorder& recorder, const htn_effect* effects, int32_t count,
+                         htn::EffectListBuilder& builder) {
+    for (int32_t i = 0; i < count && builder.status() == htn::Status::Ok; ++i) {
+        const htn_effect& effect = effects[i];
+        htn::Value operand;
+        if (!to_value(&effect.operand, operand)) {
+            return recorder.reject(htn::Status::Argument, htn::ArgumentKind::Value);
+        }
+        std::optional<htn::Value> default_value;
+        if (effect.has_default != 0) {
+            htn::Value value;
+            if (effect.has_default != 1 || !to_value(&effect.default_value, value)) {
+                return recorder.reject(htn::Status::Argument, htn::ArgumentKind::Default);
+            }
+            default_value = value;
+        }
+        builder.append(effect.key, effect.op, operand, default_value);
+    }
+    return htn::Status::Ok;
+}
+
+// Runs a recorder call that writes one int32 result, copied out on success.
+template <typename Call>
+int32_t with_out(htn_builder* builder, int32_t* out, Call call) {
+    if (builder == nullptr || out == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&]() -> int32_t {
-        htn::TaskId task = -1;
-        const htn::Status status = (to_core(domain)->*add)(id, task);
+        int32_t value = -1;
+        const htn::Status status = call(*to_core(builder), value);
         if (status == htn::Status::Ok) {
-            *out_task = task;
+            *out = value;
         }
         return code(status);
     });
 }
+
+// Runs a recorder call with no result.
+template <typename Call>
+int32_t on_builder(htn_builder* builder, Call call) {
+    if (builder == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t { return code(call(*to_core(builder))); });
+}
+
+// Copies the text of an element `index` below `count` of a domain.
+template <typename Text>
+int32_t element_text(const htn_domain* domain, int32_t index, std::size_t count, Text text, char* buffer,
+                     int32_t capacity, int32_t* out_length) {
+    if (domain == nullptr || index < 0 || static_cast<std::size_t>(index) >= count) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(text(*to_core(domain), index), buffer, capacity, out_length);
+}
+
+// Writes item `index` of `items` to *out.
+template <typename Items>
+int32_t list_item(const Items& items, int32_t index, int32_t* out) {
+    if (out == nullptr || index < 0 || static_cast<std::size_t>(index) >= items.size()) {
+        return HTN_ERR_ARGUMENT;
+    }
+    *out = items[static_cast<std::size_t>(index)];
+    return HTN_OK;
+}
+
+// Looks an ID up with `find`: 1 and the index, or 0.
+template <typename Find>
+int32_t find_index(const htn_domain* domain, const char* id, int32_t* out, Find find) {
+    if (domain == nullptr || id == nullptr || out == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        const int32_t index = find(*to_core(domain), id);
+        if (index < 0) {
+            return 0;
+        }
+        *out = index;
+        return 1;
+    });
+}
+
+bool is_index(int32_t index, std::size_t count) { return index >= 0 && static_cast<std::size_t>(index) < count; }
 
 }  // namespace
 
@@ -265,198 +368,369 @@ extern "C" {
 
 int32_t htn_abi_version(void) { return HTN_ABI_VERSION; }
 
-htn_domain* htn_domain_create(void) { return reinterpret_cast<htn_domain*>(new (std::nothrow) htn::Domain()); }
-
-void htn_domain_destroy(htn_domain* domain) { delete to_core(domain); }
-
-int32_t htn_domain_intern_key(htn_domain* domain, const char* name, int32_t* out_key) {
-    if (domain == nullptr || name == nullptr || out_key == nullptr) {
+int32_t htn_stable_id_from_name(const char* name, char* buffer, int32_t capacity, int32_t* out_length) {
+    if (name == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&]() -> int32_t {
-        htn::KeyId key = -1;
-        const htn::Status status = to_core(domain)->intern_key(name, key);
-        if (status == htn::Status::Ok) {
-            *out_key = key;
+        std::string id;
+        htn::ErrorInfo error;
+        if (htn::StableId::from_name(name, id, error) != htn::Status::Ok) {
+            const int32_t copied = copy_text(error.message, buffer, capacity, out_length);
+            return copied == HTN_OK ? HTN_ERR_ARGUMENT : copied;
         }
-        return code(status);
+        return copy_text(id, buffer, capacity, out_length);
     });
 }
 
-int32_t htn_domain_intern_string(htn_domain* domain, const char* text, int32_t* out_id) {
-    if (domain == nullptr || text == nullptr || out_id == nullptr) {
+int32_t htn_stable_id_qualify(const char* prefix, const char* id, char* buffer, int32_t capacity, int32_t* out_length,
+                              int32_t* out_argument) {
+    if (prefix == nullptr || id == nullptr || out_argument == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&]() -> int32_t {
-        htn::StringId id = -1;
-        const htn::Status status = to_core(domain)->intern_string(text, id);
-        if (status == htn::Status::Ok) {
-            *out_id = id;
+        std::string qualified;
+        htn::ErrorInfo error;
+        *out_argument = HTN_ARG_NONE;
+        if (htn::StableId::qualify(prefix, id, qualified, error) != htn::Status::Ok) {
+            *out_argument = static_cast<int32_t>(error.argument);
+            const int32_t copied = copy_text(error.message, buffer, capacity, out_length);
+            return copied == HTN_OK ? HTN_ERR_ARGUMENT : copied;
         }
-        return code(status);
+        return copy_text(qualified, buffer, capacity, out_length);
     });
 }
 
-int32_t htn_domain_add_primitive(htn_domain* domain, const char* id, int32_t* out_task) {
-    return add_task(domain, id, out_task, &htn::Domain::add_primitive);
+htn_builder* htn_builder_create(const char* name, const char* id) {
+    if (name == nullptr) {
+        return nullptr;
+    }
+#if defined(__cpp_exceptions)
+    try {
+#endif
+        auto recorder = std::make_unique<htn::DomainRecorder>(name, optional_id(id));
+        return recorder->status() == htn::Status::Ok ? reinterpret_cast<htn_builder*>(recorder.release()) : nullptr;
+#if defined(__cpp_exceptions)
+    } catch (...) {
+        return nullptr;
+    }
+#endif
 }
 
-int32_t htn_domain_add_compound(htn_domain* domain, const char* id, int32_t* out_task) {
-    return add_task(domain, id, out_task, &htn::Domain::add_compound);
-}
+void htn_builder_destroy(htn_builder* builder) { delete to_core(builder); }
 
-int32_t htn_domain_add_method(htn_domain* domain, int32_t compound, const char* id, int32_t* out_method) {
-    if (domain == nullptr || id == nullptr || out_method == nullptr) {
+int32_t htn_builder_intern_key(htn_builder* builder, const char* name, int32_t* out_key) {
+    if (name == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t {
-        htn::MethodId method = -1;
-        const htn::Status status = to_core(domain)->add_method(compound, id, method);
-        if (status == htn::Status::Ok) {
-            *out_method = method;
-        }
-        return code(status);
-    });
+    return with_out(builder, out_key, [&](htn::DomainRecorder& r, int32_t& out) { return r.intern_key(name, out); });
 }
 
-int32_t htn_domain_add_constraint(htn_domain* domain, const char* name, const htn_condition* conditions, int32_t count,
-                                  int32_t* out_constraint) {
-    if (domain == nullptr || name == nullptr || out_constraint == nullptr || count < 0
-        || (count > 0 && conditions == nullptr)) {
+int32_t htn_builder_intern_string(htn_builder* builder, const char* text, int32_t* out_id) {
+    if (text == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t {
-        htn::Domain* core = to_core(domain);
-        htn::ConditionListBuilder builder(core->symbols());
-        for (int32_t i = 0; i < count && builder.status() == htn::Status::Ok; ++i) {
-            htn::Value expected;
-            if (!to_value(&conditions[i].expected, expected)) {
-                return code(core->reject(htn::Status::Argument, htn::ArgumentKind::Value));
-            }
-            builder.append(conditions[i].key, conditions[i].op, expected);
-        }
-        htn::ConstraintId id = -1;
-        const htn::Status status = core->add_constraint(name, builder, id);
-        if (status == htn::Status::Ok) {
-            *out_constraint = id;
-        }
-        return code(status);
+    return with_out(builder, out_id, [&](htn::DomainRecorder& r, int32_t& out) { return r.intern_string(text, out); });
+}
+
+int32_t htn_builder_add_constraint(htn_builder* builder, const char* name, const htn_condition* conditions,
+                                   int32_t count, int32_t* out_constraint) {
+    if (name == nullptr || !is_list(conditions, count)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_constraint, [&](htn::DomainRecorder& r, int32_t& out) {
+        htn::ConditionListBuilder list(r.symbols());
+        const htn::Status read = read_conditions(r, conditions, count, list);
+        return read != htn::Status::Ok ? read : r.add_constraint(name, list, out);
     });
 }
 
-int32_t htn_domain_add_constraint_callback(htn_domain* domain, const char* name, int32_t origin_kind,
-                                           const char* origin, int32_t source_line, htn_check_fn check, void* user,
-                                           int32_t* out_constraint) {
+int32_t htn_builder_add_constraint_callback(htn_builder* builder, const char* name, int32_t origin_kind,
+                                            const char* origin, int32_t source_line, htn_check_fn check, void* user,
+                                            int32_t* out_constraint) {
     htn::FreeLogicKind kind = htn::FreeLogicKind::Lambda;
-    if (domain == nullptr || name == nullptr || origin == nullptr || check == nullptr || out_constraint == nullptr
-        || !to_logic_kind(origin_kind, kind)) {
+    if (name == nullptr || origin == nullptr || check == nullptr || !to_logic_kind(origin_kind, kind)) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t {
-        htn::ConstraintId id = -1;
-        const htn::Status status = to_core(domain)->add_opaque_constraint(
-            name, std::make_shared<CallbackConstraintLogic>(check, user), kind, origin, source_line, id);
-        if (status == htn::Status::Ok) {
-            *out_constraint = id;
-        }
-        return code(status);
+    return with_out(builder, out_constraint, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.add_opaque_constraint(name, std::make_shared<CallbackConstraintLogic>(check, user), kind, origin,
+                                       source_line, out);
     });
 }
 
-int32_t htn_domain_add_effect_set(htn_domain* domain, const char* name, int32_t type, const htn_effect* effects,
-                                  int32_t count, int32_t* out_effect_set) {
-    if (domain == nullptr || name == nullptr || out_effect_set == nullptr || count < 0
-        || (count > 0 && effects == nullptr)) {
+int32_t htn_builder_add_effect_set(htn_builder* builder, const char* name, int32_t type, const htn_effect* effects,
+                                   int32_t count, int32_t* out_effect_set) {
+    if (name == nullptr || !is_list(effects, count)) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t {
-        htn::Domain* core = to_core(domain);
-        htn::EffectListBuilder builder(core->symbols());
-        for (int32_t i = 0; i < count && builder.status() == htn::Status::Ok; ++i) {
-            const htn_effect& effect = effects[i];
-            htn::Value operand;
-            if (!to_value(&effect.operand, operand)) {
-                return code(core->reject(htn::Status::Argument, htn::ArgumentKind::Value));
-            }
-            std::optional<htn::Value> default_value;
-            if (effect.has_default != 0) {
-                htn::Value value;
-                if (effect.has_default != 1 || !to_value(&effect.default_value, value)) {
-                    return code(core->reject(htn::Status::Argument, htn::ArgumentKind::Default));
-                }
-                default_value = value;
-            }
-            builder.append(effect.key, effect.op, operand, default_value);
-        }
-        htn::EffectSetId id = -1;
-        const htn::Status status = core->add_effect_set(name, type, builder, id);
-        if (status == htn::Status::Ok) {
-            *out_effect_set = id;
-        }
-        return code(status);
+    return with_out(builder, out_effect_set, [&](htn::DomainRecorder& r, int32_t& out) {
+        htn::EffectListBuilder list(r.symbols());
+        const htn::Status read = read_effects(r, effects, count, list);
+        return read != htn::Status::Ok ? read : r.add_effect_set(name, type, list, out);
     });
 }
 
-int32_t htn_domain_add_effect_set_callback(htn_domain* domain, const char* name, int32_t type, int32_t origin_kind,
-                                           const char* origin, int32_t source_line, htn_apply_fn apply, void* user,
-                                           int32_t* out_effect_set) {
+int32_t htn_builder_add_effect_set_callback(htn_builder* builder, const char* name, int32_t type, int32_t origin_kind,
+                                            const char* origin, int32_t source_line, htn_apply_fn apply, void* user,
+                                            int32_t* out_effect_set) {
     htn::FreeLogicKind kind = htn::FreeLogicKind::Lambda;
-    if (domain == nullptr || name == nullptr || origin == nullptr || apply == nullptr || out_effect_set == nullptr
-        || !to_logic_kind(origin_kind, kind)) {
+    if (name == nullptr || origin == nullptr || apply == nullptr || !to_logic_kind(origin_kind, kind)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_effect_set, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.add_opaque_effect_set(name, type, std::make_shared<CallbackEffectLogic>(apply, user), kind, origin,
+                                       source_line, out);
+    });
+}
+
+int32_t htn_builder_new_constraint(htn_builder* builder, const char* name, const htn_condition* conditions,
+                                   int32_t count, int32_t* out_object) {
+    if (name == nullptr || !is_list(conditions, count)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_object, [&](htn::DomainRecorder& r, int32_t& out) {
+        htn::ConditionListBuilder list(r.symbols());
+        const htn::Status read = read_conditions(r, conditions, count, list);
+        return read != htn::Status::Ok ? read : r.new_constraint(name, list, out);
+    });
+}
+
+int32_t htn_builder_new_constraint_callback(htn_builder* builder, const char* name, int32_t origin_kind,
+                                            const char* origin, int32_t source_line, htn_check_fn check, void* user,
+                                            int32_t* out_object) {
+    htn::FreeLogicKind kind = htn::FreeLogicKind::Lambda;
+    if (name == nullptr || origin == nullptr || check == nullptr || !to_logic_kind(origin_kind, kind)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_object, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.new_opaque_constraint(name, std::make_shared<CallbackConstraintLogic>(check, user), kind, origin,
+                                       source_line, out);
+    });
+}
+
+int32_t htn_builder_new_effect_set(htn_builder* builder, const char* name, int32_t type, const htn_effect* effects,
+                                   int32_t count, int32_t* out_object) {
+    if (name == nullptr || !is_list(effects, count)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_object, [&](htn::DomainRecorder& r, int32_t& out) {
+        htn::EffectListBuilder list(r.symbols());
+        const htn::Status read = read_effects(r, effects, count, list);
+        return read != htn::Status::Ok ? read : r.new_effect_set(name, type, list, out);
+    });
+}
+
+int32_t htn_builder_new_effect_set_callback(htn_builder* builder, const char* name, int32_t type, int32_t origin_kind,
+                                            const char* origin, int32_t source_line, htn_apply_fn apply, void* user,
+                                            int32_t* out_object) {
+    htn::FreeLogicKind kind = htn::FreeLogicKind::Lambda;
+    if (name == nullptr || origin == nullptr || apply == nullptr || !to_logic_kind(origin_kind, kind)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_object, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.new_opaque_effect_set(name, type, std::make_shared<CallbackEffectLogic>(apply, user), kind, origin,
+                                       source_line, out);
+    });
+}
+
+int32_t htn_builder_register_constraint(htn_builder* builder, int32_t object, int32_t* out_constraint) {
+    return with_out(builder, out_constraint,
+                    [&](htn::DomainRecorder& r, int32_t& out) { return r.register_constraint(object, out); });
+}
+
+int32_t htn_builder_register_effect_set(htn_builder* builder, int32_t object, int32_t* out_effect_set) {
+    return with_out(builder, out_effect_set,
+                    [&](htn::DomainRecorder& r, int32_t& out) { return r.register_effect_set(object, out); });
+}
+
+int32_t htn_builder_include(htn_builder* builder, const htn_domain* other) {
+    if (other == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.include(*to_core(other)); });
+}
+
+int32_t htn_builder_compound(htn_builder* builder, const char* name, const char* id, int32_t* out_compound) {
+    if (name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_compound, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.declare_compound(name, optional_id(id), out);
+    });
+}
+
+int32_t htn_builder_behavior(htn_builder* builder, int32_t compound) {
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.set_behavior(compound); });
+}
+
+int32_t htn_builder_method(htn_builder* builder, int32_t compound, const char* name, const char* id,
+                           int32_t* out_method) {
+    if (name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_method, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.declare_method(compound, name, optional_id(id), out);
+    });
+}
+
+int32_t htn_builder_condition(htn_builder* builder, int32_t method, int32_t object) {
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.method_condition(method, object); });
+}
+
+int32_t htn_builder_condition_named(htn_builder* builder, int32_t method, const char* constraint_name) {
+    if (constraint_name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder,
+                      [&](htn::DomainRecorder& r) { return r.method_condition_named(method, constraint_name); });
+}
+
+int32_t htn_builder_invariant(htn_builder* builder, int32_t method, int32_t object) {
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.method_invariant(method, object); });
+}
+
+int32_t htn_builder_invariant_named(htn_builder* builder, int32_t method, const char* constraint_name) {
+    if (constraint_name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder,
+                      [&](htn::DomainRecorder& r) { return r.method_invariant_named(method, constraint_name); });
+}
+
+int32_t htn_builder_action(htn_builder* builder, int32_t method, const char* name, const char* id,
+                           int32_t* out_primitive) {
+    if (name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return with_out(builder, out_primitive, [&](htn::DomainRecorder& r, int32_t& out) {
+        return r.declare_action(method, name, optional_id(id), out);
+    });
+}
+
+int32_t htn_builder_use_primitive(htn_builder* builder, int32_t method, const char* name_or_id) {
+    if (name_or_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.use_primitive(method, name_or_id); });
+}
+
+int32_t htn_builder_call(htn_builder* builder, int32_t method, const char* compound_name_or_id) {
+    if (compound_name_or_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.call(method, compound_name_or_id); });
+}
+
+int32_t htn_builder_do(htn_builder* builder, int32_t primitive, const char* action_id) {
+    if (action_id == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.bind_action(primitive, action_id); });
+}
+
+int32_t htn_builder_primitive_condition(htn_builder* builder, int32_t primitive, int32_t object) {
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.primitive_condition(primitive, object); });
+}
+
+int32_t htn_builder_primitive_condition_named(htn_builder* builder, int32_t primitive, const char* constraint_name) {
+    if (constraint_name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder,
+                      [&](htn::DomainRecorder& r) { return r.primitive_condition_named(primitive, constraint_name); });
+}
+
+int32_t htn_builder_effect(htn_builder* builder, int32_t primitive, int32_t object) {
+    return on_builder(builder, [&](htn::DomainRecorder& r) { return r.primitive_effect(primitive, object); });
+}
+
+int32_t htn_builder_effect_named(htn_builder* builder, int32_t primitive, const char* effect_set_name) {
+    if (effect_set_name == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return on_builder(builder,
+                      [&](htn::DomainRecorder& r) { return r.primitive_effect_named(primitive, effect_set_name); });
+}
+
+int32_t htn_builder_build(htn_builder* builder, htn_domain** out_domain) {
+    if (builder == nullptr || out_domain == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&]() -> int32_t {
-        htn::EffectSetId id = -1;
-        const htn::Status status = to_core(domain)->add_opaque_effect_set(
-            name, type, std::make_shared<CallbackEffectLogic>(apply, user), kind, origin, source_line, id);
+        std::unique_ptr<htn::Domain> domain;
+        const htn::Status status = to_core(builder)->build(domain);
         if (status == htn::Status::Ok) {
-            *out_effect_set = id;
+            *out_domain = reinterpret_cast<htn_domain*>(domain.release());
         }
         return code(status);
     });
 }
 
-int32_t htn_primitive_add_constraint(htn_domain* domain, int32_t primitive, int32_t constraint) {
-    if (domain == nullptr) {
-        return HTN_ERR_ARGUMENT;
-    }
-    return guarded([&]() -> int32_t { return code(to_core(domain)->add_primitive_constraint(primitive, constraint)); });
+int32_t htn_builder_problem_count(const htn_builder* builder) {
+    return builder == nullptr ? HTN_ERR_ARGUMENT : static_cast<int32_t>(to_core(builder)->problems().size());
 }
 
-int32_t htn_primitive_add_effect_set(htn_domain* domain, int32_t primitive, int32_t effect_set) {
-    if (domain == nullptr) {
+int32_t htn_builder_problem_utf8(const htn_builder* builder, int32_t index, char* buffer, int32_t capacity,
+                                 int32_t* out_length) {
+    if (builder == nullptr || !is_index(index, to_core(builder)->problems().size())) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t { return code(to_core(domain)->add_primitive_effect_set(primitive, effect_set)); });
+    return copy_text(to_core(builder)->problems()[static_cast<std::size_t>(index)], buffer, capacity, out_length);
 }
 
-int32_t htn_method_add_constraint(htn_domain* domain, int32_t method, int32_t constraint) {
-    if (domain == nullptr) {
+int32_t htn_builder_last_error(const htn_builder* builder, htn_error* out) {
+    if (builder == nullptr || out == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
-    return guarded([&]() -> int32_t { return code(to_core(domain)->add_method_constraint(method, constraint)); });
-}
-
-int32_t htn_method_add_subtask(htn_domain* domain, int32_t method, int32_t task) {
-    if (domain == nullptr) {
-        return HTN_ERR_ARGUMENT;
-    }
-    return guarded([&]() -> int32_t { return code(to_core(domain)->add_method_subtask(method, task)); });
-}
-
-int32_t htn_domain_last_error(const htn_domain* domain, htn_error* out) {
-    if (domain == nullptr || out == nullptr) {
-        return HTN_ERR_ARGUMENT;
-    }
-    to_error(to_core(domain)->last_error(), out);
+    to_error(to_core(builder)->last_error(), out);
     return HTN_OK;
 }
 
-int32_t htn_domain_last_error_message(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length) {
-    if (domain == nullptr) {
+int32_t htn_builder_last_error_message(const htn_builder* builder, char* buffer, int32_t capacity,
+                                       int32_t* out_length) {
+    if (builder == nullptr) {
         return HTN_ERR_ARGUMENT;
     }
-    return copy_text(to_core(domain)->last_error().message, buffer, capacity, out_length);
+    return copy_text(to_core(builder)->last_error().message, buffer, capacity, out_length);
+}
+
+void htn_domain_destroy(htn_domain* domain) { delete to_core(domain); }
+
+int32_t htn_domain_id_utf8(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : copy_text(to_core(domain)->id(), buffer, capacity, out_length);
+}
+
+int32_t htn_domain_name_utf8(const htn_domain* domain, char* buffer, int32_t capacity, int32_t* out_length) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : copy_text(to_core(domain)->name(), buffer, capacity, out_length);
+}
+
+int32_t htn_domain_key_count(const htn_domain* domain) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : to_core(domain)->symbols().keys.size();
+}
+
+int32_t htn_domain_key_utf8(const htn_domain* domain, int32_t key, char* buffer, int32_t capacity,
+                            int32_t* out_length) {
+    if (domain == nullptr || !to_core(domain)->symbols().keys.contains(key)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(domain)->symbols().keys.text(key), buffer, capacity, out_length);
+}
+
+int32_t htn_domain_find_key(const htn_domain* domain, const char* name, int32_t* out_key) {
+    return find_index(domain, name, out_key,
+                      [](const htn::Domain& d, const char* text) { return d.symbols().keys.find(text); });
+}
+
+int32_t htn_domain_string_count(const htn_domain* domain) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : to_core(domain)->symbols().strings.size();
+}
+
+int32_t htn_domain_string_utf8(const htn_domain* domain, int32_t id, char* buffer, int32_t capacity,
+                               int32_t* out_length) {
+    if (domain == nullptr || !to_core(domain)->symbols().strings.contains(id)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(domain)->symbols().strings.text(id), buffer, capacity, out_length);
 }
 
 int32_t htn_domain_constraint_count(const htn_domain* domain) {
@@ -629,12 +903,231 @@ int32_t htn_effect_set_effect_text_utf8(const htn_domain* domain, int32_t effect
         buffer, capacity, out_length);
 }
 
-htn_state* htn_state_create(htn_domain* domain) {
+int32_t htn_domain_compound_count(const htn_domain* domain) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : static_cast<int32_t>(to_core(domain)->compounds().size());
+}
+
+int32_t htn_domain_primitive_count(const htn_domain* domain) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : static_cast<int32_t>(to_core(domain)->primitives().size());
+}
+
+int32_t htn_domain_method_count(const htn_domain* domain) {
+    return domain == nullptr ? HTN_ERR_ARGUMENT : static_cast<int32_t>(to_core(domain)->methods().size());
+}
+
+int32_t htn_domain_find_compound(const htn_domain* domain, const char* id, int32_t* out_compound) {
+    return find_index(domain, id, out_compound,
+                      [](const htn::Domain& d, const char* text) { return d.find_compound(text); });
+}
+
+int32_t htn_domain_find_primitive(const htn_domain* domain, const char* id, int32_t* out_primitive) {
+    return find_index(domain, id, out_primitive,
+                      [](const htn::Domain& d, const char* text) { return d.find_primitive(text); });
+}
+
+int32_t htn_domain_find_method(const htn_domain* domain, const char* id, int32_t* out_method) {
+    return find_index(domain, id, out_method,
+                      [](const htn::Domain& d, const char* text) { return d.find_method(text); });
+}
+
+int32_t htn_compound_info(const htn_domain* domain, int32_t compound, htn_compound_summary* out) {
+    if (domain == nullptr || out == nullptr || !is_index(compound, to_core(domain)->compounds().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::CompoundTask& task = to_core(domain)->compound(compound);
+    *out = htn_compound_summary{static_cast<int32_t>(task.methods.size()), task.is_behavior ? 1 : 0};
+    return HTN_OK;
+}
+
+int32_t htn_compound_id_utf8(const htn_domain* domain, int32_t compound, char* buffer, int32_t capacity,
+                             int32_t* out_length) {
+    return element_text(
+        domain, compound, domain == nullptr ? 0 : to_core(domain)->compounds().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.compound(i).id; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_compound_name_utf8(const htn_domain* domain, int32_t compound, char* buffer, int32_t capacity,
+                               int32_t* out_length) {
+    return element_text(
+        domain, compound, domain == nullptr ? 0 : to_core(domain)->compounds().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.compound(i).name; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_compound_method(const htn_domain* domain, int32_t compound, int32_t index, int32_t* out_method) {
+    if (domain == nullptr || !is_index(compound, to_core(domain)->compounds().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return list_item(to_core(domain)->compound(compound).methods, index, out_method);
+}
+
+int32_t htn_method_info(const htn_domain* domain, int32_t method, htn_method_summary* out) {
+    if (domain == nullptr || out == nullptr || !to_core(domain)->is_method(method)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::Method& m = to_core(domain)->method(method);
+    *out = htn_method_summary{m.compound, static_cast<int32_t>(m.preconditions.size()),
+                              static_cast<int32_t>(m.invariants.size()), static_cast<int32_t>(m.subtasks.size())};
+    return HTN_OK;
+}
+
+int32_t htn_method_id_utf8(const htn_domain* domain, int32_t method, char* buffer, int32_t capacity,
+                           int32_t* out_length) {
+    return element_text(
+        domain, method, domain == nullptr ? 0 : to_core(domain)->methods().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.method(i).id; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_method_name_utf8(const htn_domain* domain, int32_t method, char* buffer, int32_t capacity,
+                             int32_t* out_length) {
+    return element_text(
+        domain, method, domain == nullptr ? 0 : to_core(domain)->methods().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.method(i).name; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_method_precondition(const htn_domain* domain, int32_t method, int32_t index, int32_t* out_constraint) {
+    if (domain == nullptr || !to_core(domain)->is_method(method)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return list_item(to_core(domain)->method(method).preconditions, index, out_constraint);
+}
+
+int32_t htn_method_invariant(const htn_domain* domain, int32_t method, int32_t index, int32_t* out_constraint) {
+    if (domain == nullptr || !to_core(domain)->is_method(method)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return list_item(to_core(domain)->method(method).invariants, index, out_constraint);
+}
+
+int32_t htn_method_subtask(const htn_domain* domain, int32_t method, int32_t index, htn_task_ref* out) {
+    if (domain == nullptr || out == nullptr || !to_core(domain)->is_method(method)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const auto& subtasks = to_core(domain)->method(method).subtasks;
+    if (!is_index(index, subtasks.size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::TaskRef& task = subtasks[static_cast<std::size_t>(index)];
+    *out = htn_task_ref{static_cast<int32_t>(task.kind), task.index};
+    return HTN_OK;
+}
+
+int32_t htn_primitive_info(const htn_domain* domain, int32_t primitive, htn_primitive_summary* out) {
+    if (domain == nullptr || out == nullptr || !is_index(primitive, to_core(domain)->primitives().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::PrimitiveTask& task = to_core(domain)->primitive(primitive);
+    *out = htn_primitive_summary{task.has_action ? 1 : 0, static_cast<int32_t>(task.preconditions.size()),
+                                 static_cast<int32_t>(task.effect_sets.size()), 0};
+    return HTN_OK;
+}
+
+int32_t htn_primitive_id_utf8(const htn_domain* domain, int32_t primitive, char* buffer, int32_t capacity,
+                              int32_t* out_length) {
+    return element_text(
+        domain, primitive, domain == nullptr ? 0 : to_core(domain)->primitives().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.primitive(i).id; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_primitive_name_utf8(const htn_domain* domain, int32_t primitive, char* buffer, int32_t capacity,
+                                int32_t* out_length) {
+    return element_text(
+        domain, primitive, domain == nullptr ? 0 : to_core(domain)->primitives().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.primitive(i).name; }, buffer, capacity,
+        out_length);
+}
+
+int32_t htn_primitive_action_id_utf8(const htn_domain* domain, int32_t primitive, char* buffer, int32_t capacity,
+                                     int32_t* out_length) {
+    return element_text(
+        domain, primitive, domain == nullptr ? 0 : to_core(domain)->primitives().size(),
+        [](const htn::Domain& d, int32_t i) -> const std::string& { return d.primitive(i).action_id; }, buffer,
+        capacity, out_length);
+}
+
+int32_t htn_primitive_precondition(const htn_domain* domain, int32_t primitive, int32_t index,
+                                   int32_t* out_constraint) {
+    if (domain == nullptr || !is_index(primitive, to_core(domain)->primitives().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return list_item(to_core(domain)->primitive(primitive).preconditions, index, out_constraint);
+}
+
+int32_t htn_primitive_effect_set(const htn_domain* domain, int32_t primitive, int32_t index, int32_t* out_effect_set) {
+    if (domain == nullptr || !is_index(primitive, to_core(domain)->primitives().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return list_item(to_core(domain)->primitive(primitive).effect_sets, index, out_effect_set);
+}
+
+int32_t htn_domain_validate(const htn_domain* domain, const char* action_ids, int32_t count, htn_report** out_report) {
+    if (domain == nullptr || out_report == nullptr || count < 0 || (count > 0 && action_ids == nullptr)) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        htn::ActionIdSet catalog;
+        const char* next = action_ids;
+        for (int32_t i = 0; i < count; ++i) {
+            const std::string_view id(next);
+            catalog.add(id);
+            next += id.size() + 1;
+        }
+        const htn::DomainValidator validator(action_ids != nullptr ? &catalog : nullptr);
+        auto report = std::make_unique<htn::ValidationReport>(validator.validate(*to_core(domain)));
+        *out_report = reinterpret_cast<htn_report*>(report.release());
+        return HTN_OK;
+    });
+}
+
+void htn_report_destroy(htn_report* report) { delete to_core(static_cast<const htn_report*>(report)); }
+
+int32_t htn_report_count(const htn_report* report) {
+    return report == nullptr ? HTN_ERR_ARGUMENT : static_cast<int32_t>(to_core(report)->issues().size());
+}
+
+int32_t htn_report_issue(const htn_report* report, int32_t index, htn_issue* out) {
+    if (report == nullptr || out == nullptr || !is_index(index, to_core(report)->issues().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    const htn::ValidationIssue& issue = to_core(report)->issues()[static_cast<std::size_t>(index)];
+    *out = htn_issue{static_cast<int32_t>(issue.severity), static_cast<int32_t>(issue.element_kind)};
+    return HTN_OK;
+}
+
+int32_t htn_report_code_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                             int32_t* out_length) {
+    if (report == nullptr || !is_index(index, to_core(report)->issues().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(report)->issues()[static_cast<std::size_t>(index)].code, buffer, capacity, out_length);
+}
+
+int32_t htn_report_element_id_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                                   int32_t* out_length) {
+    if (report == nullptr || !is_index(index, to_core(report)->issues().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(report)->issues()[static_cast<std::size_t>(index)].element_id, buffer, capacity,
+                     out_length);
+}
+
+int32_t htn_report_message_utf8(const htn_report* report, int32_t index, char* buffer, int32_t capacity,
+                                int32_t* out_length) {
+    if (report == nullptr || !is_index(index, to_core(report)->issues().size())) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return copy_text(to_core(report)->issues()[static_cast<std::size_t>(index)].message, buffer, capacity, out_length);
+}
+
+htn_state* htn_state_create(const htn_domain* domain) {
     if (domain == nullptr) {
         return nullptr;
     }
-    htn::Domain* core = to_core(domain);
-    core->freeze();
+    const htn::Domain* core = to_core(domain);
 #if defined(__cpp_exceptions)
     try {
         return reinterpret_cast<htn_state*>(new htn::WorldState(core->symbols()));
@@ -696,6 +1189,20 @@ int32_t htn_state_get(const htn_state* state, int32_t key, htn_value* out) {
     }
     *out = from_value(*value);
     return 1;
+}
+
+int32_t htn_state_find_key(const htn_state* state, const char* name, int32_t* out_key) {
+    if (state == nullptr || name == nullptr || out_key == nullptr) {
+        return HTN_ERR_ARGUMENT;
+    }
+    return guarded([&]() -> int32_t {
+        const int32_t key = to_core(state)->symbols().keys.find(name);
+        if (key < 0) {
+            return 0;
+        }
+        *out_key = key;
+        return 1;
+    });
 }
 
 int32_t htn_state_count(const htn_state* state) {
@@ -947,12 +1454,11 @@ int32_t htn_effect_set_apply(const htn_domain* domain, htn_state* state, int32_t
     });
 }
 
-htn_planner* htn_planner_create(htn_domain* domain, int32_t max_depth) {
+htn_planner* htn_planner_create(const htn_domain* domain, int32_t max_depth) {
     if (domain == nullptr || max_depth < htn::Planner::kMinDepth || max_depth > htn::Planner::kMaxDepth) {
         return nullptr;
     }
-    htn::Domain* core = to_core(domain);
-    core->freeze();
+    const htn::Domain* core = to_core(domain);
 #if defined(__cpp_exceptions)
     try {
         return reinterpret_cast<htn_planner*>(new htn::Planner(*core, max_depth));
@@ -966,14 +1472,25 @@ htn_planner* htn_planner_create(htn_domain* domain, int32_t max_depth) {
 
 void htn_planner_destroy(htn_planner* planner) { delete to_core(planner); }
 
-int32_t htn_plan(htn_planner* planner, const htn_state* state, const int32_t* roots, int32_t root_count,
+int32_t htn_plan(htn_planner* planner, const htn_state* state, const htn_task_ref* roots, int32_t root_count,
                  void* context) {
-    if (planner == nullptr || state == nullptr || root_count < 0 || (root_count > 0 && roots == nullptr)) {
+    if (planner == nullptr || state == nullptr || !is_list(roots, root_count)) {
         return HTN_ERR_ARGUMENT;
     }
     return guarded([&]() -> int32_t {
-        const std::span<const htn::TaskId> span(roots, static_cast<std::size_t>(root_count));
-        return code(to_core(planner)->plan(*to_core(state), span, context));
+        if (to_core(planner)->is_planning()) {
+            // Reentrant: the buffer below is in use by the outer call.
+            return code(to_core(planner)->plan(*to_core(state), {}, context));
+        }
+        std::vector<htn::TaskRef>& refs = to_core(planner)->root_buffer();
+        refs.clear();
+        for (int32_t i = 0; i < root_count; ++i) {
+            if (roots[i].kind != HTN_TASK_PRIMITIVE && roots[i].kind != HTN_TASK_COMPOUND) {
+                return HTN_ERR_ARGUMENT;
+            }
+            refs.push_back(htn::TaskRef{static_cast<htn::TaskKind>(roots[i].kind), roots[i].index});
+        }
+        return code(to_core(planner)->plan(*to_core(state), refs, context));
     });
 }
 

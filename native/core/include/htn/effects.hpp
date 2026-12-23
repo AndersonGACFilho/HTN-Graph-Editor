@@ -248,6 +248,13 @@ public:
      */
     bool equals(const EffectSet& other) const;
 
+    /**
+     * A copy named `name` (trimmed, not blank) with the same type and the same effects or the same
+     * free logic and origin (C# WithName, used by Include); a data set takes `effects` instead of its
+     * own (the same effects over other symbols).
+     */
+    EffectSet with_name(std::string_view name, std::vector<Effect> effects) const;
+
 private:
     std::string name_;
     EffectType type_ = EffectType::PlanOnly;
