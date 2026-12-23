@@ -24,8 +24,19 @@ if(HTN_SANITIZE_THREAD)
         # clang links its static runtime by default, whose operator new collides with the tests'
         # counting one (tests/allocation_counter.cpp); the executable's operator new interposes the
         # shared runtime's, as with gcc, which links libtsan.so by default.
-        execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=libclang_rt.tsan.so
-                        OUTPUT_VARIABLE HTN_TSAN_RUNTIME OUTPUT_STRIP_TRAILING_WHITESPACE)
+        # The runtime is libclang_rt.tsan.so in the per-target layout (recent clang) and
+        # libclang_rt.tsan-x86_64.so in the older one (for example Ubuntu's clang 18);
+        # -print-file-name echoes the bare name when the file is not found.
+        foreach(HTN_TSAN_NAME libclang_rt.tsan.so libclang_rt.tsan-${CMAKE_SYSTEM_PROCESSOR}.so)
+            execute_process(COMMAND ${CMAKE_CXX_COMPILER} -print-file-name=${HTN_TSAN_NAME}
+                            OUTPUT_VARIABLE HTN_TSAN_RUNTIME OUTPUT_STRIP_TRAILING_WHITESPACE)
+            if(IS_ABSOLUTE "${HTN_TSAN_RUNTIME}" AND EXISTS "${HTN_TSAN_RUNTIME}")
+                break()
+            endif()
+        endforeach()
+        if(NOT IS_ABSOLUTE "${HTN_TSAN_RUNTIME}")
+            message(FATAL_ERROR "HTN_SANITIZE_THREAD: clang's shared ThreadSanitizer runtime was not found")
+        endif()
         get_filename_component(HTN_TSAN_RUNTIME_DIR "${HTN_TSAN_RUNTIME}" DIRECTORY)
         add_link_options(-shared-libsan "LINKER:-rpath,${HTN_TSAN_RUNTIME_DIR}")
     endif()
