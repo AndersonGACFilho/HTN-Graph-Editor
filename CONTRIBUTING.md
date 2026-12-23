@@ -97,8 +97,13 @@ configuration); review is authoritative.
   `unreal/Tools/check_no_mutable_statics.sh` reports violations (`file:line: mutable static`, exit 1).
 - **Randomness.** Only `FRandomStream` instances seeded per agent; never `FMath::Rand` or
   `FMath::FRand` in `HtnGraphCore` or agent logic.
-- **Tests.** Automation Specs, one expectation per `It`, named as the mirrored C# tests
-  (`docs/specs/unreal.md`).
+- **Tests.** Automation Specs, one expectation per `It`, named `Subject_Condition_ExpectedResult`
+  (`docs/specs/unreal.md`, rule 6). Behavior is tested once in `native/tests`; Unreal specs test the
+  adapter over the native core, and every adapter or API test of an engine has a same-named test in
+  the other engines' adapters where the API exists (behavior tests are not mirrored).
+- **Native core.** `HtnGraphNative/Public` and `Private` are a copy of `native/core`: change
+  `native/core`, then run `python3 unreal/Tools/sync_native.py` (`--check` lists stale files and
+  exits 1). Core headers are included only by `HtnGraphCore`, through `Private/Native/HtnNativeCore.h`.
 
 ## Enforcement
 
@@ -154,7 +159,9 @@ only, tests in `tools/hooks/tests/`).
 | `hardcoded-ids` | Added lines of C# under `unity/Assets/Demo/` and `Runtime/Unity/`: a stable-ID string literal containing `_` or `.` outside a constants class (a type ending with `Facts`, `Ids`, `Keys` or `Names`). Tests and conformance code are excluded. |
 | `magic-numbers` | Added lines of C# under the package's `Runtime/` and `unity/Assets/Demo/`: numeric literals other than 0, 1, -1 and 2 outside `const` and `static readonly` fields, enum members, default parameter values and attribute arguments. Tests are excluded. |
 | `no-attribution` | Assistant attribution in any text file: co-author trailers naming an assistant, generated-with footers, assistant tool names, phrases calling the code machine-written. Product terms (game AI, AI director, RL, LLM authoring) are fine. |
-| `unreal-mutable-statics` | `unreal/Tools/check_no_mutable_statics.sh` when a file under `unreal/Plugins/` is staged. |
+| `unreal-mutable-statics` | `unreal/Tools/check_no_mutable_statics.sh` (over `HtnGraphNative`, `HtnGraphCore` and `HtnGraph`) when a file under `unreal/Plugins/` is staged. |
+| `unreal-native-sync` | When a file under `native/core/`, `native/.clang-format` or `unreal/Plugins/HtnGraph/Source/HtnGraphNative/` is staged: `unreal/Tools/sync_native.py --check` (the Unreal copy equals `native/core`). |
+| `unreal-tool-tests` | When a file under `unreal/Tools/` is staged: `python3 -I -m unittest discover unreal/Tools/tests`. |
 | `fixture-ids` | A staged conformance fixture's `id` equals its file name and matches the pattern of `docs/specs/conformance.md`. |
 | `native-tests` | When a file under `native/` is staged: configures, builds (warnings as errors) and runs the native tests in `native/build-pre-commit/`. |
 | `native-glibc` | A staged `Plugins/Linux/**/*.so`: `native/tools/check_glibc.py --max 2.28` (no `GLIBC_x.y` symbol above 2.28, no shared library outside glibc's own); needs `readelf` (binutils). It prints the script's own messages (`<binary>: GLIBC_<x.y> required by <symbol> exceeds 2.28`, `<binary>: unexpected dependency <soname>`). |
@@ -223,9 +230,10 @@ available on GitHub-hosted runners, so the build runs on a self-hosted runner an
   pushes to `main`, manual runs and pull requests from branches of this repository reach the runner.
   Also keep the repository setting "Require approval for all outside collaborators" (Settings →
   Actions → General) as a second barrier.
-- **Steps.** The mutable-static check, the editor build, the automation run and a report check that
-  fails when `automation-report/index.json` is missing or lists a failed test (or none passed); the
-  report is uploaded as the `unreal-automation-report` artifact (14 days).
+- **Steps.** The native core copy check (`sync_native.py --check`), the mutable-static check, the
+  editor build, the automation run and a report check that fails when `automation-report/index.json`
+  is missing or lists a failed test (or none passed); the report is uploaded as the
+  `unreal-automation-report` artifact (14 days).
 - **Locally.** Session Frontend → Automation, filter `HtnGraph`; or the command recorded in
   `docs/specs/unreal.md`.
 
