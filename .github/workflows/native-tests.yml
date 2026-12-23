@@ -4,6 +4,9 @@ on:
   pull_request:
     paths:
       - 'native/**'
+      - 'unreal/Plugins/HtnGraph/Source/HtnGraphNative/**'
+      - 'unreal/Tools/sync_native.py'
+      - 'unreal/Tools/tests/**'
       - 'unity/Packages/com.andersongacfilho.htn-graph/Plugins/Linux/**'
       - '.github/workflows/native-tests.yml'
   push:
@@ -11,6 +14,9 @@ on:
       - main
     paths:
       - 'native/**'
+      - 'unreal/Plugins/HtnGraph/Source/HtnGraphNative/**'
+      - 'unreal/Tools/sync_native.py'
+      - 'unreal/Tools/tests/**'
       - 'unity/Packages/com.andersongacfilho.htn-graph/Plugins/Linux/**'
       - '.github/workflows/native-tests.yml'
   workflow_dispatch:
@@ -130,3 +136,21 @@ jobs:
         run: >
           python3 -I native/tools/check_glibc.py
           unity/Packages/com.andersongacfilho.htn-graph/Plugins/Linux/x86_64/libhtncore.so --max 2.28
+
+  # Unreal compiles a copy of native/core (unreal/Plugins/HtnGraph/Source/HtnGraphNative/, made by
+  # unreal/Tools/sync_native.py); this cheap job fails when the copy is stale, without an engine.
+  unreal-copy:
+    name: Unreal copy of the core
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      - name: Check out the repository
+        uses: actions/checkout@v4
+
+      - name: Test the sync tool
+        run: python3 -I -m unittest discover unreal/Tools/tests
+
+      - name: Check the copy
+        run: python3 -I unreal/Tools/sync_native.py --check

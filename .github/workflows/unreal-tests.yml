@@ -55,6 +55,10 @@ jobs:
         with:
           lfs: true
 
+      - name: Native core copy
+        shell: bash
+        run: python3 -I unreal/Tools/sync_native.py --check
+
       - name: Mutable statics
         shell: bash
         run: unreal/Tools/check_no_mutable_statics.sh

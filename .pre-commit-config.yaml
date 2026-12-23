@@ -96,6 +96,20 @@ repos:
         files: ^unreal/Plugins/
         pass_filenames: false
 
+      - id: unreal-native-sync
+        name: Unreal copy of the native core (sync_native.py --check)
+        entry: python3 -I unreal/Tools/sync_native.py --check
+        language: system
+        files: ^(native/core/|native/\.clang-format$|unreal/Plugins/HtnGraph/Source/HtnGraphNative/)
+        pass_filenames: false
+
+      - id: unreal-tool-tests
+        name: Unreal tool script tests
+        entry: python3 -I -m unittest discover unreal/Tools/tests
+        language: system
+        files: ^unreal/Tools/
+        pass_filenames: false
+
       - id: fixture-ids
         name: conformance fixture ids
         entry: python3 -I tools/hooks/fixture_ids.py
