@@ -3,7 +3,8 @@
     "rootNamespace": "HtnGraph.Tests.Support",
     "references": [
         "HtnGraph.Runtime",
-        "HtnGraph.Unity"
+        "HtnGraph.Unity",
+        "HtnGraph.Native"
     ],
     "autoReferenced": false,
     "defineConstraints": [
